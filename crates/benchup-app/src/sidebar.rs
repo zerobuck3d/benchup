@@ -373,6 +373,28 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn consolidated_toolbar_migrates_boundaries_only_once() {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        let legacy = InspectorPreferences {
+            tool_rail_order: vec![Tool::Union, Tool::Move, Tool::Dimensions, Tool::TapeMeasure,
+                Tool::PushPull, Tool::Select, Tool::Sketch],
+            tool_rail_order_revision: 3,
+            tool_rail_separators: Some(vec![1]),
+            ..Default::default()
+        };
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &legacy);
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(&app.tool_rail_order[..3], &[Tool::Move, Tool::TapeMeasure, Tool::PushPull]);
+        assert_eq!(app.tool_rail_separators, vec![0, 1, 2]);
+        app.tool_rail_separators.clear();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert!(app.tool_rail_separators.is_empty());
+    }
+
+    #[test]
     fn hiding_erase_preserves_saved_tool_order_and_separator_boundaries() {
         use eframe::Storage as _;
 
@@ -786,10 +808,10 @@ mod guide_preference_tests {
         assert_eq!(app.tool, Tool::TapeMeasure);
         assert_eq!(app.measurement_tool, Tool::Dimensions);
         assert_eq!(
-            &app.tool_rail_order[..5],
-            &[Tool::TapeMeasure, Tool::Dimensions, Tool::Orbit, Tool::Select, Tool::Sketch]
+            &app.tool_rail_order[..4],
+            &[Tool::TapeMeasure, Tool::Orbit, Tool::Select, Tool::Sketch]
         );
-        assert_eq!(app.tool_rail_separators, vec![0, 2, 5]);
+        assert_eq!(app.tool_rail_separators, vec![0, 1, 4]);
 
         app.reorder_rail_tool(Tool::TapeMeasure, Tool::RAIL.len());
         app.set_tool(Tool::Protractor);
@@ -804,6 +826,7 @@ mod guide_preference_tests {
         assert_eq!(restored.tool_rail_separators, app.tool_rail_separators);
         assert_eq!(restored.tool, Tool::TapeMeasure);
         assert_eq!(restored.measurement_tool, Tool::Protractor);
+        assert_eq!(restored.advanced_tool, Tool::Protractor);
     }
 
     #[test]
@@ -889,7 +912,7 @@ impl ToolPreferences {
         } else {
             defaults.solid
         };
-        app.advanced_tool = if Tool::ADVANCED.contains(&self.advanced) {
+        app.advanced_tool = if self.advanced.is_advanced() {
             self.advanced
         } else {
             defaults.advanced
@@ -1242,6 +1265,11 @@ impl BenchUpApp {
                 .collect(),
             None => tool_rail::DEFAULT_SEPARATORS.to_vec(),
         };
+        // Apply the new group boundaries once to existing personalized rails.
+        if preferences.tool_rail_order_revision == 3 {
+            self.tool_rail_separators.extend(self.tool_rail_order.iter().enumerate()
+                .filter_map(|(i, tool)| matches!(tool, Tool::PushPull | Tool::TapeMeasure).then_some(i)));
+        }
         self.tool_rail_separators.sort_unstable();
         self.tool_rail_separators.dedup();
         // Keep the Advanced slot at the end of layouts saved before it was added.
@@ -1391,7 +1419,7 @@ impl BenchUpApp {
             tools: ToolPreferences::capture(self),
             orbit_origin: self.orbit_origin,
             tool_rail_order: self.tool_rail_order.clone(),
-            tool_rail_order_revision: 3,
+            tool_rail_order_revision: 4,
             tool_rail_separators: Some(self.tool_rail_separators.clone()),
             snapping: Some(SnappingPreferences {
                 geometry: true,

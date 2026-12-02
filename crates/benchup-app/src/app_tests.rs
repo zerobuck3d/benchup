@@ -1130,8 +1130,8 @@ fn tool_rail_flyouts_open_on_hover_without_changing_the_tool() {
     let mut h = Harness::new();
     for (label, option) in [
         ("Line", Tool::Rectangle),
-        ("Dimensions", Tool::Protractor),
-        ("Union", Tool::Intersect),
+        ("Advanced", Tool::Protractor),
+        ("Advanced", Tool::Intersect),
         ("Advanced", Tool::Scale),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -1149,8 +1149,8 @@ fn tool_rail_flyouts_close_after_leaving_parent_and_menu() {
     let mut h = Harness::new();
     for (label, option) in [
         ("Line", Tool::Rectangle),
-        ("Dimensions", Tool::Protractor),
-        ("Union", Tool::Intersect),
+        ("Advanced", Tool::Protractor),
+        ("Advanced", Tool::Intersect),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let rail = text_position(&output, label);
@@ -1186,12 +1186,22 @@ fn clicking_a_tool_group_reactivates_its_last_used_tool() {
             h.app.set_tool(tool);
             h.app.set_tool(Tool::Select);
             let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
-            let label = if Tool::ADVANCED.contains(&tool) {
+            let label = if tool.is_advanced() {
                 tr!("follow_me.advanced_tools")
             } else {
                 tool.label()
             };
-            h.click(text_position(&output, label));
+            let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
+            let button = output.shapes.iter().find_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    let center = text.pos + text.galley.rect.center().to_vec2();
+                    if text.galley.job.text == label && rail.contains(center) {
+                        return Some(center);
+                    }
+                }
+                None
+            }).expect("group button on rail");
+            h.click(button);
             assert_eq!(h.app.tool, tool, "clicking the group must reactivate {tool:?}");
             let menu = h.frame(vec![], egui::Modifiers::NONE);
             assert!(egui::Popup::is_any_open(&h.ctx));
@@ -1235,8 +1245,6 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
         "Move",
         "Rotate",
         "Measure",
-        "Dimensions",
-        "Union",
         "Advanced",
     ];
     let positions: Vec<_> = labels
@@ -1246,14 +1254,18 @@ fn toolbar_order_and_measurement_flyout_defaults_and_remembers_the_choice() {
     let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
     assert!(positions.iter().all(|&pos| rail.contains(pos)));
     assert!(positions.windows(2).all(|pair| pair[0].x < pair[1].x));
-    assert_eq!(rail_separator_positions(&output).len(), 2);
+    let separators = rail_separator_positions(&output);
+    assert_eq!(separators.len(), 2);
+    for (separator, index) in separators.iter().zip([4, 7]) {
+        assert!(positions[index - 1].x < separator.x && separator.x < positions[index].x);
+    }
     assert_eq!(h.app.measurement_tool, Tool::Dimensions);
     assert_eq!(h.app.solid_tool, Tool::Union);
     h.click(text_position(&output, "Measure"));
     assert_eq!(h.app.tool, Tool::TapeMeasure);
     assert!(!egui::Popup::is_any_open(&h.ctx));
     assert_eq!(h.app.measurement_tool, Tool::Dimensions);
-    let rail = text_position(&output, "Dimensions");
+    let rail = text_position(&output, "Advanced");
     for tool in Tool::MEASUREMENT_MENU {
         h.click(rail);
         let menu = h.frame(vec![], egui::Modifiers::NONE);
@@ -3173,12 +3185,11 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
         });
         let depth_view = depth.create_view(&Default::default());
         let rail_menu = match snapshot {
-            "drawing-menu" => Some(app.drawing_tool),
-            "solid-menu" => Some(app.solid_tool),
-            "measurement-menu" => Some(app.measurement_tool),
+            "drawing-menu" => Some(app.drawing_tool.label()),
+            "solid-menu" | "measurement-menu" => Some(tr!("follow_me.advanced_tools")),
             _ => None,
         };
-        let rail_menu_point = rail_menu.map(|tool| {
+        let rail_menu_point = rail_menu.map(|label| {
             time += 0.1;
             app.dirty_since = None;
             let output = ctx.run_test_ui(
@@ -3192,7 +3203,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
                 },
                 |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()),
             );
-            text_position(&output, tool.label())
+            text_position(&output, label)
         });
         for frame in 0..4 {
             time += 0.1;
@@ -3495,7 +3506,8 @@ fn menu_text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
 }
 
 fn assert_menu_icon(output: &egui::FullOutput, label: &str) {
-    let center = menu_text_position(output, label);
+    // The rail tile can display the same text as a flyout row. Check the
+    // row, not whichever copy of its label was painted last.
     let text = output
         .shapes
         .iter()
@@ -3503,13 +3515,14 @@ fn assert_menu_icon(output: &egui::FullOutput, label: &str) {
         .find_map(|shape| match &shape.shape {
             egui::Shape::Text(text)
                 if text.galley.job.text == label
-                    && (text.pos.y - center.y).abs() < 16. =>
+                    && text.galley.job.sections.first().is_some_and(|s| s.format.font_id.size == 13.) =>
             {
                 Some(text)
             }
             _ => None,
         })
         .expect("Menu label must be painted");
+    let center = text.pos + text.galley.rect.center().to_vec2();
     let icon_rect =
         Rect::from_center_size(egui::pos2(text.pos.x - 20., center.y), egui::vec2(30., 30.));
     assert!(
@@ -3518,7 +3531,7 @@ fn assert_menu_icon(output: &egui::FullOutput, label: &str) {
                 && icon_rect.contains_rect(shape.shape.visual_bounding_rect())
                 && shape.shape.visual_bounding_rect().is_positive()
         }),
-        "Missing icon beside {label}"
+        "Missing icon beside {label} in {icon_rect:?}"
     );
 }
 
@@ -5622,7 +5635,7 @@ fn solid_flyout_contains_all_six_tools_and_union_applies_to_selection_with_undo(
     h.app.selected = BTreeSet::from([a, b]);
     let before = h.app.doc.model.clone();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.frame(vec![egui::Event::PointerMoved(text_position(&output, "Union"))], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::PointerMoved(text_position(&output, "Advanced"))], egui::Modifiers::NONE);
     let menu = h.frame(vec![], egui::Modifiers::NONE);
     assert_eq!(h.app.doc.model, before, "hovering must not apply the remembered operation");
     for label in ["Flip", "Combine", "Union", "Intersect", "Trim", "Split"] {
@@ -5642,7 +5655,7 @@ fn solid_flyout_contains_all_six_tools_and_union_applies_to_selection_with_undo(
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, before);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.frame(vec![egui::Event::PointerMoved(text_position(&output, "Union"))], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::PointerMoved(text_position(&output, "Advanced"))], egui::Modifiers::NONE);
     let menu = h.frame(vec![], egui::Modifiers::NONE);
     h.click(menu_text_position(&menu, "Combine"));
     assert_eq!(h.app.solid_tool, Tool::OuterShell);
@@ -5657,7 +5670,7 @@ fn clicking_a_solid_tool_group_applies_the_remembered_operation_to_selection() {
     h.app.selected = BTreeSet::from([a, b]);
     let before = h.app.doc.model.clone();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, Tool::Intersect.label()));
+    h.click(text_position(&output, "Advanced"));
     assert_eq!(h.app.tool, Tool::Intersect);
     assert_eq!(h.app.doc.history.undo_label(), Some("Intersect"));
     assert_eq!(h.app.doc.model.objects.len(), 1);

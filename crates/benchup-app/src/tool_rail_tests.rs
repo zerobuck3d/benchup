@@ -57,8 +57,7 @@ fn frame(ctx: &egui::Context, app: &mut BenchUpApp, time: f64) -> Rect {
             _ => {}
         }
     }
-    let painter = ctx.layer_painter(egui::LayerId::background());
-    let selected = Palette::for_painter(&painter).selected;
+    let selected = Color32::from_rgb(61, 42, 36);
     let mut backgrounds = Vec::new();
     for shape in output.shapes {
         find(&shape.shape, selected, &mut backgrounds);

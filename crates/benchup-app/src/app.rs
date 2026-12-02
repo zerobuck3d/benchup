@@ -895,7 +895,7 @@ impl BenchUpApp {
         if Tool::MEASUREMENT_MENU.contains(&tool) {
             self.measurement_tool = tool;
         }
-        if Tool::ADVANCED.contains(&tool) {
+        if tool.is_advanced() {
             self.advanced_tool = tool;
         }
         self.drawing = None;
@@ -3968,13 +3968,14 @@ impl BenchUpApp {
             );
         }
         let color = if active { colors.accent } else { colors.ink };
-        icons::ui_tool(
+        icons::rail_tool(
             ui.painter(),
             Rect::from_center_size(
                 egui::pos2(rect.left() + 18., rect.center().y),
                 egui::vec2(22., 22.),
             ),
             tool,
+            color,
         );
         let shortcut = self.general_settings.tool_shortcut(tool);
         let label = ui.painter().layout_job(tool_rail::tool_label_layout(

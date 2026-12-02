@@ -135,6 +135,7 @@ struct IconMeshCache {
 #[derive(Clone, PartialEq)]
 enum IconKind {
     Tool(Tool),
+    RailTool(Tool, Color32),
     PaintBucket(Color32),
     Line(String, Color32),
     Logo,
@@ -159,6 +160,91 @@ pub fn ui_tool(p: &egui::Painter, rect: Rect, tool: Tool) {
     cached_icon(p, rect, IconKind::Tool(tool), |p, rect| {
         tool_vectors(p, rect, tool);
     });
+}
+
+pub fn rail_tool(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32) {
+    cached_icon(p, rect, IconKind::RailTool(tool, ink), |p, rect| {
+        if paint_workshop_glyph(p, rect, tool, ink) {
+            return;
+        }
+        let fill = ink.gamma_multiply(0.12);
+        let colors = ToolPalette {
+            outline: ink,
+            red: ink,
+            blue: ink,
+            gold: ink,
+            yellow: fill,
+            pink: fill,
+            pink_edge: ink,
+            face: fill,
+            metal: fill,
+            warm_face: fill,
+            paint_fill: None,
+        };
+        paint_tool(p, rect, tool, colors);
+    });
+}
+
+/// Toolbar counterparts of the 24-unit stroke icons in prototypes/ui/shared/icons.js.
+/// Other tools retain their distinctive silhouettes in the same ink.
+fn paint_workshop_glyph(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32) -> bool {
+    let scale = rect.width().min(rect.height()) / 24.;
+    let xy = |x, y| rect.center() + egui::vec2(x - 12., y - 12.) * scale;
+    let stroke = Stroke::new(1.6 * scale, ink);
+    let path = |points: &[(f32, f32)]| {
+        p.line(points.iter().map(|&(x, y)| xy(x, y)).collect(), stroke);
+    };
+    match tool {
+        Tool::Select => path(&[(6., 4.), (18., 11.), (12.5, 12.5), (10., 18.), (6., 4.)]),
+        // Sketch places a stock board; Line is the free drawing toolbar slot.
+        Tool::Sketch => {
+            path(&[(3., 15.), (12., 10.), (21., 15.), (12., 20.), (3., 15.)]);
+            path(&[(3., 15.), (3., 13.), (12., 8.), (21., 13.), (21., 15.)]);
+        }
+        Tool::Line => {
+            path(&[(4., 20.), (8., 19.), (19., 8.), (16., 5.), (5., 16.), (4., 20.)]);
+            path(&[(14., 6.), (17., 9.)]);
+        }
+        Tool::Rectangle => {
+            p.rect_stroke(Rect::from_two_pos(xy(4., 6.), xy(20., 18.)), 1, stroke, egui::StrokeKind::Middle);
+        }
+        Tool::PushPull => {
+            path(&[(4., 17.), (12., 21.), (20., 17.), (12., 13.), (4., 17.)]);
+            path(&[(12., 13.), (12., 3.)]);
+            path(&[(8.5, 6.5), (12., 3.), (15.5, 6.5)]);
+        }
+        Tool::Move => {
+            path(&[(12., 3.), (12., 21.)]);
+            path(&[(3., 12.), (21., 12.)]);
+            path(&[(9., 6.), (12., 3.), (15., 6.)]);
+            path(&[(9., 18.), (12., 21.), (15., 18.)]);
+            path(&[(6., 9.), (3., 12.), (6., 15.)]);
+            path(&[(18., 9.), (21., 12.), (18., 15.)]);
+        }
+        Tool::Rotate => {
+            let arc = (0..=28).map(|i| {
+                let angle = (315.0_f32 * i as f32 / 28.).to_radians();
+                xy(12. + 8. * angle.cos(), 12. + 8. * angle.sin())
+            });
+            p.line(arc.collect(), stroke);
+            path(&[(20., 4.), (20., 8.), (16., 8.)]);
+        }
+        Tool::Flip => {
+            for y in [3., 7., 11., 15., 19.] {
+                path(&[(12., y), (12., y + 2.)]);
+            }
+            path(&[(9., 7.), (4., 17.), (9., 17.), (9., 7.)]);
+            path(&[(15., 7.), (20., 17.), (15., 17.), (15., 7.)]);
+        }
+        Tool::TapeMeasure => {
+            path(&[(3., 16.), (16., 3.), (21., 8.), (8., 21.), (3., 16.)]);
+            for (x, y) in [(7., 12.), (10., 9.), (13., 6.)] {
+                path(&[(x, y), (x + 2., y + 2.)]);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 pub fn paint_bucket(p: &egui::Painter, rect: Rect, color: Color32) {

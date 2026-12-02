@@ -716,7 +716,7 @@ fn boolean_menu_choice(tool: Tool, count: usize, volume: f64) {
     h.app.selected = BTreeSet::from([a, b]);
     let before = h.app.doc.model.clone();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Union"));
+    h.frame(vec![egui::Event::PointerMoved(text_position(&output, "Advanced"))], egui::Modifiers::NONE);
     let menu = h.frame(vec![], egui::Modifiers::NONE);
     h.click(menu_text_position(&menu, tool.label()));
     if tool == Tool::Trim {

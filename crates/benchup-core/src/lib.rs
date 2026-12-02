@@ -154,6 +154,12 @@ impl Tool {
         matches!(self, Self::Image | Self::Sketch) || Self::DRAWING.contains(&self)
     }
     pub const ADVANCED: [Self; 3] = [Self::FollowMe, Self::Scale, Self::Offset];
+    pub const ADVANCED_GROUPS: [&'static [Self]; 3] =
+        [&Self::ADVANCED, &Self::MEASUREMENT_MENU, &Self::SOLID];
+
+    pub fn is_advanced(self) -> bool {
+        Self::ADVANCED_GROUPS.iter().any(|group| group.contains(&self))
+    }
     pub const ALL: [Self; 32] = [
         Self::Select,
         Self::Line,
@@ -188,7 +194,7 @@ impl Tool {
         Self::FollowMe,
         Self::Sketch,
     ];
-    pub const RAIL: [Self; 11] = [
+    pub const RAIL: [Self; 9] = [
         Self::Select,
         Self::Sketch,
         Self::Line,
@@ -197,8 +203,6 @@ impl Tool {
         Self::Move,
         Self::Rotate,
         Self::TapeMeasure,
-        Self::Dimensions,
-        Self::Union,
         Self::FollowMe,
     ];
     pub fn label(self) -> &'static str {
