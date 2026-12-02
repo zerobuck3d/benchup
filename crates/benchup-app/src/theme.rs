@@ -52,16 +52,16 @@ impl Palette {
     fn new(dark: bool) -> Self {
         if dark {
             Self {
-                ink: Color32::from_rgb(235, 230, 219),
-                accent: Color32::from_rgb(255, 124, 97),
-                muted: Color32::from_rgb(169, 163, 150),
-                border: Color32::from_rgb(55, 53, 47),
-                paper: Color32::from_rgb(39, 38, 34),
-                canvas: Color32::from_rgb(31, 30, 27),
-                surface: Color32::from_rgb(39, 38, 34),
-                green: Color32::from_rgb(146, 201, 161),
-                hovered: Color32::from_rgb(44, 43, 38),
-                selected: Color32::from_rgb(61, 42, 38),
+                ink: Color32::from_rgb(229, 234, 226),
+                accent: Color32::from_rgb(246, 142, 125),
+                muted: Color32::from_rgb(163, 175, 163),
+                border: Color32::from_rgb(65, 77, 67),
+                paper: Color32::from_rgb(30, 37, 32),
+                canvas: Color32::from_rgb(39, 47, 41),
+                surface: Color32::from_rgb(35, 43, 37),
+                green: Color32::from_rgb(143, 187, 151),
+                hovered: Color32::from_rgb(51, 64, 53),
+                selected: Color32::from_rgb(83, 49, 41),
             }
         } else {
             Self {
@@ -232,12 +232,9 @@ fn style(dark: bool) -> egui::Style {
         egui::Visuals::light()
     };
     visuals.override_text_color = Some(colors.ink);
-    if dark {
-        visuals.weak_text_color = Some(colors.muted);
-    }
     visuals.panel_fill = colors.paper;
     visuals.window_fill = colors.paper;
-    visuals.faint_bg_color = if dark { colors.hovered } else { colors.canvas };
+    visuals.faint_bg_color = colors.canvas;
     visuals.extreme_bg_color = colors.surface;
     visuals.selection.bg_fill = colors.selected;
     visuals.selection.stroke = Stroke::new(1., colors.accent);

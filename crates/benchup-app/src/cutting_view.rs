@@ -392,7 +392,7 @@ fn draw_sheet(ui: &mut egui::Ui, stock: &cutting_layout::Stock, rows: &[CutRow])
     let colors = crate::theme::Palette::for_ui(ui);
     let dark_mode = ui.visuals().dark_mode;
     let background = if dark_mode {
-        Color32::from_rgb(76, 66, 51)
+        colors.canvas
     } else {
         Color32::from_gray(235)
     };
