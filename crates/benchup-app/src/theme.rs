@@ -41,6 +41,11 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn sidebar_fill(ui: &egui::Ui) -> Color32 {
+        let colors = Self::for_ui(ui);
+        if ui.visuals().dark_mode { colors.paper } else { colors.surface }
+    }
+
     pub fn for_ui(ui: &egui::Ui) -> Self {
         Self::new(ui.visuals().dark_mode)
     }

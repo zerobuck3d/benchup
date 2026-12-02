@@ -1151,7 +1151,7 @@ mod tests {
                             )),
                             ..Default::default()
                         },
-                        |ui| app.outliner_contents(ui),
+                        |ui| app.outliner_contents(ui, false),
                     ));
                 }
                 let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
@@ -1215,7 +1215,7 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 900.))),
                     ..Default::default()
                 },
-                |ui| app.outliner_contents(ui),
+                |ui| app.outliner_contents(ui, false),
             );
             let mut labels = Vec::new();
             for shape in &output.shapes {
@@ -1420,6 +1420,29 @@ mod tests {
     }
 
     #[test]
+    fn lone_outliner_uses_remaining_pane_height() {
+        for fill_pane in [false, true] {
+            let (mut app, ..) = nested_model();
+            let ctx = egui::Context::default();
+            let _ = ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 900.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let bottom = ui.available_rect_before_wrap().bottom();
+                    let body = ui.scope(|ui| app.outliner_contents(ui, fill_pane));
+                    if fill_pane {
+                        assert!((bottom - body.response.rect.bottom()).abs() <= 1.);
+                    } else {
+                        assert!(body.response.rect.bottom() < bottom);
+                    }
+                },
+            );
+        }
+    }
+
+    #[test]
     fn expanded_geometry_renders_selected_text() {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let id = app.doc.model.add_text(DVec3::ZERO, DVec3::Y, "Beam label").unwrap();
@@ -1431,7 +1454,7 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 900.))),
                 ..Default::default()
             },
-            |ui| app.outliner_contents(ui),
+            |ui| app.outliner_contents(ui, false),
         );
         assert!(!output.shapes.is_empty());
         assert_eq!(app.selected, BTreeSet::from([id]));
@@ -1449,7 +1472,7 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 900.))),
                 ..Default::default()
             },
-            |ui| app.outliner_contents(ui),
+            |ui| app.outliner_contents(ui, false),
         );
         fn texts(shape: &egui::Shape, labels: &mut Vec<String>) {
             match shape {
@@ -1486,7 +1509,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| app.outliner_contents(ui),
+                |ui| app.outliner_contents(ui, false),
             );
             // AccessKit sends node deltas; retain a tree for bounds queries.
             if let Some(update) = output.platform_output.accesskit_update.as_mut() {
@@ -1611,7 +1634,7 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400., 650.))),
                     ..Default::default()
                 },
-                |ui| app.outliner_contents(ui),
+                |ui| app.outliner_contents(ui, false),
             );
             let rect = ctx
                 .read_response(egui::Id::unique(OUTLINER_SEARCH_ID))
@@ -1632,7 +1655,7 @@ mod tests {
 }
 
 impl BenchUpApp {
-    pub(in crate::app) fn outliner_contents(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn outliner_contents(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
         let hint = tr!("outliner.search_objects");
         let search = ui
             .add(
@@ -1685,13 +1708,18 @@ impl BenchUpApp {
                 .flatten(),
         };
         // Keep search outside the bounded tree viewport so it stays visible while browsing objects.
+        let tree_height = if fill_pane {
+            ui.available_height()
+        } else {
+            (ui.clip_rect().bottom() - ui.cursor().min.y).clamp(60., 480.)
+        };
         let scroll = restored_scroll_area(
             ui,
             "outliner_tree",
             egui::ScrollArea::both()
                 .id_salt("outliner_tree")
-                .max_height((ui.clip_rect().bottom() - ui.cursor().min.y).clamp(60., 480.))
-                .auto_shrink([false, true]),
+                .max_height(tree_height)
+                .auto_shrink([false, !fill_pane]),
         )
         .show(ui, |ui| {
             ui.spacing_mut().indent = 16.;

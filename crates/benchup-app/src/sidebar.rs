@@ -2016,7 +2016,7 @@ mod preference_tests {
                 true,
                 None,
                 Some(viewport),
-                |ui| app.outliner_contents(ui),
+                |ui| app.outliner_contents(ui, false),
             );
             header = panel.inner.rect;
         });
@@ -2529,7 +2529,7 @@ mod preference_tests {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 900.))),
                     ..Default::default()
                 },
-                |ui| app.outliner_contents(ui),
+                |ui| app.outliner_contents(ui, false),
             );
         };
         render(&ctx, &mut app);
@@ -5645,7 +5645,7 @@ fn inspector_header(
     let painter = ui.painter();
     if sticky {
         // Cover any content that has scrolled underneath the pinned header.
-        painter.rect_filled(rect, 0, colors.surface);
+        painter.rect_filled(rect, 0, Palette::sidebar_fill(ui));
     }
     let visuals = ui.style().interact(&header);
     painter.rect_filled(rect, 6, visuals.weak_bg_fill);

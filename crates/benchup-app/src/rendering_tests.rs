@@ -147,7 +147,7 @@ fn joinery_and_annotations_remain_retained_while_the_outliner_is_open() {
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
     let render_with_outliner = |app: &mut BenchUpApp| {
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            app.outliner_contents(ui);
+            app.outliner_contents(ui, false);
             app.paint_scene(ui, rect);
         });
     };

@@ -801,7 +801,7 @@ impl BenchUpApp {
             fill_height,
             (!floating).then_some(ui.clip_rect()),
             |ui| match section {
-                InspectorSection::Outliner => self.outliner_contents(ui),
+                InspectorSection::Outliner => self.outliner_contents(ui, fill_height.is_some()),
                 InspectorSection::EntityInfo => self.entity_info_contents(ui),
                 InspectorSection::Components => self.components_contents(ui),
                 InspectorSection::Tags => self.tags_contents(ui),
@@ -828,7 +828,7 @@ impl BenchUpApp {
         if let Some(background) = background {
             panel_ui.painter().set(
                 background,
-                egui::Shape::rect_filled(panel.response.rect, 6, colors.surface),
+                egui::Shape::rect_filled(panel.response.rect, 6, Palette::sidebar_fill(ui)),
             );
         }
         let header = panel.inner

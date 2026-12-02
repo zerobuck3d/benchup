@@ -3634,7 +3634,7 @@ impl BenchUpApp {
             .exact_size(64.)
             .frame(
                 egui::Frame::new()
-                    .fill(if dark { colors.paper } else { Color32::from_gray(235) })
+                    .fill(if dark { colors.canvas } else { Color32::from_gray(235) })
                     .inner_margin(egui::Margin::symmetric(18, 12)),
             )
             .show(ui, |ui| {
@@ -4476,7 +4476,7 @@ impl BenchUpApp {
             let mut open = self.inspector;
             egui::Window::new(tr!("app.inspector"))
                 .id(egui::Id::unique("Inspector"))
-                .frame(egui::Frame::window(ui.style()).fill(Palette::for_ui(ui).surface))
+                .frame(egui::Frame::window(ui.style()).fill(Palette::sidebar_fill(ui)))
                 .open(&mut open)
                 .interactable(self.inspector)
                 .default_width(560.)
@@ -4539,13 +4539,12 @@ impl BenchUpApp {
         } else {
             preferred_width.clamp(MIN_INSPECTOR_WIDTH, maximum_width)
         };
-        let colors = Palette::for_ui(ui);
         let mut open = self.inspector;
         let panel = panel
             .exact_size(width)
             .resizable(false)
-            .show_separator_line(false)
-            .frame(egui::Frame::new().fill(colors.surface))
+            .show_separator_line(true)
+            .frame(egui::Frame::new().fill(Palette::sidebar_fill(ui)))
             .show_collapsible(ui, &mut open, |ui| {
                 ui.spacing_mut().scroll.bar_outer_margin = 0.;
                 self.sidebar_contents(ui, side);
