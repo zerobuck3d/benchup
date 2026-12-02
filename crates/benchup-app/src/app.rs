@@ -102,8 +102,6 @@ mod measurement_tools;
 mod move_tool;
 #[path = "offset_tool.rs"]
 mod offset_tool;
-#[path = "follow_me.rs"]
-mod follow_me;
 #[path = "rotate_tool.rs"]
 mod rotate_tool;
 #[path = "scale_tool.rs"]
@@ -292,7 +290,6 @@ enum GestureKind {
     GrainDirection,
     WoodGlue,
     Router,
-    FollowMe,
     Solid,
     Measure,
     Paste,
@@ -468,7 +465,6 @@ pub struct BenchUpApp {
     solid_tool: Tool,
     advanced_tool: Tool,
     solid_first: Option<u64>,
-    follow_me: follow_me::State,
     solid_volume_cache: solid_tools::VolumeCache,
     selection_measurements: selection_measurements::Cache,
     flip_hover: Option<Axis>,
@@ -680,9 +676,8 @@ impl BenchUpApp {
             tool_rail_separators: tool_rail::DEFAULT_SEPARATORS.to_vec(),
             measurement_tool: Tool::Dimensions,
             solid_tool: Tool::Union,
-            advanced_tool: Tool::FollowMe,
+            advanced_tool: Tool::Scale,
             solid_first: None,
-            follow_me: Default::default(),
             solid_volume_cache: Default::default(),
             selection_measurements:Default::default(),
             flip_hover: None,
@@ -871,7 +866,6 @@ impl BenchUpApp {
         self.drawing_orbit_pivot = None;
         self.hover = None;
         self.solid_first = None;
-        self.follow_me.reset();
         self.flip_hover = None;
         if tool.is_solid() {
             self.solid_tool = tool;
@@ -976,7 +970,6 @@ impl BenchUpApp {
     }
     fn finish_recorded_edit(&mut self, ctx: &egui::Context, geometry_changed: bool) {
         self.solid_first = None;
-        self.follow_me.reset();
         self.last_move_copy = None;
         self.measurement = None;
         self.modeling = None;
@@ -1019,7 +1012,6 @@ impl BenchUpApp {
         self.drawing_axis_guides.clear();
         self.drawing_projection = None;
         self.solid_first = None;
-        self.follow_me.reset();
         self.flip_hover = None;
         self.last_move_copy = None;
         self.measurement = None;
@@ -2693,7 +2685,6 @@ impl BenchUpApp {
             let editing_operation = self.last_move_copy.is_some()
                 || solid_operation
                 || measurement_operation
-                || self.follow_me.is_tracing()
                 || self.drawing.is_some()
                 || self.modeling.is_some()
                 || self.gesture.is_some()
@@ -2711,7 +2702,6 @@ impl BenchUpApp {
             self.last_move_copy = None;
             let completed_group = self.line_group;
             self.stop_drawing();
-            self.follow_me.reset();
             self.modeling = None;
             self.notice = None;
             self.help = false;
@@ -3807,8 +3797,6 @@ impl BenchUpApp {
                     (false, false) => tr!("app.move_ctrl_toggles_copy_click_base_point_and"),
                 }
             }
-        } else if self.tool == Tool::FollowMe {
-            self.follow_me_status()
         } else if self.tool.is_solid() {
             self.solid_status()
         } else if self.tool.is_measuring() {
@@ -4838,10 +4826,6 @@ impl BenchUpApp {
             self.update_grain_pointer(pos);
             return;
         }
-        if self.tool == Tool::FollowMe && self.paste_preview.is_none() {
-            self.follow_me_pointer(pos);
-            return;
-        }
         if self.tool == Tool::Router && self.paste_preview.is_none() {
             self.hover = self.router_edge_at(pos);
             self.snap = None;
@@ -5339,7 +5323,6 @@ impl BenchUpApp {
                     self.update_drawing_orbit(modifiers);
                     if button == egui::PointerButton::Secondary {
                         self.solid_first = None;
-                        self.follow_me.reset();
                         self.flip_hover = None;
                         self.measurement = None;
                         self.drawing = None;
@@ -5384,7 +5367,6 @@ impl BenchUpApp {
                                 Tool::GrainDirection => GestureKind::GrainDirection,
                                 Tool::WoodGlue => GestureKind::WoodGlue,
                                 Tool::Router => GestureKind::Router,
-                                Tool::FollowMe => GestureKind::FollowMe,
                                 Tool::Flip
                                 | Tool::OuterShell
                                 | Tool::Union
@@ -5572,11 +5554,6 @@ impl BenchUpApp {
                                     && gesture.start.distance(pos) < 5. =>
                             {
                                 self.measurement_click(pos, ctx);
-                            }
-                            GestureKind::FollowMe
-                                if self.viewport.contains(pos) && gesture.start.distance(pos) < 5. =>
-                            {
-                                self.follow_me_click(pos, ctx);
                             }
                             GestureKind::Router
                                 if self.viewport.contains(pos) && gesture.start.distance(pos) < 5. =>
@@ -5813,7 +5790,6 @@ impl BenchUpApp {
 
     fn paint_scene_with_background(&mut self, ui: &egui::Ui, rect: Rect, background: bool) {
         let evaluated = self.history_preview.is_some()
-            || self.follow_me.preview.is_some()
             || self
                 .modeling
                 .as_ref()
@@ -5905,7 +5881,6 @@ impl BenchUpApp {
         let colors = Palette::for_ui(ui);
         let faces = FacePalette::for_ui(ui);
         let committed = self.history_preview.is_none()
-            && self.follow_me.preview.is_none()
             && self.modeling.as_ref().is_none_or(|edit| edit.preview.is_none());
         let source_revision = (committed && self.doc.model.connections.is_empty()
             && self.doc.model.routes.is_empty()).then(|| self.document_revision(ui.ctx()));
@@ -5917,7 +5892,6 @@ impl BenchUpApp {
             self.modeling
                 .as_ref()
                 .and_then(|edit| edit.preview.as_ref())
-                .or(self.follow_me.preview.as_ref())
                 .unwrap_or(&self.doc.model)
         });
         let evaluated = !model.connections.is_empty() || !model.routes.is_empty();
@@ -5925,7 +5899,7 @@ impl BenchUpApp {
             #[cfg(not(target_arch = "wasm32"))]
             let _profile = viewport_benchmark::scope("geometry_update");
             self.joinery_geometry.update_render(model,
-                self.history_preview.is_none() && (self.follow_me.preview.is_some() || self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some())),
+                self.history_preview.is_none() && self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some()),
                 ui.ctx(), &self.doc.display, &self.shadow_cache, machining_revision);
         } else {
             self.joinery_geometry.clear_removed_connections();

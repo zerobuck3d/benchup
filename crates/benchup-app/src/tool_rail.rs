@@ -380,7 +380,7 @@ impl BenchUpApp {
         let tool = self.tool_for_rail_slot(slot);
         let groups: &[&[Tool]] = match slot {
             Tool::Line => &[&Tool::DRAWING],
-            Tool::FollowMe => &Tool::ADVANCED_GROUPS,
+            Tool::Scale => &Tool::ADVANCED_GROUPS,
             _ => &[],
         };
         let active = self.active_rail_slot() == slot;
@@ -398,7 +398,7 @@ impl BenchUpApp {
             egui::Popup::close_all(ui.ctx());
         }
         let label = match slot {
-            Tool::FollowMe => tr!("follow_me.advanced_tools"),
+            Tool::Scale => tr!("tools.advanced"),
             _ => tool.label(),
         };
         response.widget_info(|| {
@@ -520,7 +520,7 @@ impl BenchUpApp {
         if Tool::DRAWING.contains(&self.tool) {
             Tool::Line
         } else if self.tool.is_advanced() {
-            Tool::FollowMe
+            Tool::Scale
         } else {
             self.tool
         }
@@ -529,7 +529,7 @@ impl BenchUpApp {
     fn tool_for_rail_slot(&self, slot: Tool) -> Tool {
         match slot {
             Tool::Line => self.drawing_tool,
-            Tool::FollowMe => self.advanced_tool,
+            Tool::Scale => self.advanced_tool,
             tool => tool,
         }
     }

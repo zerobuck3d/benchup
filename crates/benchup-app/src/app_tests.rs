@@ -1050,13 +1050,13 @@ fn separators_drag_left_right_and_to_the_end_without_activating_tools() {
     for (source, target_tool, before) in [
         (0, Tool::Move, false),
         (3, Tool::Select, true),
-        (0, Tool::FollowMe, false),
+        (0, Tool::Scale, false),
     ] {
         let mut h = Harness::new();
         h.app.tool_rail_separators = vec![source];
         let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
         let start = rail_separator_positions(&output)[0];
-        let label = if target_tool == Tool::FollowMe { tr!("follow_me.advanced_tools") } else { target_tool.label() };
+        let label = if target_tool == Tool::Scale { tr!("tools.advanced") } else { target_tool.label() };
         let end = text_position(&output, label) + egui::vec2(if before { -20. } else { 20. }, 0.);
         let insertion = h.app.tool_rail_order.iter().position(|&tool| tool == target_tool).unwrap()
             + usize::from(!before);
@@ -1187,7 +1187,7 @@ fn clicking_a_tool_group_reactivates_its_last_used_tool() {
             h.app.set_tool(Tool::Select);
             let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
             let label = if tool.is_advanced() {
-                tr!("follow_me.advanced_tools")
+                tr!("tools.advanced")
             } else {
                 tool.label()
             };
@@ -1320,10 +1320,10 @@ fn floating_toolbar_fits_the_viewport_and_scrolls_without_zooming_the_model() {
     assert_eq!(h.app.doc.camera, camera);
     assert_eq!(h.app.tool, Tool::Select);
     let output = h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
-    let button = text_position(&output, tr!("follow_me.advanced_tools"));
+    let button = text_position(&output, tr!("tools.advanced"));
     assert!(rail.contains(button));
     h.click(button);
-    assert_eq!(h.app.tool, Tool::FollowMe);
+    assert_eq!(h.app.tool, Tool::Scale);
     assert!(h.app.doc.history.is_empty());
 }
 
@@ -3186,7 +3186,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool) {
         let depth_view = depth.create_view(&Default::default());
         let rail_menu = match snapshot {
             "drawing-menu" => Some(app.drawing_tool.label()),
-            "solid-menu" | "measurement-menu" => Some(tr!("follow_me.advanced_tools")),
+            "solid-menu" | "measurement-menu" => Some(tr!("tools.advanced")),
             _ => None,
         };
         let rail_menu_point = rail_menu.map(|label| {
@@ -8233,9 +8233,6 @@ fn v_press_and_release_in_one_frame_cancel_an_interrupted_click() {
     assert!(h.app.doc.model.edges.is_empty());
     assert!(h.app.gesture.is_none());
 }
-
-#[path = "follow_me_ui_tests.rs"]
-mod follow_me_ui_tests;
 
 #[test]
 fn dimension_placement_aligns_to_a_parallel_annotation_beyond_its_measured_span() {

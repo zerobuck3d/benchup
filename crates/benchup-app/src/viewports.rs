@@ -329,7 +329,6 @@ impl BenchUpApp {
             Tool::Orbit => "orbit-origin-selector",
             Tool::Polygon => "polygon-options",
             Tool::Sketch => "sketch-options",
-            Tool::FollowMe => "follow-me-options",
             _ => return,
         };
         let mut tool_rect = rect;
@@ -343,10 +342,6 @@ impl BenchUpApp {
             |ui, control_height| {
                 if self.tool == Tool::Sketch {
                     self.sketch_stock_selector(ui, (rect.width() - 32.).clamp(100., 225.));
-                    return;
-                }
-                if self.tool == Tool::FollowMe {
-                    self.follow_me_options(ui, control_height);
                     return;
                 }
                 if self.tool == Tool::Polygon {

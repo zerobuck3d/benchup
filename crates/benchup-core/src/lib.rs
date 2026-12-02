@@ -21,7 +21,6 @@ pub mod guides;
 pub mod inference;
 pub mod measurements;
 pub mod modeling;
-pub mod follow_me;
 pub mod objects;
 mod reparent;
 pub mod selection;
@@ -90,6 +89,7 @@ pub enum Tool {
     Intersect,
     Trim,
     Split,
+    #[serde(alias = "follow_me")]
     Scale,
     Offset,
     Move,
@@ -105,7 +105,6 @@ pub enum Tool {
     Walk,
     WoodGlue,
     Router,
-    FollowMe,
 }
 
 impl Tool {
@@ -153,14 +152,14 @@ impl Tool {
     pub fn is_drawing(self) -> bool {
         matches!(self, Self::Image | Self::Sketch) || Self::DRAWING.contains(&self)
     }
-    pub const ADVANCED: [Self; 3] = [Self::FollowMe, Self::Scale, Self::Offset];
+    pub const ADVANCED: [Self; 2] = [Self::Scale, Self::Offset];
     pub const ADVANCED_GROUPS: [&'static [Self]; 3] =
         [&Self::ADVANCED, &Self::MEASUREMENT_MENU, &Self::SOLID];
 
     pub fn is_advanced(self) -> bool {
         Self::ADVANCED_GROUPS.iter().any(|group| group.contains(&self))
     }
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 31] = [
         Self::Select,
         Self::Line,
         Self::Rectangle,
@@ -191,7 +190,6 @@ impl Tool {
         Self::Walk,
         Self::WoodGlue,
         Self::Router,
-        Self::FollowMe,
         Self::Sketch,
     ];
     pub const RAIL: [Self; 9] = [
@@ -203,7 +201,7 @@ impl Tool {
         Self::Move,
         Self::Rotate,
         Self::TapeMeasure,
-        Self::FollowMe,
+        Self::Scale,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -238,7 +236,6 @@ impl Tool {
             Self::Walk => "Walk",
             Self::WoodGlue => tr!("wood_glue.tool"),
             Self::Router => tr!("router.router"),
-            Self::FollowMe => tr!("follow_me.tool"),
         }
     }
     pub fn shortcut(self) -> &'static str {
@@ -266,7 +263,7 @@ impl Tool {
             Self::TapeMeasure => "T",
             Self::Protractor => "A",
             Self::Dimensions => "I",
-            Self::Arc | Self::Text | Self::GrainDirection | Self::Walk | Self::WoodGlue | Self::Router | Self::FollowMe => "",
+            Self::Arc | Self::Text | Self::GrainDirection | Self::Walk | Self::WoodGlue | Self::Router => "",
             Self::Erase => "E",
             Self::Orbit => "O",
         }
@@ -329,7 +326,6 @@ impl Tool {
             Self::GrainDirection => tr!("tools.place_the_grain_anchor"),
             Self::WoodGlue => tr!("wood_glue.instructions"),
             Self::Router => tr!("router.click_edges"),
-            Self::FollowMe => tr!("follow_me.instructions"),
             Self::Walk => "Click a floor face to start walking at eye level. Escape exits Walk.",
         }
     }

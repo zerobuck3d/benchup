@@ -53,7 +53,6 @@ impl OrbitOrigin {
 pub(super) struct InspectorPreferences {
     joinery: joinery::Preferences,
     router: router::Preferences,
-    follow_me: follow_me::Preferences,
     fasteners: fasteners::Preferences,
     sharing: sharing::Preferences,
     account_open: bool,
@@ -127,7 +126,6 @@ impl Default for InspectorPreferences {
         Self {
             joinery: Default::default(),
             router: Default::default(),
-            follow_me: Default::default(),
             fasteners: Default::default(),
             sharing: Default::default(),
             account_open: false,
@@ -430,29 +428,21 @@ mod guide_preference_tests {
     }
 
     #[test]
-    fn follow_me_options_and_advanced_tool_slot_restore_without_a_model_edit() {
-        let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.follow_me, follow_me::Preferences::default());
-        let old_order: Vec<_> = Tool::RAIL.iter().copied().filter(|t| *t != Tool::FollowMe).collect();
-        let normalized = normalized_tool_rail_order(&old_order);
-        assert_eq!(&normalized[..old_order.len()], old_order.as_slice());
-        assert_eq!(normalized.last(), Some(&Tool::FollowMe));
+    fn retired_follow_me_preferences_restore_the_advanced_slot_as_scale() {
+        use eframe::Storage as _;
+
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        app.set_tool(Tool::FollowMe);
-        app.follow_me.preferences = follow_me::Preferences { roll: 37.5, reverse: true };
-        app.reorder_rail_tool(Tool::FollowMe, 0);
-        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        assert!(storage.flushed);
-        assert!(!app.project.modified);
-        assert!(app.dirty_since.is_none());
+        storage.set_string(
+            PREFERENCE_KEY,
+            "(tools:(active:follow_me,advanced:follow_me),follow_me:(roll:37.5,reverse:true),\
+              tool_rail_order:[follow_me,move],tool_rail_order_revision:4)".into(),
+        );
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
-        assert_eq!(restored.tool, Tool::FollowMe);
-        assert_eq!(restored.follow_me.preferences, app.follow_me.preferences);
-        assert!(restored.follow_me.preview.is_none());
-        assert_eq!(restored.tool_rail_order[0], Tool::FollowMe);
+        restored.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(restored.tool, Tool::Scale);
+        assert_eq!(restored.advanced_tool, Tool::Scale);
+        assert_eq!(&restored.tool_rail_order[..2], &[Tool::Scale, Tool::Move]);
     }
 
     #[test]
@@ -461,7 +451,7 @@ mod guide_preference_tests {
         let mut storage = Storage::default();
         let legacy = InspectorPreferences {
             tool_rail_order: vec![
-                Tool::Offset, Tool::Move, Tool::FollowMe, Tool::Scale, Tool::Select,
+                Tool::Offset, Tool::Move, Tool::Scale, Tool::Scale, Tool::Select,
             ],
             tool_rail_order_revision: 2,
             tool_rail_separators: Some(vec![1, 3, 4, 5]),
@@ -473,9 +463,9 @@ mod guide_preference_tests {
         app.restore_inspector_preferences(&ctx, Some(&storage));
         assert_eq!(
             &app.tool_rail_order[..3],
-            &[Tool::Move, Tool::FollowMe, Tool::Select]
+            &[Tool::Move, Tool::Scale, Tool::Select]
         );
-        assert!(!app.tool_rail_order.contains(&Tool::Scale));
+        assert_eq!(app.tool_rail_order.iter().filter(|&&t| t == Tool::Scale).count(), 1);
         assert!(!app.tool_rail_order.contains(&Tool::Offset));
         assert_eq!(app.tool_rail_separators, vec![0, 2, 4]);
         assert_eq!(app.tool, Tool::Scale);
@@ -529,13 +519,13 @@ mod guide_preference_tests {
         for (order, separators) in [
             // Older layouts used Router as the shared Wood slot.
             (
-                vec![Tool::Move, Tool::Router, Tool::Select, Tool::FollowMe],
+                vec![Tool::Move, Tool::Router, Tool::Select, Tool::Scale],
                 vec![1, 2, 4],
             ),
             (
                 vec![
                     Tool::Move, Tool::WoodGlue, Tool::Paint, Tool::Select,
-                    Tool::Router, Tool::FollowMe,
+                    Tool::Router, Tool::Scale,
                 ],
                 vec![1, 3, 6],
             ),
@@ -552,14 +542,14 @@ mod guide_preference_tests {
             app.restore_inspector_preferences(&ctx, Some(&storage));
             assert_eq!(
                 &app.tool_rail_order[..4],
-                &[Tool::Move, Tool::Select, Tool::Sketch, Tool::FollowMe]
+                &[Tool::Move, Tool::Select, Tool::Sketch, Tool::Scale]
             );
             for tool in [Tool::Paint, Tool::WoodGlue, Tool::Router] {
                 assert!(!app.tool_rail_order.contains(&tool));
             }
             assert_eq!(app.tool_rail_separators, vec![1, 4]);
 
-            app.reorder_rail_tool(Tool::FollowMe, 0);
+            app.reorder_rail_tool(Tool::Scale, 0);
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(storage.flushed);
             assert!(!app.project.modified);
@@ -862,7 +852,7 @@ impl Default for ToolPreferences {
             drawing: Tool::Line,
             measurement: Tool::Dimensions,
             solid: Tool::Union,
-            advanced: Tool::FollowMe,
+            advanced: Tool::Scale,
             polygon_sides: 6,
             push_pull_new_faces: false,
             move_copy: false,
@@ -1224,10 +1214,6 @@ impl BenchUpApp {
         preferences.tools.restore(self);
         self.sketch_stock_id = preferences.sketch_stock_id;
         self.orbit_origin = preferences.orbit_origin;
-        self.follow_me.preferences = follow_me::Preferences {
-            roll: if preferences.follow_me.roll.is_finite() { preferences.follow_me.roll.clamp(-180., 180.) } else { 0. },
-            reverse: preferences.follow_me.reverse,
-        };
         let mut order = preferences.tool_rail_order.clone();
         let mut separators = preferences.tool_rail_separators.clone();
         // Introduce each new slot beside its neighbor in older layouts. A separator
@@ -1254,7 +1240,9 @@ impl BenchUpApp {
         let removed_slots: Vec<_> = order
             .iter()
             .enumerate()
-            .filter_map(|(index, tool)| (!Tool::RAIL.contains(tool)).then_some(index))
+            .filter_map(|(index, tool)| {
+                (!Tool::RAIL.contains(tool) || order[..index].contains(tool)).then_some(index)
+            })
             .collect();
         self.tool_rail_separators = match &separators {
             Some(saved) => saved
@@ -1274,8 +1262,8 @@ impl BenchUpApp {
         self.tool_rail_separators.dedup();
         // Keep the Advanced slot at the end of layouts saved before it was added.
         if preferences.tool_rail_order_revision < 2 {
-            self.tool_rail_order.retain(|tool| *tool != Tool::FollowMe);
-            self.tool_rail_order.push(Tool::FollowMe);
+            self.tool_rail_order.retain(|tool| *tool != Tool::Scale);
+            self.tool_rail_order.push(Tool::Scale);
         }
         self.project.recent = preferences.recent_projects.clone();
         self.project.recent.truncate(10);
@@ -1399,7 +1387,6 @@ impl BenchUpApp {
         InspectorPreferences {
             joinery: self.joinery.clone(),
             router: self.router,
-            follow_me: self.follow_me.preferences,
             fasteners: self.fasteners.clone(),
             sharing: self.sharing.preferences.clone(),
             account_open: self.account.open,
@@ -3476,7 +3463,7 @@ mod preference_tests {
             assert_eq!(app.drawing_tool, Tool::Polygon);
             assert_eq!(app.measurement_tool, Tool::Dimensions);
             assert_eq!(app.solid_tool, Tool::Union);
-            assert_eq!(app.advanced_tool, Tool::FollowMe);
+            assert_eq!(app.advanced_tool, Tool::Scale);
             assert_eq!(app.polygon_sides, expected);
         }
     }
