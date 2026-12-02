@@ -3690,6 +3690,8 @@ impl BenchUpApp {
                         ui.add(egui::Separator::default().vertical().spacing(12.));
                     }
                     self.agent_status_chip(ui);
+                    #[cfg(target_arch = "wasm32")]
+                    Self::fullscreen_button(ui, foreground);
                     let suggestion_icon = egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
                         icons::line_icon(ui.painter(), args.rect.center(), "suggest_feature", args.fallback_text_color);
                     });
@@ -3706,8 +3708,6 @@ impl BenchUpApp {
                     if suggestion.clicked() {
                         crate::system_info::request_issue(&ctx);
                     }
-                    #[cfg(target_arch = "wasm32")]
-                    Self::fullscreen_button(ui, foreground);
                     ui.scope(|ui| {
                         // Use the standard button style for the theme toggle.
                         ui.visuals_mut().widgets.inactive = ctx.global_style().visuals.widgets.inactive;
