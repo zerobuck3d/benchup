@@ -2,7 +2,9 @@
 //! so the preview and the PDF draw the same layout.
 use super::{currency, stock_settings};
 use crate::cutting_layout::{self, Settings as LayoutSettings};
-use crate::cutting_plan::{self, CutRow, CutView, Grain, metric_length, mark_color, piece_mark};
+use crate::cutting_plan::{
+    self, CutRow, CutView, Grain, MaterialSection, metric_length, mark_color, piece_mark,
+};
 use crate::inspector_table::{Column, InspectorTable};
 use crate::natural_text::TextUi as _;
 use benchup_core::{Model, tr};
@@ -92,24 +94,54 @@ fn compute(model: &Model, selected: &BTreeSet<u64>, settings: LayoutSettings) ->
         .map(|plan| plan.view(settings))
 }
 
+/// Pieces clicked in the cut list, to select in the model. With `additive`, they are
+/// toggled in the current selection instead of replacing it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Pick {
+    pub objects: Vec<u64>,
+    pub additive: bool,
+}
+
+fn pick(ui: &egui::Ui, objects: impl IntoIterator<Item = Option<u64>>) -> Option<Pick> {
+    let objects: BTreeSet<u64> = objects.into_iter().flatten().collect();
+    (!objects.is_empty()).then(|| Pick {
+        objects: objects.into_iter().collect(),
+        additive: ui.input(|input| input.modifiers.shift || input.modifiers.command),
+    })
+}
+
+fn row_selected(row: &CutRow, selected: &BTreeSet<u64>) -> bool {
+    row.objects.iter().flatten().any(|id| selected.contains(id))
+}
+
+/// The finished layout, or the reason there is none yet.
+pub(crate) fn finished(view: Option<&CutResult>) -> Result<&CutView, String> {
+    match view {
+        Some(Ok(view)) => Ok(view),
+        Some(Err(message)) => Err(message.clone()),
+        None => Err(tr!("cutting_view.calculating").into()),
+    }
+}
+
+/// The cut table and stock sheets. `selected` holds the objects selected in the model;
+/// their rows and pieces are highlighted, and a click returns the pieces to select.
+/// With `reveal`, the first selected row is scrolled into view. The second value is
+/// true once that row has been found, so the caller asks only once.
 pub(crate) fn show(
     ui: &mut egui::Ui,
-    view: Option<&CutResult>,
-    catalog: &stock_settings::Settings,
+    view: &CutView,
+    selected: &BTreeSet<u64>,
     kerf_mm: f64,
-    used_cost: bool,
-) {
-    let view = match view {
-        Some(Ok(view)) => view,
-        Some(Err(message)) => {
-            ui.text_label(message.as_str());
-            return;
-        }
-        None => {
-            ui.text_weak(tr!("cutting_view.calculating"));
-            return;
-        }
-    };
+    reveal: bool,
+) -> (Option<Pick>, bool) {
+    let mut picked = None;
+    let mut revealed = !reveal;
+    let colors = crate::theme::Palette::for_ui(ui);
+    // Rows have no stripes, so hover shows which row a click selects. The row
+    // hovered last frame is filled before it is drawn again.
+    let hover_id = ui.make_persistent_id("cut_row_hover");
+    let hovered_before: Option<(usize, usize)> = ui.data(|data| data.get_temp(hover_id));
+    let mut hovered_now = None;
     if view.skipped > 0 {
         ui.text_weak(tr!("cutting_plan.omitted_items", count = view.skipped));
     }
@@ -139,27 +171,44 @@ pub(crate) fn show(
             pieces = tr!("common.pieces", count = pieces),
             area = section.area
         ));
+        // One column per dimension, always in millimetres and right-aligned, so
+        // sizes can be compared down the table.
         let mut table = InspectorTable::new(
             ui.available_width(),
             [
                 Column::fixed(64.),
                 Column::flex(1.),
-                Column::fixed(176.),
-                Column::fixed(80.),
+                Column::fixed(56.),
+                Column::fixed(DIMENSION_WIDTH),
+                Column::fixed(DIMENSION_WIDTH),
+                Column::fixed(DIMENSION_WIDTH),
             ],
-        )
-        .striped();
-        table.header(
+        );
+        let (left, right) = (egui::Align::Min, egui::Align::Max);
+        table.header_aligned(
             ui,
             [
                 tr!("cutting_view.mark"),
                 tr!("cutting_view.parts"),
-                tr!("cutting_view.size"),
-                tr!("time_estimates.quantity"),
+                tr!("cutting_view.quantity"),
+                tr!("app.length"),
+                tr!("app.width"),
+                tr!("stock_settings.thickness"),
             ],
+            [left, left, right, right, right, right],
         );
         for row in &section.rows {
-            table.row(ui, (index, row.mark), |column, cell| match column {
+            let chosen = row_selected(row, selected);
+            let fill = if chosen {
+                Some(colors.selected)
+            } else {
+                (hovered_before == Some((index, row.mark))).then_some(colors.hovered)
+            };
+            let [thickness, width, length] = row.dimensions;
+            let number = |cell: &mut egui::Ui, value: String| {
+                cell.with_layout(egui::Layout::top_down(right), |ui| ui.text_label(value));
+            };
+            let rect = table.row_filled(ui, (index, row.mark), fill, |column, cell| match column {
                 0 => {
                     cell.horizontal(|ui| {
                         swatch(ui, row.mark);
@@ -168,9 +217,6 @@ pub(crate) fn show(
                 }
                 1 => {
                     cell.text_label(row.names.join(", "));
-                }
-                2 => {
-                    cell.text_label(size_text(row));
                     if row.grain == Grain::ThroughThickness {
                         cell.text_weak(tr!("cutting_plan.grain_through_thickness"));
                     }
@@ -178,10 +224,30 @@ pub(crate) fn show(
                         cell.text_weak(tr!("cutting_plan.check_shape_bounding_blank_only"));
                     }
                 }
-                _ => {
-                    cell.text_label(row.quantity.to_string());
-                }
+                2 => number(cell, row.quantity.to_string()),
+                3 => number(cell, millimetres(length)),
+                4 => number(cell, millimetres(width)),
+                _ => number(cell, millimetres(thickness)),
             });
+            if row.objects.iter().any(Option::is_some) {
+                // Registered after the cells so the whole row takes the click.
+                let response =
+                    ui.interact(rect, ui.make_persistent_id(("cut_row", index, row.mark)), Sense::click());
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    hovered_now = Some((index, row.mark));
+                }
+                if response.clicked() {
+                    picked = pick(ui, row.objects.iter().copied());
+                }
+            }
+            if chosen && !revealed {
+                // Ask once: a second request before the first lands would add up.
+                if !ui.clip_rect().contains_rect(rect) {
+                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                }
+                revealed = true;
+            }
         }
         for (number, stock) in section.layout.stock.iter().enumerate() {
             ui.text_label(tr!(
@@ -199,7 +265,9 @@ pub(crate) fn show(
             if joined {
                 ui.text_weak(tr!("cutting_plan.joinery_dashed_outlines"));
             }
-            draw_sheet(ui, stock, &section.rows);
+            if let Some(pick) = draw_sheet(ui, stock, &section.rows, selected) {
+                picked = Some(pick);
+            }
         }
         if !section.layout.oversized.is_empty() {
             ui.text_heading(tr!("cutting_plan.does_not_fit_selected_stock"));
@@ -214,11 +282,268 @@ pub(crate) fn show(
             }
         }
     }
-    show_costs(ui, view, catalog, used_cost);
+    if hovered_now != hovered_before {
+        ui.data_mut(|data| match hovered_now {
+            Some(row) => {
+                data.insert_temp(hover_id, row);
+            }
+            None => {
+                data.remove::<(usize, usize)>(hover_id);
+            }
+        });
+        ui.ctx().request_repaint();
+    }
+    (picked, revealed)
+}
+
+const PART_ROW_HEIGHT: f32 = 26.;
+
+enum PartLine<'a> {
+    Material(&'a MaterialSection),
+    Piece(&'a CutRow, usize),
+}
+
+fn part_lines(view: &CutView) -> Vec<PartLine<'_>> {
+    let mut lines = Vec::new();
+    for section in &view.sections {
+        lines.push(PartLine::Material(section));
+        for row in &section.rows {
+            lines.extend((0..row.quantity).map(|index| PartLine::Piece(row, index)));
+        }
+    }
+    lines
+}
+
+/// The last named group of a piece, such as "Leg" for "Bench/Frame/Leg".
+fn part_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
+
+/// Where the parts list was scrolled and how tall it was in the last frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ListView {
+    pub offset: f32,
+    pub height: f32,
+}
+
+/// One row per piece, grouped by material. Only the visible rows are laid out, so
+/// projects with thousands of parts stay responsive. With `reveal`, the list scrolls
+/// to the first selected piece when it is outside the last visible range.
+pub(crate) fn parts_list(
+    ui: &mut egui::Ui,
+    mut area: egui::ScrollArea,
+    view: &CutView,
+    selected: &BTreeSet<u64>,
+    reveal: Option<ListView>,
+) -> (Option<Pick>, ListView, bool) {
+    let lines = part_lines(view);
+    let first = reveal.and_then(|_| {
+        lines.iter().position(|line| match line {
+            PartLine::Piece(row, index) => {
+                row.objects.get(*index).copied().flatten().is_some_and(|id| selected.contains(&id))
+            }
+            PartLine::Material(_) => false,
+        })
+    });
+    let visible = |top: f32, list: ListView| {
+        top >= list.offset - 0.5 && top + PART_ROW_HEIGHT <= list.offset + list.height + 0.5
+    };
+    if let (Some(last), Some(first)) = (reveal, first) {
+        let height = if last.height > 0. { last.height } else { ui.available_height() };
+        let top = first as f32 * PART_ROW_HEIGHT;
+        if !visible(top, ListView { height, ..last }) {
+            area = area.vertical_scroll_offset((top + (PART_ROW_HEIGHT - height) / 2.).max(0.));
+        }
+    }
+    let colors = crate::theme::Palette::for_ui(ui);
+    let mut picked = None;
+    // show_rows adds the outer item spacing to each row, so clear it here to keep
+    // rows exactly PART_ROW_HEIGHT apart, as the reveal arithmetic expects.
+    ui.spacing_mut().item_spacing.y = 0.;
+    let output = area.show_rows(ui, PART_ROW_HEIGHT, lines.len(), |ui, range| {
+        for line in &lines[range] {
+            let (_, rect) =
+                ui.allocate_space(Vec2::new(ui.available_width(), PART_ROW_HEIGHT));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect.shrink2(Vec2::new(8., 0.)))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            match *line {
+                PartLine::Material(section) => {
+                    child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            crate::natural_text::Label::new(
+                                egui::RichText::new(section.material.name.as_str())
+                                    .small()
+                                    .strong()
+                                    .color(colors.muted),
+                            )
+                            .truncate(),
+                        );
+                    });
+                }
+                PartLine::Piece(row, index) => {
+                    let object = row.objects.get(index).copied().flatten();
+                    let chosen = object.is_some_and(|id| selected.contains(&id));
+                    let hovered = object.is_some() && ui.rect_contains_pointer(rect);
+                    if chosen || hovered {
+                        let fill = if chosen { colors.selected } else { colors.hovered };
+                        ui.painter().rect_filled(rect, 4., fill);
+                    }
+                    child.text_weak(size_text(row));
+                    child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        swatch(ui, row.mark);
+                        let path = row.parts.get(index).map_or("", String::as_str);
+                        let name = match part_name(path) {
+                            "" => tr!("cutting_plan.unnamed_part"),
+                            name => name,
+                        };
+                        ui.add(crate::natural_text::Label::new(name).truncate());
+                    });
+                    if object.is_some() {
+                        let id = ui.make_persistent_id(("cut_part", row.mark, index));
+                        let response = ui.interact(rect, id, Sense::click());
+                        if response.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if response.clicked() {
+                            picked = pick(ui, [object]);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let shown = ListView {
+        offset: output.state.clamped_offset().y,
+        height: output.inner_rect.height(),
+    };
+    let in_view = first.is_none_or(|first| visible(first as f32 * PART_ROW_HEIGHT, shown));
+    (picked, shown, in_view)
+}
+
+/// Whole-sheet totals for the stock to buy and the summary.
+pub(crate) struct Totals {
+    pub pieces: usize,
+    pub area: f64,
+    /// Share of the bought stock left over, from 0 to 100, when any stock is needed.
+    pub waste: Option<f64>,
+    costs: CostSummary,
+}
+
+pub(crate) fn totals(view: &CutView, catalog: &stock_settings::Settings) -> Totals {
+    let pieces = view
+        .sections
+        .iter()
+        .flat_map(|section| &section.rows)
+        .map(|row| row.quantity)
+        .sum();
+    let area = view.sections.iter().map(|section| section.area).sum();
+    let bought: f64 = view
+        .sections
+        .iter()
+        .map(|section| section.sheets() as f64 * section.sheet_area())
+        .sum();
+    let used: f64 = view.sections.iter().map(MaterialSection::used_area).sum();
+    Totals {
+        pieces,
+        area,
+        waste: (bought > 0.).then(|| ((1. - used / bought) * 100.).clamp(0., 100.)),
+        costs: cost_summary(view, catalog),
+    }
+}
+
+const VALUE_WIDTH: f32 = 110.;
+
+fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
+    // A fixed value column leaves the rest of the width to the labels.
+    let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
+    for (index, (label, value)) in rows.iter().enumerate() {
+        table.row(ui, ("cut_value", index), |column, cell| {
+            if column == 0 {
+                cell.text_label(label.as_str());
+            } else {
+                cell.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    ui.text_strong(value.as_str());
+                });
+            }
+        });
+    }
+}
+
+/// Stock pieces to buy per material, with the price of the whole sheets.
+pub(crate) fn stock_to_buy(ui: &mut egui::Ui, view: &CutView, totals: &Totals, currency_name: &str) {
+    let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
+    for (index, (section, cost)) in view.sections.iter().zip(&totals.costs.rows).enumerate() {
+        table.row(ui, ("cut_stock", index), |column, cell| {
+            if column == 0 {
+                cell.text_label(section.material.name.as_str());
+                let [t, w, l] = section.material.dimensions.map(metric_length);
+                cell.text_weak(tr!("cutting_view.dimensions", t, w, l));
+            } else {
+                cell.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    ui.text_strong(tr!("cutting_view.sheet_count", count = cost.sheets));
+                    if let Some(whole) = cost.whole {
+                        ui.text_weak(currency::format_value(currency_name, whole));
+                    }
+                });
+            }
+        });
+    }
+    if totals.costs.unpriced > 0 {
+        ui.text_weak(tr!("time_estimates.stock_pieces_without_price", count = totals.costs.unpriced));
+    }
+    if view.sections.iter().any(|section| section.excluded() > 0) {
+        ui.text_weak(tr!("cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts"));
+    }
+}
+
+/// Pieces, area, waste and material cost of the whole cut list.
+pub(crate) fn summary(ui: &mut egui::Ui, totals: &Totals, currency_name: &str, used_cost: bool) {
+    let mut rows = vec![
+        (tr!("cutting_view.pieces").to_owned(), totals.pieces.to_string()),
+        (
+            tr!("cutting_view.net_area").to_owned(),
+            tr!("cutting_view.area_m2", area = totals.area),
+        ),
+    ];
+    if let Some(waste) = totals.waste {
+        rows.push((
+            tr!("cutting_view.waste").to_owned(),
+            tr!("cutting_view.percent", value = waste.round()),
+        ));
+    }
+    rows.push((
+        tr!("cutting_view.material_cost").to_owned(),
+        currency::format_value(currency_name, totals.costs.whole_total),
+    ));
+    if used_cost {
+        rows.push((
+            tr!("cutting_view.used_area_cost").to_owned(),
+            currency::format_value(currency_name, totals.costs.used_total),
+        ));
+    }
+    value_table(ui, &rows);
+    if used_cost {
+        ui.text_weak(tr!("cutting_view.used_area_note"));
+    }
 }
 
 fn row_for(rows: &[CutRow], mark: usize) -> Option<&CutRow> {
     rows.iter().find(|row| row.mark == mark)
+}
+
+const DIMENSION_WIDTH: f32 = 92.;
+
+/// A length in tenths of a millimetre, in millimetres even when it is long, so a
+/// column of sizes keeps one unit.
+fn millimetres(tenths: u64) -> String {
+    if tenths.is_multiple_of(10) {
+        tr!("cutting_plan.mm", tenths / 10)
+    } else {
+        tr!("cutting_plan.mm_2", tenths / 10, tenths % 10)
+    }
 }
 
 fn size_text(row: &CutRow) -> String {
@@ -226,27 +551,10 @@ fn size_text(row: &CutRow) -> String {
     tr!("cutting_view.dimensions", t, w, l)
 }
 
-fn cost_table<const N: usize>(
-    ui: &mut egui::Ui,
-    columns: [Column; N],
-    headers: &[String],
-    rows: &[Vec<String>],
-) {
-    let mut table = InspectorTable::new(ui.available_width(), columns).striped();
-    table.header(ui, std::array::from_fn(|column| headers[column].as_str()));
-    for (index, row) in rows.iter().enumerate() {
-        table.row(ui, index, |column, cell| {
-            cell.text_label(row[column].as_str());
-        });
-    }
-}
 
 struct CostRow {
-    material: String,
     sheets: usize,
-    price: Option<f64>,
     whole: Option<f64>,
-    used: Option<f64>,
 }
 
 #[derive(Default)]
@@ -279,96 +587,9 @@ fn cost_summary(view: &CutView, catalog: &stock_settings::Settings) -> CostSumma
         if price.is_none() {
             summary.unpriced += sheets;
         }
-        summary.rows.push(CostRow {
-            material: section.material.name.clone(),
-            sheets,
-            price,
-            whole,
-            used,
-        });
+        summary.rows.push(CostRow { sheets, whole });
     }
     summary
-}
-
-fn show_costs(ui: &mut egui::Ui, view: &CutView, catalog: &stock_settings::Settings, used_cost: bool) {
-    let name = catalog.currency.as_str();
-    let code = currency::code(name);
-    ui.add_space(12.);
-    ui.text_heading(tr!("cutting_view.costs"));
-    let amount = |value: Option<f64>| {
-        value.map_or_else(
-            || tr!("time_estimates.unavailable").to_owned(),
-            |value| currency::format_value(name, value),
-        )
-    };
-    let summary = cost_summary(view, catalog);
-    let mut headers = vec![
-        tr!("cutting_view.material").to_owned(),
-        tr!("cutting_view.sheets").to_owned(),
-        tr!("time_estimates.unit_price", currency = code).to_owned(),
-        tr!("cutting_view.whole_sheets_amount", currency = code).to_owned(),
-    ];
-    let mut rows: Vec<Vec<String>> = summary
-        .rows
-        .iter()
-        .map(|row| {
-            let mut cells = vec![
-                row.material.clone(),
-                row.sheets.to_string(),
-                amount(row.price),
-                amount(row.whole),
-            ];
-            if used_cost {
-                cells.push(amount(row.used));
-            }
-            cells
-        })
-        .collect();
-    let mut total = vec![
-        tr!("cutting_view.total").to_owned(),
-        String::new(),
-        String::new(),
-        currency::format_value(name, summary.whole_total),
-    ];
-    if used_cost {
-        headers.push(tr!("cutting_view.used_area_amount", currency = code).to_owned());
-        total.push(currency::format_value(name, summary.used_total));
-    }
-    rows.push(total);
-    // InspectorTable spaces every column, so the hidden used-area column is left out rather than zero-width.
-    if used_cost {
-        cost_table(
-            ui,
-            [
-                Column::flex(1.),
-                Column::fixed(80.),
-                Column::fixed(128.),
-                Column::fixed(176.),
-                Column::fixed(176.),
-            ],
-            &headers,
-            &rows,
-        );
-        ui.text_weak(tr!("cutting_view.used_area_note"));
-    } else {
-        cost_table(
-            ui,
-            [
-                Column::flex(1.),
-                Column::fixed(80.),
-                Column::fixed(128.),
-                Column::fixed(176.),
-            ],
-            &headers,
-            &rows,
-        );
-    }
-    if summary.unpriced > 0 {
-        ui.text_weak(tr!("time_estimates.stock_pieces_without_price", count = summary.unpriced));
-    }
-    if view.sections.iter().any(|section| section.excluded() > 0) {
-        ui.text_weak(tr!("cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts"));
-    }
 }
 
 fn color(mark: usize) -> Color32 {
@@ -381,12 +602,18 @@ fn swatch(ui: &mut egui::Ui, mark: usize) {
     ui.painter().rect_filled(rect, 2., color(mark));
 }
 
-fn draw_sheet(ui: &mut egui::Ui, stock: &cutting_layout::Stock, rows: &[CutRow]) {
+
+fn draw_sheet(
+    ui: &mut egui::Ui,
+    stock: &cutting_layout::Stock,
+    rows: &[CutRow],
+    selected: &BTreeSet<u64>,
+) -> Option<Pick> {
     // Fill the dialog width, capped in height so narrow stock stays on screen.
     let scale = (ui.available_width() / stock.length as f32).min(480. / stock.width as f32);
-    let (rect, _) = ui.allocate_exact_size(
+    let (rect, response) = ui.allocate_exact_size(
         Vec2::new(stock.length as f32 * scale, stock.width as f32 * scale),
-        Sense::hover(),
+        Sense::click(),
     );
     let painter = ui.painter_at(rect);
     let colors = crate::theme::Palette::for_ui(ui);
@@ -397,6 +624,9 @@ fn draw_sheet(ui: &mut egui::Ui, stock: &cutting_layout::Stock, rows: &[CutRow])
         Color32::from_gray(235)
     };
     painter.rect_filled(rect, 0., background);
+    let pointer = response.hover_pos();
+    let mut hovered = None;
+    let mut outlines = Vec::new();
     for placement in &stock.placements {
         let r = placement.rect;
         let piece = Rect::from_min_size(
@@ -407,6 +637,13 @@ fn draw_sheet(ui: &mut egui::Ui, stock: &cutting_layout::Stock, rows: &[CutRow])
         let Some(row) = row_for(rows, placement.mark) else {
             continue;
         };
+        let object = row.objects.get(placement.part_index).copied().flatten();
+        if pointer.is_some_and(|pointer| piece.contains(pointer)) {
+            hovered = Some((row, object, piece));
+        }
+        if object.is_some_and(|id| selected.contains(&id)) {
+            outlines.push(piece);
+        }
         if let Some(lines) = row.joinery.get(&placement.part_index) {
             let position = |joint: [u64; 2]| {
                 let [u, v] = cutting_plan::joinery_offset(row.dimensions, placement.rotated, joint);
@@ -432,6 +669,10 @@ fn draw_sheet(ui: &mut egui::Ui, stock: &cutting_layout::Stock, rows: &[CutRow])
             );
         }
     }
+    // Outlines go on top so neighbouring pieces do not cover them.
+    for piece in outlines {
+        painter.rect_stroke(piece, 0., Stroke::new(2., colors.accent), egui::StrokeKind::Inside);
+    }
     if dark_mode {
         painter.rect_stroke(
             rect,
@@ -440,6 +681,19 @@ fn draw_sheet(ui: &mut egui::Ui, stock: &cutting_layout::Stock, rows: &[CutRow])
             egui::StrokeKind::Inside,
         );
     }
+    let (row, object, piece) = hovered?;
+    if object.is_some() {
+        painter.rect_stroke(piece, 0., Stroke::new(1.5, colors.ink), egui::StrokeKind::Inside);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let clicked = response.clicked();
+    response.on_hover_text(format!(
+        "{} · {}\n{}",
+        piece_mark(row.mark),
+        row.names.join(", "),
+        size_text(row)
+    ));
+    clicked.then(|| pick(ui, [object])).flatten()
 }
 
 #[cfg(test)]

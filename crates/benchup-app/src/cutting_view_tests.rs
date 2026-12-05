@@ -61,7 +61,6 @@ fn cost_totals_price_whole_sheets_and_the_area_cut_from_them() {
     assert_eq!(summary.rows.len(), 1);
     assert_eq!(summary.rows[0].sheets, 1);
     assert_eq!(summary.rows[0].whole, Some(10.));
-    assert!((summary.rows[0].used.unwrap() - 5.).abs() < 1e-9);
     assert!((summary.whole_total - 10.).abs() < 1e-9);
     assert!((summary.used_total - 5.).abs() < 1e-9);
     assert_eq!(summary.unpriced, 0);
@@ -76,9 +75,7 @@ fn zero_price_is_a_price_of_zero_as_in_the_time_estimates() {
         joinery_omitted: false,
     };
     let summary = cost_summary(&view, &catalog);
-    assert_eq!(summary.rows[0].price, Some(0.));
     assert_eq!(summary.rows[0].whole, Some(0.));
-    assert_eq!(summary.rows[0].used, Some(0.));
     assert_eq!(summary.unpriced, 0);
     assert_eq!(summary.whole_total, 0.);
     assert_eq!(summary.used_total, 0.);
@@ -96,7 +93,6 @@ fn stock_without_area_costs_nothing_instead_of_nan() {
     let summary = cost_summary(&view, &catalog);
     assert_eq!(summary.rows[0].sheets, 0);
     assert_eq!(summary.rows[0].whole, Some(0.));
-    assert_eq!(summary.rows[0].used, Some(0.));
     assert_eq!(summary.whole_total, 0.);
     assert_eq!(summary.used_total, 0.);
 }
@@ -196,4 +192,11 @@ fn a_late_layout_for_an_older_key_does_not_replace_the_matching_one() {
     }
     assert!(cache.pending.is_none());
     assert!(cache.current.as_ref().is_some_and(|(key, _)| key.2 == default));
+}
+
+#[test]
+fn table_sizes_stay_in_millimetres_even_when_long() {
+    assert_eq!(millimetres(7700), tr!("cutting_plan.mm", 770));
+    assert_eq!(millimetres(200), tr!("cutting_plan.mm", 20));
+    assert_eq!(millimetres(2905), tr!("cutting_plan.mm_2", 290, 5));
 }
