@@ -171,23 +171,31 @@ pub(crate) fn show(
             pieces = tr!("common.pieces", count = pieces),
             area = section.area
         ));
+        // One column per dimension, always in millimetres and right-aligned, so
+        // sizes can be compared down the table.
         let mut table = InspectorTable::new(
             ui.available_width(),
             [
                 Column::fixed(64.),
                 Column::flex(1.),
-                Column::fixed(176.),
-                Column::fixed(80.),
+                Column::fixed(56.),
+                Column::fixed(DIMENSION_WIDTH),
+                Column::fixed(DIMENSION_WIDTH),
+                Column::fixed(DIMENSION_WIDTH),
             ],
         );
-        table.header(
+        let (left, right) = (egui::Align::Min, egui::Align::Max);
+        table.header_aligned(
             ui,
             [
                 tr!("cutting_view.mark"),
                 tr!("cutting_view.parts"),
-                tr!("cutting_view.size"),
-                tr!("time_estimates.quantity"),
+                tr!("cutting_view.quantity"),
+                tr!("app.length"),
+                tr!("app.width"),
+                tr!("stock_settings.thickness"),
             ],
+            [left, left, right, right, right, right],
         );
         for row in &section.rows {
             let chosen = row_selected(row, selected);
@@ -195,6 +203,10 @@ pub(crate) fn show(
                 Some(colors.selected)
             } else {
                 (hovered_before == Some((index, row.mark))).then_some(colors.hovered)
+            };
+            let [thickness, width, length] = row.dimensions;
+            let number = |cell: &mut egui::Ui, value: String| {
+                cell.with_layout(egui::Layout::top_down(right), |ui| ui.text_label(value));
             };
             let rect = table.row_filled(ui, (index, row.mark), fill, |column, cell| match column {
                 0 => {
@@ -205,9 +217,6 @@ pub(crate) fn show(
                 }
                 1 => {
                     cell.text_label(row.names.join(", "));
-                }
-                2 => {
-                    cell.text_label(size_text(row));
                     if row.grain == Grain::ThroughThickness {
                         cell.text_weak(tr!("cutting_plan.grain_through_thickness"));
                     }
@@ -215,9 +224,10 @@ pub(crate) fn show(
                         cell.text_weak(tr!("cutting_plan.check_shape_bounding_blank_only"));
                     }
                 }
-                _ => {
-                    cell.text_label(row.quantity.to_string());
-                }
+                2 => number(cell, row.quantity.to_string()),
+                3 => number(cell, millimetres(length)),
+                4 => number(cell, millimetres(width)),
+                _ => number(cell, millimetres(thickness)),
             });
             if row.objects.iter().any(Option::is_some) {
                 // Registered after the cells so the whole row takes the click.
@@ -522,6 +532,18 @@ pub(crate) fn summary(ui: &mut egui::Ui, totals: &Totals, currency_name: &str, u
 
 fn row_for(rows: &[CutRow], mark: usize) -> Option<&CutRow> {
     rows.iter().find(|row| row.mark == mark)
+}
+
+const DIMENSION_WIDTH: f32 = 92.;
+
+/// A length in tenths of a millimetre, in millimetres even when it is long, so a
+/// column of sizes keeps one unit.
+fn millimetres(tenths: u64) -> String {
+    if tenths.is_multiple_of(10) {
+        tr!("cutting_plan.mm", tenths / 10)
+    } else {
+        tr!("cutting_plan.mm_2", tenths / 10, tenths % 10)
+    }
 }
 
 fn size_text(row: &CutRow) -> String {

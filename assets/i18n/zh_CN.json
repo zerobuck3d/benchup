@@ -842,12 +842,12 @@
   "cutting_view.parts": "部件",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "部件",
+  "cutting_view.quantity": "数量",
   "cutting_view.sheet_count": {
     "one": "{count} 张板材",
     "other": "{count} 张板材"
   },
   "cutting_view.sheets": "板材",
-  "cutting_view.size": "尺寸",
   "cutting_view.stock_to_buy": "需购买的板材",
   "cutting_view.summary": "摘要",
   "cutting_view.total": "合计",

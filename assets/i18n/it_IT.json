@@ -842,12 +842,12 @@
   "cutting_view.parts": "Pezzi",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Pezzi",
+  "cutting_view.quantity": "Qtà",
   "cutting_view.sheet_count": {
     "one": "{count} pannello",
     "other": "{count} pannelli"
   },
   "cutting_view.sheets": "Pannelli",
-  "cutting_view.size": "Misura",
   "cutting_view.stock_to_buy": "Materiale da acquistare",
   "cutting_view.summary": "Riepilogo",
   "cutting_view.total": "Totale",

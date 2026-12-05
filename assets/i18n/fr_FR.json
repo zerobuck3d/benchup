@@ -842,12 +842,12 @@
   "cutting_view.parts": "Pièces",
   "cutting_view.percent": "{value} %",
   "cutting_view.pieces": "Pièces",
+  "cutting_view.quantity": "Qté",
   "cutting_view.sheet_count": {
     "one": "{count} panneau",
     "other": "{count} panneaux"
   },
   "cutting_view.sheets": "Panneaux",
-  "cutting_view.size": "Format",
   "cutting_view.stock_to_buy": "Matériau à acheter",
   "cutting_view.summary": "Résumé",
   "cutting_view.total": "Total",

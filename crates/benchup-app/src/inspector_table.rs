@@ -151,8 +151,18 @@ impl<const N: usize> InspectorTable<N> {
     }
 
     pub(crate) fn header(&mut self, ui: &mut egui::Ui, labels: [&str; N]) {
+        self.header_aligned(ui, labels, [egui::Align::Min; N]);
+    }
+
+    /// A header whose labels line up with right-aligned columns, such as numbers.
+    pub(crate) fn header_aligned(
+        &mut self,
+        ui: &mut egui::Ui,
+        labels: [&str; N],
+        align: [egui::Align; N],
+    ) {
         self.row(ui, "header", |column, cell| {
-            cell.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            cell.with_layout(egui::Layout::top_down(align[column]), |ui| {
                 // Truncated labels already show their full text on hover in egui.
                 ui.add(
                     crate::natural_text::Label::new(egui::RichText::new(labels[column]).strong())

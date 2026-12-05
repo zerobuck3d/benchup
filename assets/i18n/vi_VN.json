@@ -842,12 +842,12 @@
   "cutting_view.parts": "Chi tiết",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Chi tiết",
+  "cutting_view.quantity": "SL",
   "cutting_view.sheet_count": {
     "one": "{count} tấm",
     "other": "{count} tấm"
   },
   "cutting_view.sheets": "Tấm",
-  "cutting_view.size": "Kích thước",
   "cutting_view.stock_to_buy": "Vật liệu cần mua",
   "cutting_view.summary": "Tóm tắt",
   "cutting_view.total": "Tổng cộng",

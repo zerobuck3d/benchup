@@ -438,3 +438,52 @@ fn a_selection_out_of_view_scrolls_into_the_parts_list_and_the_table() {
     let output = stage.frame(vec![]);
     assert!(texts(&output, "Board 9").iter().all(|pos| !visible(pos)));
 }
+
+/// The right edges of the texts reading `label` between `min_x` and `max_x`.
+fn right_edges(output: &egui::FullOutput, label: &str, min_x: f32, max_x: f32) -> Vec<f32> {
+    fn visit(shape: &egui::Shape, label: &str, range: (f32, f32), found: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Text(text)
+                if text.galley.job.text == label && text.pos.x > range.0 && text.pos.x < range.1 =>
+            {
+                found.push(text.pos.x + text.galley.rect.max.x);
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, label, range, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for shape in &output.shapes {
+        visit(&shape.shape, label, (min_x, max_x), &mut found);
+    }
+    found
+}
+
+#[test]
+fn the_cut_table_has_one_right_aligned_column_per_dimension() {
+    let (app, _) = many_boards(3);
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let [left, right] = side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width);
+    let (min_x, max_x) = (left, 1440. - right);
+    // Board 1 is 210 × 100 × 20 mm; long lengths stay in millimetres too.
+    let columns = [
+        (tr!("cutting_view.quantity"), "1".to_owned()),
+        (tr!("app.length"), tr!("cutting_plan.mm", 210)),
+        (tr!("app.width"), tr!("cutting_plan.mm", 100)),
+        (tr!("stock_settings.thickness"), tr!("cutting_plan.mm", 20)),
+    ];
+    let mut previous = min_x;
+    for (header, value) in columns {
+        let header_edge = *right_edges(&output, header, min_x, max_x)
+            .first()
+            .unwrap_or_else(|| panic!("missing the {header} column"));
+        let values = right_edges(&output, &value, min_x, max_x);
+        assert!(
+            values.iter().any(|edge| (header_edge - edge).abs() < 1.),
+            "{value} lines up with {header} at {header_edge}: {values:?}"
+        );
+        assert!(header_edge > previous, "{header} comes after the previous column");
+        previous = header_edge;
+    }
+}

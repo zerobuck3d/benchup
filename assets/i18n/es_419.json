@@ -842,12 +842,12 @@
   "cutting_view.parts": "Piezas",
   "cutting_view.percent": "{value} %",
   "cutting_view.pieces": "Piezas",
+  "cutting_view.quantity": "Cant.",
   "cutting_view.sheet_count": {
     "one": "{count} placa",
     "other": "{count} placas"
   },
   "cutting_view.sheets": "Placas",
-  "cutting_view.size": "Medidas",
   "cutting_view.stock_to_buy": "Material a comprar",
   "cutting_view.summary": "Resumen",
   "cutting_view.total": "Total",

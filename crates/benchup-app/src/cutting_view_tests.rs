@@ -193,3 +193,10 @@ fn a_late_layout_for_an_older_key_does_not_replace_the_matching_one() {
     assert!(cache.pending.is_none());
     assert!(cache.current.as_ref().is_some_and(|(key, _)| key.2 == default));
 }
+
+#[test]
+fn table_sizes_stay_in_millimetres_even_when_long() {
+    assert_eq!(millimetres(7700), tr!("cutting_plan.mm", 770));
+    assert_eq!(millimetres(200), tr!("cutting_plan.mm", 20));
+    assert_eq!(millimetres(2905), tr!("cutting_plan.mm_2", 290, 5));
+}

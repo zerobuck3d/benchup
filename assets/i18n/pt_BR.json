@@ -842,12 +842,12 @@
   "cutting_view.parts": "Peças",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Peças",
+  "cutting_view.quantity": "Qtd.",
   "cutting_view.sheet_count": {
     "one": "{count} chapa",
     "other": "{count} chapas"
   },
   "cutting_view.sheets": "Chapas",
-  "cutting_view.size": "Medida",
   "cutting_view.stock_to_buy": "Material a comprar",
   "cutting_view.summary": "Resumo",
   "cutting_view.total": "Total",

@@ -842,12 +842,12 @@
   "cutting_view.parts": "Parts",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Pieces",
+  "cutting_view.quantity": "Qty",
   "cutting_view.sheet_count": {
     "one": "{count} sheet",
     "other": "{count} sheets"
   },
   "cutting_view.sheets": "Sheets",
-  "cutting_view.size": "Size",
   "cutting_view.stock_to_buy": "Stock to buy",
   "cutting_view.summary": "Summary",
   "cutting_view.total": "Total",
