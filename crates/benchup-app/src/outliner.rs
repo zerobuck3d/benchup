@@ -1969,7 +1969,7 @@ impl BenchUpApp {
         }
     }
 
-    fn prepare_outliner_selection(&mut self, id: u64, ctx: &egui::Context) -> bool {
+    pub(crate) fn prepare_outliner_selection(&mut self, id: u64, ctx: &egui::Context) -> bool {
         if !self.doc.model.contains_entity(&id) {
             return false;
         }

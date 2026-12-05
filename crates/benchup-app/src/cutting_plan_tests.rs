@@ -558,6 +558,7 @@ fn pdf_escapes_names_paginates_the_summary_and_has_valid_cross_reference_offsets
                 rectangular: i % 2 == 0,
                 grain: Default::default(),
                 joinery: Default::default(),
+                objects: Vec::new(),
                 parts: vec![format!(
                     "{} (Part {}) \\ Café",
                     "LongAssemblyName".repeat(30),
@@ -777,6 +778,7 @@ fn cut_list_sorts_by_group_then_descending_quantity_and_cut_length() {
             rectangular: true,
             grain: Default::default(),
             joinery: Default::default(),
+            objects: Vec::new(),
             parts: vec![name.into(); quantity],
         })
         .collect(),
@@ -838,6 +840,7 @@ fn stock_pdf_includes_colored_coded_diagrams_and_uses_the_selected_kerf() {
             rectangular: true,
             grain: Default::default(),
             joinery: Default::default(),
+            objects: Vec::new(),
             parts: vec!["A".into(), "B".into()],
         }],
         skipped: 0,
@@ -896,6 +899,7 @@ fn oversized_cuts_are_reported_without_silently_increasing_the_stock_size() {
             rectangular: true,
             grain: Default::default(),
             joinery: Default::default(),
+            objects: Vec::new(),
             parts: vec!["Too large".into()],
         }],
         skipped: 0,
@@ -973,6 +977,7 @@ fn group_column_deduplicates_paths_wraps_long_names_and_handles_unnamed_parts() 
         rectangular: true,
         grain: Default::default(),
         joinery: Default::default(),
+        objects: Vec::new(),
         parts: vec!["Bench/Frame/Leg".into(), "Bench/Frame/Leg".into()],
     };
     assert_eq!(group_lines(&group), ["Bench/Frame/Leg"]);
@@ -1020,6 +1025,7 @@ fn assigned_stock_rejects_cuts_that_exceed_thickness_or_width() {
                 rectangular,
                 grain: Default::default(),
                 joinery: Default::default(),
+                objects: Vec::new(),
                 parts: vec!["Too large".into()],
             }],
             skipped: 0,
@@ -1088,6 +1094,7 @@ fn view_agrees_with_the_estimates_and_pdf_on_sheets_and_oversized_cuts() {
         rectangular: true,
         grain: Default::default(),
         joinery: Default::default(),
+        objects: Vec::new(),
         parts: vec!["Part".into(); parts],
     };
     let plan = CuttingPlan {

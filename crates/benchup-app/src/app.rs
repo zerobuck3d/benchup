@@ -72,6 +72,8 @@ mod arc_tool;
 mod context_menu;
 #[path = "currency.rs"]
 mod currency;
+#[path = "cut_list_stage.rs"]
+mod cut_list_stage;
 #[path = "cutting_view.rs"]
 mod cutting_view;
 #[path = "display_scene.rs"]
@@ -7535,6 +7537,9 @@ impl eframe::App for BenchUpApp {
         self.top_bar(ui);
         let inspector_order_before = self.inspector_order;
         self.space_mouse_navigation(&ctx);
+        if self.main_section != MainSection::CutList {
+            self.project.cut_scope = None;
+        }
         match self.main_section {
             MainSection::Design => {
                 self.prepare_image_adjustment(&ctx);
@@ -7547,6 +7552,7 @@ impl eframe::App for BenchUpApp {
                 self.text_editor_window(&ctx);
                 self.material_removal_window(&ctx);
             }
+            MainSection::CutList => self.cut_list_stage(ui),
             section => {
                 self.viewport = Rect::NOTHING;
                 let colors = Palette::for_ui(ui);
@@ -7559,11 +7565,7 @@ impl eframe::App for BenchUpApp {
                 }
                 let background = if ui.visuals().dark_mode { colors.canvas } else { colors.surface };
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(background))
-                    .show(ui, |ui| {
-                        if section == MainSection::CutList {
-                            self.cut_list_content(ui);
-                        }
-                    });
+                    .show(ui, |_| {});
             }
         }
         if theme_before != ctx.options(|options| options.theme_preference)

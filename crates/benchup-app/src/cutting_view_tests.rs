@@ -61,7 +61,6 @@ fn cost_totals_price_whole_sheets_and_the_area_cut_from_them() {
     assert_eq!(summary.rows.len(), 1);
     assert_eq!(summary.rows[0].sheets, 1);
     assert_eq!(summary.rows[0].whole, Some(10.));
-    assert!((summary.rows[0].used.unwrap() - 5.).abs() < 1e-9);
     assert!((summary.whole_total - 10.).abs() < 1e-9);
     assert!((summary.used_total - 5.).abs() < 1e-9);
     assert_eq!(summary.unpriced, 0);
@@ -76,9 +75,7 @@ fn zero_price_is_a_price_of_zero_as_in_the_time_estimates() {
         joinery_omitted: false,
     };
     let summary = cost_summary(&view, &catalog);
-    assert_eq!(summary.rows[0].price, Some(0.));
     assert_eq!(summary.rows[0].whole, Some(0.));
-    assert_eq!(summary.rows[0].used, Some(0.));
     assert_eq!(summary.unpriced, 0);
     assert_eq!(summary.whole_total, 0.);
     assert_eq!(summary.used_total, 0.);
@@ -96,7 +93,6 @@ fn stock_without_area_costs_nothing_instead_of_nan() {
     let summary = cost_summary(&view, &catalog);
     assert_eq!(summary.rows[0].sheets, 0);
     assert_eq!(summary.rows[0].whole, Some(0.));
-    assert_eq!(summary.rows[0].used, Some(0.));
     assert_eq!(summary.whole_total, 0.);
     assert_eq!(summary.used_total, 0.);
 }

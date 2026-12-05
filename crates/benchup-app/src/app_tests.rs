@@ -865,7 +865,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 h.key(Key::L);
                 assert_eq!(h.app.tool, tool);
                 let content = h.frame(vec![], egui::Modifiers::NONE);
-                text_position(&content, "Woodworking cutting plan");
+                text_position(&content, tr!("cutting_view.lead"));
                 text_position(&content, tr!("projects.generate_pdf"));
                 let rotation = h.app.project.cutting_plan_layout.allow_rotation;
                 h.click(text_position(&content, tr!("projects.allow_rotating_pieces_90_degrees")));
@@ -6537,7 +6537,7 @@ fn tools_menu_opens_cutting_plan_in_its_section() {
     assert_eq!(h.app.main_section, MainSection::CutList);
     assert!(!h.app.cut_report_selection());
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "Woodworking cutting plan");
+    text_position(&output, tr!("cutting_view.lead"));
     text_position(&output, tr!("projects.generate_pdf"));
     assert!(!h.app.project.blocked());
     assert!(h.app.project.pending.is_none());
