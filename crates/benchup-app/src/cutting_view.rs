@@ -378,8 +378,11 @@ pub(crate) fn totals(view: &CutView, catalog: &stock_settings::Settings) -> Tota
     }
 }
 
+const VALUE_WIDTH: f32 = 110.;
+
 fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
-    let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::at_least(80.)]);
+    // A fixed value column leaves the rest of the width to the labels.
+    let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
     for (index, (label, value)) in rows.iter().enumerate() {
         table.row(ui, ("cut_value", index), |column, cell| {
             if column == 0 {
@@ -395,7 +398,7 @@ fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
 
 /// Stock pieces to buy per material, with the price of the whole sheets.
 pub(crate) fn stock_to_buy(ui: &mut egui::Ui, view: &CutView, totals: &Totals, currency_name: &str) {
-    let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::at_least(96.)]);
+    let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
     for (index, (section, cost)) in view.sections.iter().zip(&totals.costs.rows).enumerate() {
         table.row(ui, ("cut_stock", index), |column, cell| {
             if column == 0 {

@@ -290,6 +290,20 @@ fn texts(output: &egui::FullOutput, label: &str) -> Vec<Pos2> {
     found
 }
 
+/// The number of lines of the first text reading `label` to the right of `min_x`.
+fn text_rows(output: &egui::FullOutput, label: &str, min_x: f32) -> Option<usize> {
+    fn visit(shape: &egui::Shape, label: &str, min_x: f32) -> Option<usize> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text == label && text.pos.x >= min_x => {
+                Some(text.galley.rows.len())
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| visit(shape, label, min_x)),
+            _ => None,
+        }
+    }
+    output.shapes.iter().find_map(|shape| visit(&shape.shape, label, min_x))
+}
+
 fn find_text(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
     texts(output, label).into_iter().next()
 }
@@ -315,6 +329,11 @@ fn the_stage_lists_parts_stock_and_summary_beside_the_cut_table() {
     let stock = find_text(&output, tr!("cutting_view.stock_to_buy")).unwrap();
     assert!(part < lead.x && lead.x < stock.x, "{part} {lead:?} {stock:?}");
     assert!(find_text(&output, &tr!("cutting_view.sheet_count", count = 1)).is_some());
+    // Labels in the right panel get most of its width instead of wrapping letter by letter.
+    for label in ["Oak", tr!("cutting_view.pieces"), tr!("cutting_view.material_cost")] {
+        let rows = text_rows(&output, label, lead.x);
+        assert_eq!(rows, Some(1), "{label} wraps in the right panel");
+    }
     assert!(!stage.app.project.modified);
 }
 
