@@ -125,14 +125,23 @@ pub(crate) fn finished(view: Option<&CutResult>) -> Result<&CutView, String> {
 
 /// The cut table and stock sheets. `selected` holds the objects selected in the model;
 /// their rows and pieces are highlighted, and a click returns the pieces to select.
+/// With `reveal`, the first selected row is scrolled into view. The second value is
+/// true once that row has been found, so the caller asks only once.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     view: &CutView,
     selected: &BTreeSet<u64>,
     kerf_mm: f64,
-) -> Option<Pick> {
+    reveal: bool,
+) -> (Option<Pick>, bool) {
     let mut picked = None;
+    let mut revealed = !reveal;
     let colors = crate::theme::Palette::for_ui(ui);
+    // Rows have no stripes, so hover shows which row a click selects. The row
+    // hovered last frame is filled before it is drawn again.
+    let hover_id = ui.make_persistent_id("cut_row_hover");
+    let hovered_before: Option<(usize, usize)> = ui.data(|data| data.get_temp(hover_id));
+    let mut hovered_now = None;
     if view.skipped > 0 {
         ui.text_weak(tr!("cutting_plan.omitted_items", count = view.skipped));
     }
@@ -170,8 +179,7 @@ pub(crate) fn show(
                 Column::fixed(176.),
                 Column::fixed(80.),
             ],
-        )
-        .striped();
+        );
         table.header(
             ui,
             [
@@ -182,7 +190,12 @@ pub(crate) fn show(
             ],
         );
         for row in &section.rows {
-            let fill = row_selected(row, selected).then_some(colors.selected);
+            let chosen = row_selected(row, selected);
+            let fill = if chosen {
+                Some(colors.selected)
+            } else {
+                (hovered_before == Some((index, row.mark))).then_some(colors.hovered)
+            };
             let rect = table.row_filled(ui, (index, row.mark), fill, |column, cell| match column {
                 0 => {
                     cell.horizontal(|ui| {
@@ -212,10 +225,18 @@ pub(crate) fn show(
                     ui.interact(rect, ui.make_persistent_id(("cut_row", index, row.mark)), Sense::click());
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    hovered_now = Some((index, row.mark));
                 }
                 if response.clicked() {
                     picked = pick(ui, row.objects.iter().copied());
                 }
+            }
+            if chosen && !revealed {
+                // Ask once: a second request before the first lands would add up.
+                if !ui.clip_rect().contains_rect(rect) {
+                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                }
+                revealed = true;
             }
         }
         for (number, stock) in section.layout.stock.iter().enumerate() {
@@ -251,7 +272,18 @@ pub(crate) fn show(
             }
         }
     }
-    picked
+    if hovered_now != hovered_before {
+        ui.data_mut(|data| match hovered_now {
+            Some(row) => {
+                data.insert_temp(hover_id, row);
+            }
+            None => {
+                data.remove::<(usize, usize)>(hover_id);
+            }
+        });
+        ui.ctx().request_repaint();
+    }
+    (picked, revealed)
 }
 
 const PART_ROW_HEIGHT: f32 = 26.;
@@ -277,19 +309,48 @@ fn part_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
 }
 
+/// Where the parts list was scrolled and how tall it was in the last frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ListView {
+    pub offset: f32,
+    pub height: f32,
+}
+
 /// One row per piece, grouped by material. Only the visible rows are laid out, so
-/// projects with thousands of parts stay responsive.
+/// projects with thousands of parts stay responsive. With `reveal`, the list scrolls
+/// to the first selected piece when it is outside the last visible range.
 pub(crate) fn parts_list(
     ui: &mut egui::Ui,
-    area: egui::ScrollArea,
+    mut area: egui::ScrollArea,
     view: &CutView,
     selected: &BTreeSet<u64>,
-) -> (Option<Pick>, Vec2) {
+    reveal: Option<ListView>,
+) -> (Option<Pick>, ListView, bool) {
     let lines = part_lines(view);
+    let first = reveal.and_then(|_| {
+        lines.iter().position(|line| match line {
+            PartLine::Piece(row, index) => {
+                row.objects.get(*index).copied().flatten().is_some_and(|id| selected.contains(&id))
+            }
+            PartLine::Material(_) => false,
+        })
+    });
+    let visible = |top: f32, list: ListView| {
+        top >= list.offset - 0.5 && top + PART_ROW_HEIGHT <= list.offset + list.height + 0.5
+    };
+    if let (Some(last), Some(first)) = (reveal, first) {
+        let height = if last.height > 0. { last.height } else { ui.available_height() };
+        let top = first as f32 * PART_ROW_HEIGHT;
+        if !visible(top, ListView { height, ..last }) {
+            area = area.vertical_scroll_offset((top + (PART_ROW_HEIGHT - height) / 2.).max(0.));
+        }
+    }
     let colors = crate::theme::Palette::for_ui(ui);
     let mut picked = None;
+    // show_rows adds the outer item spacing to each row, so clear it here to keep
+    // rows exactly PART_ROW_HEIGHT apart, as the reveal arithmetic expects.
+    ui.spacing_mut().item_spacing.y = 0.;
     let output = area.show_rows(ui, PART_ROW_HEIGHT, lines.len(), |ui, range| {
-        ui.spacing_mut().item_spacing.y = 0.;
         for line in &lines[range] {
             let (_, rect) =
                 ui.allocate_space(Vec2::new(ui.available_width(), PART_ROW_HEIGHT));
@@ -344,7 +405,12 @@ pub(crate) fn parts_list(
             }
         }
     });
-    (picked, output.state.clamped_offset())
+    let shown = ListView {
+        offset: output.state.clamped_offset().y,
+        height: output.inner_rect.height(),
+    };
+    let in_view = first.is_none_or(|first| visible(first as f32 * PART_ROW_HEIGHT, shown));
+    (picked, shown, in_view)
 }
 
 /// Whole-sheet totals for the stock to buy and the summary.

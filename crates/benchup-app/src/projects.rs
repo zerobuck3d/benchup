@@ -79,6 +79,7 @@ pub(super) struct Project {
     /// The selection the cut list covered before a click in it changed the selection.
     /// It is kept only while the Cut list stage is open.
     pub cut_scope: Option<BTreeSet<u64>>,
+    pub cut_list: super::cut_list_stage::State,
 }
 impl Default for Project {
     fn default() -> Self {
@@ -106,6 +107,7 @@ impl Default for Project {
             cutting_plan_used_area_cost: false,
             cut_view: Default::default(),
             cut_scope: None,
+            cut_list: Default::default(),
         }
     }
 }

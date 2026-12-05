@@ -5,12 +5,33 @@
 use super::*;
 use benchup_core::tr;
 use crate::cutting_plan::{CutReport, CutView};
-use cutting_view::Pick;
+use cutting_view::{ListView, Pick};
 
 const CENTRE_MIN_WIDTH: f32 = 360.;
 const PARTS_SCROLL: &str = "cut_list/parts";
 const SUMMARY_SCROLL: &str = "cut_list/summary";
 const TABLE_SCROLL: &str = "cut_list/table";
+
+/// Where a click in the stage came from. The panel that was clicked stays where it
+/// is; the others scroll to the new selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Panel {
+    Parts,
+    Table,
+}
+
+/// Runtime state of the open stage, reset when it closes.
+#[derive(Default)]
+pub(crate) struct State {
+    /// The highlighted parts last frame; `None` before the stage first shows them.
+    highlighted: Option<BTreeSet<u64>>,
+    origin: Option<Panel>,
+    parts: ListView,
+    /// Panels that still have to scroll to the selection. Each stays pending until
+    /// the panel has laid out the selected part and asked to show it.
+    reveal_parts: bool,
+    reveal_table: bool,
+}
 
 /// Side panel widths shared with the Design sidebars, so both stages keep one layout.
 fn side_widths(available: f32, left: f32, right: f32) -> [f32; 2] {
@@ -36,6 +57,17 @@ impl BenchUpApp {
         let result = cache.view(&ctx, revision, &model, &scope, layout);
         let view = cutting_view::finished(result);
         let highlighted = view.as_ref().map(|view| self.selected_cut_parts(view)).unwrap_or_default();
+        // A new selection scrolls into view, except in the panel where it was clicked.
+        let origin = self.project.cut_list.origin.take();
+        let changed = self.project.cut_list.highlighted.as_ref() != Some(&highlighted);
+        if changed {
+            let reveal = |panel| !highlighted.is_empty() && origin != Some(panel);
+            self.project.cut_list.reveal_parts = reveal(Panel::Parts);
+            self.project.cut_list.reveal_table = reveal(Panel::Table);
+            self.project.cut_list.highlighted = Some(highlighted.clone());
+        }
+        let (reveal_parts, reveal_table) =
+            (self.project.cut_list.reveal_parts, self.project.cut_list.reveal_table);
 
         let [left_width, right_width] =
             side_widths(ui.available_width(), self.left_inspector_width, self.inspector_width);
@@ -46,7 +78,10 @@ impl BenchUpApp {
             .resizable(false)
             .show_separator_line(true)
             .frame(egui::Frame::new().fill(fill))
-            .show(ui, |ui| picks.push(self.cut_list_parts(ui, view.as_ref().ok().copied(), &highlighted)));
+            .show(ui, |ui| {
+                let pick = self.cut_list_parts(ui, view.as_ref().ok().copied(), &highlighted, reveal_parts);
+                picks.push(pick.map(|pick| (Panel::Parts, pick)));
+            });
         let right = egui::Panel::right("cut_list_right")
             .exact_size(right_width)
             .resizable(false)
@@ -77,12 +112,12 @@ impl BenchUpApp {
                         ui.text_heading(tr!("app.main_section.cut_list"));
                         ui.text_weak(tr!("cutting_view.lead"));
                         match &view {
-                            Ok(view) => picks.push(cutting_view::show(
-                                ui,
-                                view,
-                                &highlighted,
-                                layout.kerf_mm,
-                            )),
+                            Ok(view) => {
+                                let (pick, revealed) =
+                                    cutting_view::show(ui, view, &highlighted, layout.kerf_mm, reveal_table);
+                                picks.push(pick.map(|pick| (Panel::Table, pick)));
+                                self.project.cut_list.reveal_table &= !revealed;
+                            }
                             Err(message) => {
                                 ui.text_label(message.as_str());
                             }
@@ -98,8 +133,9 @@ impl BenchUpApp {
             // A new scope choice starts from the current selection.
             self.project.cut_scope = None;
         }
-        if let Some(pick) = picks.into_iter().flatten().last() {
+        if let Some((panel, pick)) = picks.into_iter().flatten().last() {
             self.select_cut_parts(pick, &ctx);
+            self.project.cut_list.origin = Some(panel);
         }
     }
 
@@ -108,6 +144,7 @@ impl BenchUpApp {
         ui: &mut egui::Ui,
         view: Option<&CutView>,
         highlighted: &BTreeSet<u64>,
+        reveal: bool,
     ) -> Option<Pick> {
         let pieces: usize = view.map_or(0, |view| {
             view.sections.iter().flat_map(|section| &section.rows).map(|row| row.quantity).sum()
@@ -126,11 +163,16 @@ impl BenchUpApp {
                 .id_salt(PARTS_SCROLL)
                 .auto_shrink([false, false]),
         );
-        let (pick, offset) = egui::Frame::new()
+        let last = self.project.cut_list.parts;
+        let (pick, shown, in_view) = egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(4, 0))
-            .show(ui, |ui| cutting_view::parts_list(ui, area, view, highlighted))
+            .show(ui, |ui| {
+                cutting_view::parts_list(ui, area, view, highlighted, reveal.then_some(last))
+            })
             .inner;
-        sidebar::remember_scroll(ui.ctx(), PARTS_SCROLL, offset);
+        self.project.cut_list.parts = shown;
+        self.project.cut_list.reveal_parts &= !in_view;
+        sidebar::remember_scroll(ui.ctx(), PARTS_SCROLL, egui::vec2(0., shown.offset));
         pick
     }
 

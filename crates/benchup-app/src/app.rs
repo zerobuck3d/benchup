@@ -7539,6 +7539,7 @@ impl eframe::App for BenchUpApp {
         self.space_mouse_navigation(&ctx);
         if self.main_section != MainSection::CutList {
             self.project.cut_scope = None;
+            self.project.cut_list = Default::default();
         }
         match self.main_section {
             MainSection::Design => {

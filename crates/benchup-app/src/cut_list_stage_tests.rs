@@ -218,7 +218,11 @@ impl Stage {
     fn new(app: BenchUpApp) -> Self {
         let ctx = egui::Context::default();
         apply(&ctx);
-        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
+        ctx.all_styles_mut(|style| {
+            style.animation_time = 0.;
+            // Scrolling to a selection animates in the app; jump straight there in tests.
+            style.scroll_animation = egui::style::ScrollAnimation::none();
+        });
         Self::with_context(ctx, app)
     }
 
@@ -390,4 +394,47 @@ fn collapsed_stage_sections_are_remembered_without_a_model_edit() {
     let output = stage.frame(vec![]);
     assert!(find_text(&output, tr!("cutting_view.summary")).is_some());
     assert!(find_text(&output, pieces).is_none(), "Summary stays collapsed");
+}
+
+/// Boards of different lengths, so each one has its own row in the cut table.
+fn many_boards(count: usize) -> (BenchUpApp, Vec<u64>) {
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    let boards = (0..count)
+        .map(|index| {
+            let size = DVec3::new(0.2 + 0.01 * index as f64, 0.1, 0.02);
+            let offset = DVec3::new(0., 0.2 * index as f64, 0.);
+            add_board(&mut app.doc.model, size, offset, &format!("Board {index}"))
+        })
+        .collect();
+    (app, boards)
+}
+
+#[test]
+fn a_selection_out_of_view_scrolls_into_the_parts_list_and_the_table() {
+    let (mut app, boards) = many_boards(60);
+    // Rows are sorted by name, so "Board 9" comes last, below the visible rows.
+    app.selected = BTreeSet::from([boards[9]]);
+    app.project.cutting_plan_selection_preference = Some(false);
+    let mut stage = Stage::new(app);
+    // A few more frames: the lists must settle on the selection, not scroll past it.
+    for _ in 0..5 {
+        stage.frame(vec![]);
+    }
+    let output = stage.frame(vec![]);
+    let [left_width, _] = side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width);
+    let visible = |pos: &Pos2| pos.y > 0. && pos.y < 900.;
+    let shown = texts(&output, "Board 9");
+    assert!(
+        shown.iter().any(|pos| pos.x < left_width && visible(pos)),
+        "the parts list shows the selected board: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|pos| pos.x > left_width && visible(pos)),
+        "the cut table shows the selected board: {shown:?}"
+    );
+    // Without a selection, both lists start at the top.
+    let (app, _) = many_boards(60);
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    assert!(texts(&output, "Board 9").iter().all(|pos| !visible(pos)));
 }
