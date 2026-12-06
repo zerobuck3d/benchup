@@ -821,8 +821,8 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "原料数量仅覆盖适配的下料；超尺寸下料另行列出。",
   "cutting_plan.stock_page_heading": "{} {} / {}",
   "cutting_plan.stock_required": {
-    "one": "所需原料：{count} 块原料板材 | 锯缝：{kerf}",
-    "other": "所需原料：{count} 块原料板材 | 锯缝：{kerf}"
+    "one": "所需原料：{count} 张板材 | 锯缝：{kerf}",
+    "other": "所需原料：{count} 张板材 | 锯缝：{kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "原料：{} x {} | 锯缝：{} | 灰色：余料 / 锯缝",
   "cutting_plan.the_project_name_is_too_long_to_fit": "项目名称过长，无法放在车间标签上方。",
@@ -2098,8 +2098,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "部分下料需要更大的原料。其成本未计入。",
   "time_estimates.stain": "着色剂",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} 块原料没有价格。请在“设置 → 材质”中添加价格。",
-    "other": "{count} 块原料没有价格。请在“设置 → 材质”中添加价格。"
+    "one": "{count} 张板材没有价格。请在“设置 → 材质”中添加价格。",
+    "other": "{count} 张板材没有价格。请在“设置 → 材质”中添加价格。"
   },
   "time_estimates.task": "任务",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "所选产品已不在“设置 → 材质”中。请更换产品或清除该选择。",

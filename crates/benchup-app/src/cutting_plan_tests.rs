@@ -496,7 +496,7 @@ fn notches_and_holes_purchase_the_same_full_blank_as_an_uncut_panel() {
             assert_eq!(required[0].quantity, 1, "{cutout}");
             assert_eq!(required[0].excluded, 0, "{cutout}");
             let pdf = String::from_utf8(plan.pdf("Panel", false, true)).unwrap();
-            assert!(pdf.contains("Stock required: 1 stock piece"), "{cutout}");
+            assert!(pdf.contains("Stock required: 1 sheet"), "{cutout}");
             assert!(!pdf.contains("DOES NOT FIT SELECTED STOCK"), "{cutout}");
         }
         assert_eq!(model, before);
@@ -853,7 +853,7 @@ fn stock_pdf_includes_colored_coded_diagrams_and_uses_the_selected_kerf() {
     };
     let with_kerf =
         String::from_utf8(plan.pdf_with_layout("Bench", false, true, settings)).unwrap();
-    assert!(with_kerf.contains("Stock required: 2 stock pieces"));
+    assert!(with_kerf.contains("Stock required: 2 sheets"));
     let required = plan.material_requirements(settings);
     assert_eq!(required.len(), 1);
     assert_eq!(required[0].quantity, 2);
@@ -877,7 +877,7 @@ fn stock_pdf_includes_colored_coded_diagrams_and_uses_the_selected_kerf() {
         },
     ))
     .unwrap();
-    assert!(no_kerf.contains("Stock required: 1 stock piece"));
+    assert!(no_kerf.contains("Stock required: 1 sheet"));
     assert!(!no_kerf.contains("STOCK 2"));
     let plain = String::from_utf8(plan.pdf_with_layout("Bench", false, false, settings)).unwrap();
     assert!(!plain.contains("STOCK 1"));

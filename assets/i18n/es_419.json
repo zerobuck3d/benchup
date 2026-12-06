@@ -821,8 +821,8 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "El recuento de stock solo incluye los cortes que caben; los cortes demasiado grandes se listan por separado.",
   "cutting_plan.stock_page_heading": "{} {} de {}",
   "cutting_plan.stock_required": {
-    "one": "Stock necesario: {count} pieza de stock | Ancho de corte: {kerf}",
-    "other": "Stock necesario: {count} piezas de stock | Ancho de corte: {kerf}"
+    "one": "Stock necesario: {count} placa | Ancho de corte: {kerf}",
+    "other": "Stock necesario: {count} placas | Ancho de corte: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} x {} | Ancho de corte: {} | Gris: sobrante / corte",
   "cutting_plan.the_project_name_is_too_long_to_fit": "El nombre del proyecto es demasiado largo para caber sobre las etiquetas de taller.",
@@ -2093,8 +2093,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Algunos cortes necesitan un stock más grande. Su costo está excluido.",
   "time_estimates.stain": "Tinte",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} pieza de stock no tiene precio. Agrega precios en Configuración → Material.",
-    "other": "{count} piezas de stock no tienen precio. Agrega precios en Configuración → Material."
+    "one": "{count} placa no tiene precio. Agrega precios en Configuración → Material.",
+    "other": "{count} placas no tienen precio. Agrega precios en Configuración → Material."
   },
   "time_estimates.task": "Tarea",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "El producto seleccionado ya no está en Configuración → Material. Elige un reemplazo o quítalo.",

@@ -821,8 +821,8 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "A contagem de matéria-prima considera só os cortes que cabem; cortes grandes demais são listados à parte.",
   "cutting_plan.stock_page_heading": "{} {} de {}",
   "cutting_plan.stock_required": {
-    "one": "Matéria-prima necessária: {count} peça de matéria-prima | Espessura da serra: {kerf}",
-    "other": "Matéria-prima necessária: {count} peças de matéria-prima | Espessura da serra: {kerf}"
+    "one": "Matéria-prima necessária: {count} chapa | Espessura da serra: {kerf}",
+    "other": "Matéria-prima necessária: {count} chapas | Espessura da serra: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Matéria-prima: {} x {} | Espessura do corte: {} | Cinza: sobra / espessura do corte",
   "cutting_plan.the_project_name_is_too_long_to_fit": "O nome do projeto é longo demais para caber acima das etiquetas de oficina.",
@@ -2096,8 +2096,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Alguns cortes precisam de matéria-prima maior. O custo deles foi excluído.",
   "time_estimates.stain": "Tingidor",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} peça de matéria-prima está sem preço. Adicione preços em Configurações → Material.",
-    "other": "{count} peças de matéria-prima estão sem preço. Adicione preços em Configurações → Material."
+    "one": "{count} chapa está sem preço. Adicione preços em Configurações → Material.",
+    "other": "{count} chapas estão sem preço. Adicione preços em Configurações → Material."
   },
   "time_estimates.task": "Tarefa",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "O produto selecionado não está mais em Configurações → Material. Escolha um substituto ou limpe o campo.",

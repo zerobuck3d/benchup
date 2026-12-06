@@ -821,8 +821,8 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Le nombre de bruts ne couvre que les pièces qui y tiennent ; les pièces trop grandes sont listées à part.",
   "cutting_plan.stock_page_heading": "{} {} sur {}",
   "cutting_plan.stock_required": {
-    "one": "Brut nécessaire : {count} pièce de brut | Trait de scie : {kerf}",
-    "other": "Brut nécessaire : {count} pièces de brut | Trait de scie : {kerf}"
+    "one": "Brut nécessaire : {count} panneau | Trait de scie : {kerf}",
+    "other": "Brut nécessaire : {count} panneaux | Trait de scie : {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Brut : {} x {} | Trait de scie : {} | Gris : chute / trait de scie",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Le nom du projet est trop long pour tenir au-dessus des étiquettes d'atelier.",
@@ -2098,8 +2098,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Certaines pièces nécessitent un brut plus grand. Leur coût est exclu.",
   "time_estimates.stain": "Teinte",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} pièce brute n'a pas de prix. Ajoutez les prix dans Paramètres → Matériau.",
-    "other": "{count} pièces brutes n'ont pas de prix. Ajoutez les prix dans Paramètres → Matériau."
+    "one": "{count} panneau n'a pas de prix. Ajoutez les prix dans Paramètres → Matériau.",
+    "other": "{count} panneaux n'ont pas de prix. Ajoutez les prix dans Paramètres → Matériau."
   },
   "time_estimates.task": "Tâche",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Le produit sélectionné n'est plus dans Paramètres → Matériau. Choisissez un remplacement ou effacez-le.",

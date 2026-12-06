@@ -821,8 +821,8 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Stock count covers fitting cuts only; oversized cuts are listed separately.",
   "cutting_plan.stock_page_heading": "{} {} of {}",
   "cutting_plan.stock_required": {
-    "one": "Stock required: {count} stock piece | Saw kerf: {kerf}",
-    "other": "Stock required: {count} stock pieces | Saw kerf: {kerf}"
+    "one": "Stock required: {count} sheet | Saw kerf: {kerf}",
+    "other": "Stock required: {count} sheets | Saw kerf: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} x {} | Kerf: {} | Gray: offcut / kerf",
   "cutting_plan.the_project_name_is_too_long_to_fit": "The project name is too long to fit above the workshop labels.",
@@ -2098,8 +2098,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Some cuts need larger stock. Their cost is excluded.",
   "time_estimates.stain": "Stain",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} stock piece has no price. Add prices in Settings → Material.",
-    "other": "{count} stock pieces have no price. Add prices in Settings → Material."
+    "one": "{count} sheet has no price. Add prices in Settings → Material.",
+    "other": "{count} sheets have no price. Add prices in Settings → Material."
   },
   "time_estimates.task": "Task",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "The selected product is no longer in Settings → Material. Choose a replacement or clear it.",

@@ -2093,8 +2093,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Một số chi tiết cần phôi lớn hơn nên chi phí của chúng không được tính.",
   "time_estimates.stain": "Nhuộm màu",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} phôi chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu.",
-    "other": "{count} phôi chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu."
+    "one": "{count} tấm chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu.",
+    "other": "{count} tấm chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu."
   },
   "time_estimates.task": "Công việc",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Sản phẩm đã chọn không còn trong Cài đặt → Vật liệu. Hãy chọn sản phẩm thay thế hoặc xóa lựa chọn.",

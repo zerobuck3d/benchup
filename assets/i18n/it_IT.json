@@ -821,8 +821,8 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Il conteggio del grezzo copre solo i tagli che entrano; i tagli fuori misura sono elencati separatamente.",
   "cutting_plan.stock_page_heading": "{} {} di {}",
   "cutting_plan.stock_required": {
-    "one": "Grezzo necessario: {count} pezzo | Spessore lama: {kerf}",
-    "other": "Grezzo necessario: {count} pezzi | Spessore lama: {kerf}"
+    "one": "Grezzo necessario: {count} pannello | Spessore lama: {kerf}",
+    "other": "Grezzo necessario: {count} pannelli | Spessore lama: {kerf}"
   },
   "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Grezzo: {} x {} | Spessore lama: {} | Grigio: sfrido / spessore lama",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Il nome del progetto è troppo lungo per stare sopra le etichette del laboratorio.",
@@ -2098,8 +2098,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Alcuni tagli richiedono un grezzo più grande. Il loro costo è escluso.",
   "time_estimates.stain": "Tinta",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} pezzo grezzo non ha prezzo. Aggiungi i prezzi in Impostazioni → Materiale.",
-    "other": "{count} pezzi grezzi non hanno prezzo. Aggiungi i prezzi in Impostazioni → Materiale."
+    "one": "{count} pannello non ha prezzo. Aggiungi i prezzi in Impostazioni → Materiale.",
+    "other": "{count} pannelli non hanno prezzo. Aggiungi i prezzi in Impostazioni → Materiale."
   },
   "time_estimates.task": "Attività",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Il prodotto selezionato non è più in Impostazioni → Materiale. Scegli un sostituto o cancellalo.",
