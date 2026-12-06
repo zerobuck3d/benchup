@@ -4570,11 +4570,13 @@ fn outside_click_leaves_one_nested_level_without_selecting_outside_geometry() {
             .iter()
             .next()
             .unwrap();
-        let outside_point = DVec3::Y * 4. + DVec3::X;
+        // Keep the outside edge clear of the floating selection toolbar, which
+        // appears beside the selected inner edge.
+        let outside_point = -DVec3::Y * 4. + DVec3::X;
         h.app
             .doc
             .model
-            .add_edge(DVec3::Y * 4., DVec3::Y * 4. + DVec3::X * 2.)
+            .add_edge(-DVec3::Y * 4., -DVec3::Y * 4. + DVec3::X * 2.)
             .unwrap();
         double_click_object(&mut h, DVec3::X);
         double_click_object(&mut h, DVec3::X);
