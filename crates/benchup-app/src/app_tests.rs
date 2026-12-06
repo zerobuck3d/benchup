@@ -507,6 +507,13 @@ mod text_tools;
 #[path = "selection_click_tests.rs"]
 mod selection_click;
 
+/// World-space precision of a point that round-trips through `Harness::at`.
+/// Pointer positions are `f32` pixels, so at the default camera one rounding
+/// step of a viewport coordinate (about 6e-5 px) already moves the unprojected
+/// point by about 1e-6 m. Exact geometric results stay at 1e-6; only values
+/// read back from a simulated pointer use this tolerance.
+const POINTER_EPSILON: f64 = 1e-5;
+
 struct Harness {
     ctx: egui::Context,
     app: BenchUpApp,
