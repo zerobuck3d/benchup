@@ -1741,6 +1741,16 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
     ] {
         for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
             let mut h = Harness::new();
+            if tool == Tool::Sketch {
+                // Sketch only starts a rectangle when a stock board is available.
+                h.app.general_settings.stock.wood = vec![stock_settings::Stock {
+                    name: "Oak".into(),
+                    thickness_mm: 18.,
+                    width_mm: 200.,
+                    length_mm: 1000.,
+                    ..Default::default()
+                }];
+            }
             h.app.set_tool(tool);
             let start = h.at(DVec3::ZERO);
             if tool != Tool::Freehand {
@@ -1788,7 +1798,15 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
             assert_eq!(h.app.doc.camera, expected);
 
             // The next normal drawing gesture uses the preserved starting point.
-            let target = h.at(DVec3::new(2., 3., 0.));
+            let target = if tool == Tool::Sketch {
+                // A stock-sized rectangle spans only a few pixels at this
+                // distance; keep inference from flattening it onto an axis.
+                h.app.doc.snap_to_axes = false;
+                h.app.doc.snap_to_geometry = false;
+                h.at(DVec3::new(0.8, 0.15, 0.))
+            } else {
+                h.at(DVec3::new(2., 3., 0.))
+            };
             if tool == Tool::Freehand {
                 h.pointer(start, egui::PointerButton::Primary, true, false);
                 h.frame(
@@ -1798,6 +1816,12 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
                 h.pointer(target, egui::PointerButton::Primary, false, false);
             } else {
                 h.click(target);
+            }
+            if tool == Tool::Sketch {
+                // The rectangle from the preserved start fits the stock, so the
+                // next click chooses the thickness side and creates the board.
+                assert!(h.app.sketch_thickness().is_some(), "{modifiers:?}");
+                h.click(target + egui::vec2(0., 22.));
             }
             assert!(!h.app.doc.model.edges.is_empty(), "{tool:?}: {modifiers:?}");
             h.app.doc.model.validate().unwrap();
