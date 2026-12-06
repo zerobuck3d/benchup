@@ -75,6 +75,11 @@ fn view(model: &Model) -> CutView {
         .view(settings)
 }
 
+/// The sidebar widths of the stage, which keeps room for the cut table.
+fn side_widths(available: f32, left: Option<f32>, right: Option<f32>) -> [f32; 2] {
+    sidebar::stage_side_widths(available, CENTRE_MIN_WIDTH, left, right)
+}
+
 fn pick(objects: &[u64], additive: bool) -> Pick {
     Pick { objects: objects.to_vec(), additive }
 }

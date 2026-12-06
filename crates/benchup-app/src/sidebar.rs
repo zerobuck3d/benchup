@@ -18,6 +18,8 @@ mod docking;
 pub(super) use docking::{
     DockSection, InspectorLayout, InspectorSide, SectionContents, SidebarDocking, SidebarLayout,
 };
+#[cfg(test)]
+pub(super) use docking::stage_side_widths;
 
 const ORDER_PREFERENCE_KEY: &str = "benchup.inspector-order.v1";
 

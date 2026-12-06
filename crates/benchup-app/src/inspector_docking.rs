@@ -933,6 +933,110 @@ impl<S: DockSection> SidebarLayout<S> {
     }
 }
 
+impl<S: DockSection> SidebarLayout<S> {
+    /// Shows a stage's docked left and right sidebars. Call it before the stage's
+    /// central panel. `widths` holds the left and right sidebar widths shared with
+    /// Design; dragging a sidebar's inner edge updates them.
+    pub(in super::super) fn show_stage_sidebars<H: SectionContents<S> + ?Sized>(
+        &mut self,
+        ui: &mut egui::Ui,
+        widths: &mut [f32; 2],
+        centre_min_width: f32,
+        host: &mut H,
+    ) {
+        const SIDES: [InspectorSide; 2] = [InspectorSide::Left, InspectorSide::Right];
+        self.ensure_restored();
+        self.begin(ui);
+        let shown = SIDES.map(|side| !self.is_empty(side));
+        let sizes = stage_side_widths(
+            ui.available_width(),
+            centre_min_width,
+            shown[0].then_some(widths[0]),
+            shown[1].then_some(widths[1]),
+        );
+        let fill = Palette::sidebar_fill(ui);
+        let mut rects = [Rect::NOTHING; 2];
+        for (index, side) in SIDES.into_iter().enumerate() {
+            let panel = match side {
+                InspectorSide::Left => egui::Panel::left((S::ID_SALT, "left_sidebar")),
+                InspectorSide::Right => egui::Panel::right((S::ID_SALT, "right_sidebar")),
+            };
+            rects[index] = panel
+                .exact_size(sizes[index])
+                .resizable(false)
+                .show_separator_line(true)
+                .frame(egui::Frame::new().fill(fill))
+                .show(ui, |ui| {
+                    ui.spacing_mut().scroll.bar_outer_margin = 0.;
+                    self.show_side(ui, side, host);
+                })
+                .response
+                .rect;
+        }
+        self.finish(ui, host);
+        let maximum = (ui.available_width() + sizes[0] + sizes[1] - centre_min_width)
+            .clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
+        for (index, side) in SIDES.into_iter().enumerate() {
+            if !shown[index] || self.is_empty(side) {
+                continue;
+            }
+            let rect = rects[index];
+            let (edge, direction) = match side {
+                InspectorSide::Left => (rect.right(), 1.),
+                InspectorSide::Right => (rect.left(), -1.),
+            };
+            let grab = ui.style().interaction.resize_grab_radius_side;
+            let handle = Rect::from_min_max(
+                egui::pos2(edge - grab, rect.top()),
+                egui::pos2(edge + grab, rect.bottom()),
+            );
+            let resize = ui.interact(
+                handle,
+                ui.scope_id().with(("stage_sidebar_resize", S::ID_SALT, side)),
+                Sense::click_and_drag(),
+            );
+            if resize.hovered() || resize.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if resize.dragged() {
+                widths[index] = (rect.width() + direction * ui.input(|i| i.pointer.delta().x))
+                    .clamp(MIN_INSPECTOR_WIDTH, maximum);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+}
+
+/// The widths of a stage's sidebars around a centre of at least `centre_min_width`.
+/// `None` stands for a side without sections, which shrinks to a strip that still
+/// accepts dropped sections, like Design's empty sidebars.
+pub(in super::super) fn stage_side_widths(
+    available: f32,
+    centre_min_width: f32,
+    left: Option<f32>,
+    right: Option<f32>,
+) -> [f32; 2] {
+    let budget = (available - centre_min_width).max(0.);
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            let minimum = MIN_INSPECTOR_WIDTH.min(budget / 2.);
+            let left = left.clamp(minimum, (budget - minimum).max(minimum));
+            let right = right.clamp(minimum, (budget - left).max(minimum));
+            [left, right]
+        }
+        (Some(width), None) | (None, Some(width)) => {
+            let budget = (budget - EMPTY_INSPECTOR_WIDTH).max(0.);
+            let width = width.clamp(MIN_INSPECTOR_WIDTH.min(budget), budget);
+            if left.is_some() {
+                [width, EMPTY_INSPECTOR_WIDTH]
+            } else {
+                [EMPTY_INSPECTOR_WIDTH, width]
+            }
+        }
+        (None, None) => [EMPTY_INSPECTOR_WIDTH; 2],
+    }
+}
+
 fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
     ui: &mut egui::Ui,
     host: &mut H,

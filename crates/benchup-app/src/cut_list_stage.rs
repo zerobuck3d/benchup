@@ -98,31 +98,6 @@ pub(crate) struct State {
     reveal_table: bool,
 }
 
-/// Side panel widths shared with the Design sidebars, so both stages keep one layout.
-/// `None` stands for a side without sections, which shrinks to a strip that still
-/// accepts dropped sections.
-fn side_widths(available: f32, left: Option<f32>, right: Option<f32>) -> [f32; 2] {
-    let budget = (available - CENTRE_MIN_WIDTH).max(0.);
-    match (left, right) {
-        (Some(left), Some(right)) => {
-            let minimum = MIN_INSPECTOR_WIDTH.min(budget / 2.);
-            let left = left.clamp(minimum, (budget - minimum).max(minimum));
-            let right = right.clamp(minimum, (budget - left).max(minimum));
-            [left, right]
-        }
-        (Some(width), None) | (None, Some(width)) => {
-            let budget = (budget - EMPTY_INSPECTOR_WIDTH).max(0.);
-            let width = width.clamp(MIN_INSPECTOR_WIDTH.min(budget), budget);
-            if left.is_some() {
-                [width, EMPTY_INSPECTOR_WIDTH]
-            } else {
-                [EMPTY_INSPECTOR_WIDTH, width]
-            }
-        }
-        (None, None) => [EMPTY_INSPECTOR_WIDTH; 2],
-    }
-}
-
 /// Draws the Cut list sections for one frame and collects what they ask for.
 struct Sections<'a> {
     app: &'a mut BenchUpApp,
@@ -229,15 +204,7 @@ impl BenchUpApp {
 
         // The sidebars borrow the app while they draw the sections.
         let mut sidebar = std::mem::take(&mut self.cut_list_sidebar);
-        sidebar.ensure_restored();
-        sidebar.begin(ui);
-        let shown = |side, width| (!sidebar.is_empty(side)).then_some(width);
-        let [left_width, right_width] = side_widths(
-            ui.available_width(),
-            shown(InspectorSide::Left, self.left_inspector_width),
-            shown(InspectorSide::Right, self.inspector_width),
-        );
-        let fill = Palette::sidebar_fill(ui);
+        let mut widths = [self.left_inspector_width, self.inspector_width];
         let mut sections = Sections {
             app: self,
             view: view.as_ref().ok().copied(),
@@ -249,40 +216,10 @@ impl BenchUpApp {
             labels: false,
             pdf: false,
         };
-        let mut panels = Vec::new();
-        for (side, panel, width) in [
-            (InspectorSide::Left, egui::Panel::left("cut_list_left"), left_width),
-            (InspectorSide::Right, egui::Panel::right("cut_list_right"), right_width),
-        ] {
-            let panel = panel
-                .exact_size(width)
-                .resizable(false)
-                .show_separator_line(true)
-                .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| {
-                    ui.spacing_mut().scroll.bar_outer_margin = 0.;
-                    sidebar.show_side(ui, side, &mut sections);
-                });
-            panels.push((side, panel.response.rect));
-        }
-        sidebar.finish(ui, &mut sections);
+        sidebar.show_stage_sidebars(ui, &mut widths, CENTRE_MIN_WIDTH, &mut sections);
         let Sections { pick, labels, pdf, .. } = sections;
-        let maximum = (ui.available_width() + left_width + right_width - CENTRE_MIN_WIDTH)
-            .clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
-        for (side, rect) in panels {
-            if sidebar.is_empty(side) {
-                continue;
-            }
-            match side {
-                InspectorSide::Left => {
-                    resize_edge(ui, rect.right(), rect, 1., &mut self.left_inspector_width, maximum);
-                }
-                InspectorSide::Right => {
-                    resize_edge(ui, rect.left(), rect, -1., &mut self.inspector_width, maximum);
-                }
-            }
-        }
         self.cut_list_sidebar = sidebar;
+        [self.left_inspector_width, self.inspector_width] = widths;
         let mut picks = vec![pick.map(|pick| (Panel::Parts, pick))];
 
         let colors = Palette::for_ui(ui);
@@ -441,24 +378,6 @@ impl BenchUpApp {
         self.outliner_anchor = None;
         self.hover = None;
         ctx.request_repaint();
-    }
-}
-
-/// A drag handle on a side panel's inner edge that resizes the shared sidebar width.
-fn resize_edge(ui: &mut egui::Ui, edge: f32, rect: Rect, direction: f32, width: &mut f32, maximum: f32) {
-    let grab = ui.style().interaction.resize_grab_radius_side;
-    let handle = Rect::from_min_max(
-        egui::pos2(edge - grab, rect.top()),
-        egui::pos2(edge + grab, rect.bottom()),
-    );
-    let resize = ui.interact(handle, ui.scope_id().with(("cut_list_resize", direction as i8)), Sense::click_and_drag());
-    if resize.hovered() || resize.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-    }
-    if resize.dragged() {
-        *width = (rect.width() + direction * ui.input(|input| input.pointer.delta().x))
-            .clamp(MIN_INSPECTOR_WIDTH, maximum);
-        ui.ctx().request_repaint();
     }
 }
 
