@@ -2099,6 +2099,7 @@
   "time_estimates.grit_2": "{grit} 目",
   "time_estimates.grit_3": "目数",
   "time_estimates.h_min": "{} 小时 {} 分",
+  "time_estimates.minutes": "{minutes} 分",
   "time_estimates.hands_on": "人工操作",
   "time_estimates.hands_on_work": "人工操作",
   "time_estimates.include_in_estimate": "计入估算",

@@ -90,6 +90,7 @@ struct Stage {
     ctx: egui::Context,
     app: BenchUpApp,
     time: f64,
+    size: egui::Vec2,
 }
 
 fn context() -> egui::Context {
@@ -109,7 +110,7 @@ impl Stage {
 
     fn with_context(ctx: egui::Context, mut app: BenchUpApp) -> Self {
         app.main_section = MainSection::Estimate;
-        let mut stage = Self { ctx, app, time: 0. };
+        let mut stage = Self { ctx, app, time: 0., size: egui::vec2(1440., 1600.) };
         // Centred table rows settle after they have been measured once.
         for _ in 0..3 {
             stage.frame(vec![]);
@@ -123,7 +124,7 @@ impl Stage {
     fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         self.time += 0.01;
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440., 1600.))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
@@ -214,9 +215,17 @@ fn the_stage_shows_categories_breakdown_and_summary_in_three_panels() {
     assert!(find_text(&output, &tr!("common.pieces", count = 1)).is_some());
     assert!(!texts(&output, "30.00").is_empty(), "the board price");
     assert!(find_text(&output, JointKind::HalfLap.label()).is_some());
-    assert!(!texts(&output, "0 h 8 min").is_empty(), "the half-lap time");
+    assert!(!texts(&output, "8 min").is_empty(), "the half-lap time");
     for label in [tr!("app.generate_time_cost_estimates"), tr!("client_quote.generate"), tr!("estimate_stage.sanding_and_finishing")] {
         assert!(find_text(&output, label).is_some(), "missing {label}");
+    }
+    // The client quote is the primary export, placed last.
+    let estimates = find_text(&output, tr!("app.generate_time_cost_estimates")).unwrap();
+    let quote = find_text(&output, tr!("client_quote.generate")).unwrap();
+    assert!(estimates.y < quote.y);
+    // The list is an index of categories; the totals live in the cards and the right panel.
+    for label in [tr!("estimate_pricing.cost"), tr!("cutting_view.total")] {
+        assert!(texts(&output, label).iter().all(|pos| pos.x > centre), "{label} left the list");
     }
     assert!(!stage.app.project.modified);
     assert!(stage.app.doc.history.undo_label().is_none());
@@ -343,7 +352,7 @@ fn router_work_is_listed_with_its_profile_length_and_time() {
         tr!("router.router"),
         tr!("time_estimates.router_setup"),
         benchup_core::router::Profile::Chamfer.label(),
-        "0 h 7 min",
+        "7 min",
     ] {
         assert!(find_text(&output, label).is_some(), "missing {label}");
     }
@@ -390,24 +399,27 @@ fn totals_show_each_step_from_cost_to_the_rounded_total() {
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
     for (label, value) in [
-        (tr!("estimate_pricing.cost"), "38.00"),
-        (&tr!("estimate_pricing.markup_line", percent = "25"), "9.50"),
-        (tr!("estimate_pricing.price_before_tax"), "47.50"),
-        ("GST (10 %)", "4.75"),
-        (tr!("estimate_pricing.rounding"), "-2.25"),
-        (tr!("cutting_view.total"), "50.00"),
+        (tr!("estimate_pricing.cost"), "EUR 38.00"),
+        (&tr!("estimate_pricing.markup_line", percent = "25"), "EUR 9.50"),
+        (tr!("estimate_pricing.price_before_tax"), "EUR 47.50"),
+        ("GST (10 %)", "EUR 4.75"),
+        (tr!("estimate_pricing.rounding"), "EUR -2.25"),
+        (tr!("cutting_view.total"), "EUR 50.00"),
     ] {
         assert!(find_text(&output, label).is_some(), "missing {label}");
         assert!(find_text(&output, value).is_some(), "missing {value} for {label}");
     }
-    // The joint row prices its own labour.
+    // The joint row prices its own labour; the table header names the currency.
     assert!(find_text(&output, "8.00").is_some());
+    // The labour card shows the time alone, without repeating the amount.
+    assert!(find_text(&output, "8 min").is_some());
+    assert!(find_text(&output, "8 min · EUR 8.00").is_some(), "the labour line of the totals");
 
     // Currencies without decimals show whole amounts.
     stage.app.general_settings.stock.currency = "JPY".into();
     let output = stage.frame(vec![]);
-    assert!(find_text(&output, "50").is_some());
-    assert!(find_text(&output, "48").is_some(), "the price before tax");
+    assert!(find_text(&output, "JPY 50").is_some());
+    assert!(find_text(&output, "JPY 48").is_some(), "the price before tax");
     assert!(!stage.app.project.modified);
 }
 
@@ -423,7 +435,7 @@ fn without_a_tax_rate_there_is_no_tax_line() {
     assert!(find_text(&output, tr!("estimate_pricing.rounding")).is_none());
     assert!(find_text(&output, tr!("estimate_pricing.without_tax")).is_some());
     // 38.00 cost with a 25 % markup.
-    assert!(texts(&output, "47.50").len() >= 2, "price before tax and total");
+    assert!(texts(&output, "EUR 47.50").len() >= 2, "price before tax and total");
 }
 
 #[test]
@@ -633,4 +645,104 @@ fn unpriced_materials_show_a_dash_never_negative_zero_and_the_kerf_in_millimetre
     let kerf = tr!("time_estimates.kerf_rotation", "3 mm", tr!("time_estimates.rotation_on"));
     assert!(find_text(&output, &kerf).is_some(), "missing {kerf}");
     assert!(find_text(&output, &format!("—{}", tr!("time_estimates.partial"))).is_none());
+}
+
+/// Every text shape, with its rectangle and whether it was cut short with "…".
+fn text_shapes(output: &egui::FullOutput) -> Vec<(String, Rect, bool)> {
+    fn visit(shape: &egui::Shape, found: &mut Vec<(String, Rect, bool)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                found.push((text.galley.job.text.clone(), text.galley.rect.translate(text.pos.to_vec2()), text.galley.elided));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for shape in &output.shapes {
+        visit(&shape.shape, &mut found);
+    }
+    found
+}
+
+#[test]
+fn headline_cards_put_the_caption_above_the_value_without_truncating_at_any_width() {
+    let (mut app, _) = bench();
+    priced(&mut app);
+    let mut stage = Stage::new(app);
+    for (width, sides) in [(2384., 420_f32), (360. + 2. * MIN_INSPECTOR_WIDTH, 0.)] {
+        stage.size = egui::vec2(width, 1600.);
+        stage.app.left_inspector_width = sides.max(MIN_INSPECTOR_WIDTH);
+        stage.app.inspector_width = sides.max(MIN_INSPECTOR_WIDTH);
+        for _ in 0..3 {
+            stage.frame(vec![]);
+        }
+        let output = stage.frame(vec![]);
+        let [left, right] = stage_panels::side_widths(width, stage.app.left_inspector_width, stage.app.inspector_width);
+        let centre = left..width - right;
+        let shapes = text_shapes(&output);
+        let in_centre = |text: &str| {
+            shapes
+                .iter()
+                .find(|(shape, rect, _)| shape == text && centre.contains(&rect.center().x))
+                .unwrap_or_else(|| panic!("missing {text} at {width}"))
+                .1
+        };
+        for (caption, value, detail) in [
+            (tr!("estimate_pricing.labour"), "EUR 8.00", "8 min"),
+            (tr!("estimate_pricing.price_before_tax"), "EUR 47.50", "Cost EUR 38.00"),
+            (tr!("cutting_view.total"), "EUR 50.00", "GST EUR 4.75"),
+        ] {
+            let (caption, value, detail) = (in_centre(caption), in_centre(value), in_centre(detail));
+            assert!(caption.bottom() <= value.top() + 1., "{caption:?} above {value:?}");
+            assert!((caption.left() - value.left()).abs() < 1., "one column at {width}");
+            assert!(value.bottom() <= detail.top() + 1., "the detail under the value");
+        }
+        // The cards end above the time bar.
+        let cards_end = in_centre(tr!("estimate_stage.time_by_stage")).top();
+        let elided: Vec<_> = shapes
+            .iter()
+            .filter(|(_, rect, elided)| *elided && centre.contains(&rect.center().x) && rect.top() < cards_end)
+            .collect();
+        assert!(elided.is_empty(), "cut short at {width}: {elided:?}");
+    }
+}
+
+#[test]
+fn totals_and_summary_rows_centre_their_values_and_show_tidy_numbers() {
+    let (mut app, _) = bench();
+    priced(&mut app);
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let shapes = text_shapes(&output);
+    let in_panel = |text: &str| {
+        shapes
+            .iter()
+            .find(|(shape, rect, _)| shape == text && rect.center().x > right)
+            .unwrap_or_else(|| panic!("missing {text}"))
+            .1
+    };
+    for (label, value) in [
+        (tr!("estimate_pricing.cost"), "EUR 38.00"),
+        (tr!("estimate_pricing.price_before_tax"), "EUR 47.50"),
+        (tr!("cutting_view.total"), "EUR 50.00"),
+        (tr!("time_estimates.drying_waiting"), "0 min"),
+    ] {
+        let (label, value) = (in_panel(label), in_panel(value));
+        assert!((label.center().y - value.center().y).abs() < 1., "{label:?} beside {value:?}");
+    }
+    // A label that wraps keeps its value centred on both lines.
+    let glue = in_panel(tr!("wood_glue.estimate_label"));
+    let dash = shapes
+        .iter()
+        .filter(|(text, rect, _)| text == "—" && rect.center().x > right)
+        .map(|(_, rect, _)| rect.center().y)
+        .min_by(|a, b| (a - glue.center().y).abs().total_cmp(&(b - glue.center().y).abs()))
+        .unwrap();
+    assert!((dash - glue.center().y).abs() < 1., "no glue shows a dash, centred on the row");
+    // Percentages read like the totals.
+    assert!(find_text(&output, "25 %").is_some());
+    assert!(find_text(&output, "10 %").is_some());
+    assert!(shapes.iter().all(|(text, _, _)| !text.starts_with("0 h ")), "no leading zero hours");
 }

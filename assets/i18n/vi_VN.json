@@ -2094,6 +2094,7 @@
   "time_estimates.grit_2": "Cấp hạt nhám {grit}",
   "time_estimates.grit_3": "Cấp hạt nhám",
   "time_estimates.h_min": "{} giờ {} phút",
+  "time_estimates.minutes": "{minutes} phút",
   "time_estimates.hands_on": "Thời gian làm",
   "time_estimates.hands_on_work": "Thời gian thao tác",
   "time_estimates.include_in_estimate": "Bao gồm trong ước tính",

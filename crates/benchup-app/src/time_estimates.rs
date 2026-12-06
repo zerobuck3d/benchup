@@ -809,11 +809,10 @@ pub(super) fn finishing_cost_rows(
 }
 
 pub(super) fn glue_area_value(area: f64) -> String {
-    let value = if area > 0. && area < 0.0001 {
-        format!("{area:.2e}")
-    } else {
-        format!("{area:.4}")
-    };
+    if area <= 0. {
+        return "—".to_owned();
+    }
+    let value = if area < 0.005 { "<0.01".to_owned() } else { format!("{area:.2}") };
     tr!("wood_glue.area_m2", value = value)
 }
 
@@ -826,6 +825,9 @@ pub(super) fn format_minutes(minutes: f64) -> String {
         return "<1 min".into();
     }
     let rounded = minutes.round() as u64;
+    if rounded < 60 {
+        return tr!("time_estimates.minutes", minutes = rounded);
+    }
     tr!("time_estimates.h_min", rounded / 60, rounded % 60)
 }
 

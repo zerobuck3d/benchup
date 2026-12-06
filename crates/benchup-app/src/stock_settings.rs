@@ -174,7 +174,7 @@ impl Settings {
         ui.text_weak(tr!("stock_settings.save_the_wood_stock_and_finishing_products_you"));
         ui.horizontal_wrapped(|ui| {
             ui.text_label(tr!("stock_settings.currency"));
-            currency::selector(ui, "settings_material_currency", &mut self.currency, &mut self.currency_filter)
+            currency::selector(ui, "settings_material_currency", 220., &mut self.currency, &mut self.currency_filter)
                 .on_hover_text(tr!("stock_settings.used_for_all_prices_and_cost_estimates_in"));
             ui.text_label(tr!("stock_settings.sizing_units"));
             egui::ComboBox::from_id_salt("stock_sizing_units")

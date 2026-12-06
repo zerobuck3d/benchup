@@ -2094,6 +2094,7 @@
   "time_estimates.grit_2": "Grano {grit}",
   "time_estimates.grit_3": "Grano",
   "time_estimates.h_min": "{} h {} min",
+  "time_estimates.minutes": "{minutes} min",
   "time_estimates.hands_on": "Trabajo manual",
   "time_estimates.hands_on_work": "Trabajo manual",
   "time_estimates.include_in_estimate": "Incluir en la estimación",

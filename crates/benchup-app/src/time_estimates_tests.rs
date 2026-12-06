@@ -63,7 +63,7 @@ fn pocket_joints_are_counted_and_use_their_saved_workshop_allowances() {
     let report = app.time_estimate_report();
     assert_eq!(report.joinery.len(), kinds.len());
     for (row, kind) in report.joinery.iter().zip(kinds) {
-        assert_eq!(row, &[kind.label().to_owned(), "1".to_owned(), "7".to_owned(), "0 h 7 min".to_owned()]);
+        assert_eq!(row, &[kind.label().to_owned(), "1".to_owned(), "7".to_owned(), "7 min".to_owned()]);
     }
 }
 
@@ -122,17 +122,17 @@ fn whole_project_joinery_counts_records_and_adds_only_active_work_to_the_report(
     assert_eq!(
         whole_project.joinery,
         [
-            ["Half lap", "2", "10", "0 h 20 min"].map(str::to_owned),
-            ["Dovetail", "1", "25", "0 h 25 min"].map(str::to_owned),
+            ["Half lap", "2", "10", "20 min"].map(str::to_owned),
+            ["Dovetail", "1", "25", "25 min"].map(str::to_owned),
         ]
     );
     assert_eq!(
         whole_project.tasks[0],
-        ["Joinery (whole project)", "0 h 45 min", "0 h 0 min"].map(str::to_owned)
+        ["Joinery (whole project)", "45 min", "0 min"].map(str::to_owned)
     );
     assert_eq!(
         whole_project.totals,
-        ["1 h 57 min", "0 h 57 min", "1 h 0 min"].map(str::to_owned)
+        ["1 h 57 min", "57 min", "1 h 0 min"].map(str::to_owned)
     );
     assert_eq!(&whole_project.summary[1..], &whole_project.totals[1..]);
 
@@ -144,7 +144,7 @@ fn whole_project_joinery_counts_records_and_adds_only_active_work_to_the_report(
     assert_eq!(joinery_only.tasks.as_slice(), &whole_project.tasks[..1]);
     assert_eq!(
         joinery_only.totals,
-        ["0 h 45 min", "0 h 45 min", "0 h 0 min"].map(str::to_owned)
+        ["45 min", "45 min", "0 min"].map(str::to_owned)
     );
     assert!(
         crate::estimate_pdf::render(&joinery_only)
@@ -159,7 +159,7 @@ fn whole_project_joinery_counts_records_and_adds_only_active_work_to_the_report(
     let no_joints = app.time_estimate_report();
     assert!(no_joints.joinery.is_empty());
     assert!(no_joints.tasks.is_empty());
-    assert_eq!(no_joints.totals, ["0 h 0 min"; 3].map(str::to_owned));
+    assert_eq!(no_joints.totals, ["0 min"; 3].map(str::to_owned));
 }
 
 #[test]
@@ -356,8 +356,12 @@ fn settings_defaults_partial_data_and_invalid_values_restore_safely() {
 
 #[test]
 fn duration_formatting_handles_rounding_small_work_and_overflow() {
-    assert_eq!(format_minutes(0.), "0 h 0 min");
+    assert_eq!(format_minutes(0.), "0 min");
     assert_eq!(format_minutes(0.1), "<1 min");
+    assert_eq!(format_minutes(17.2), "17 min");
+    assert_eq!(glue_area_value(0.), "—");
+    assert_eq!(glue_area_value(0.001), "<0.01 m²");
+    assert_eq!(glue_area_value(1.23456), "1.23 m²");
     assert_eq!(format_minutes(59.9), "1 h 0 min");
     assert_eq!(format_minutes(1501.), "25 h 1 min");
     assert_eq!(format_minutes(f64::INFINITY), "Exceeds estimate range");
@@ -1468,7 +1472,7 @@ fn wood_glue_area_appears_in_the_estimate_report_independent_of_selection() {
     );
     app.selected = BTreeSet::from([second]);
     let report = app.time_estimate_report();
-    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 6.0000 m²"));
+    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 6.00 m²"));
 }
 
 
@@ -1525,11 +1529,11 @@ fn router_time_counts_saved_source_lengths_and_adds_work_without_waiting() {
     let report = app.time_estimate_report();
     assert_eq!(
         report.tasks,
-        vec![["Router (whole project)", "0 h 18 min", "0 h 0 min"].map(str::to_owned)]
+        vec![["Router (whole project)", "18 min", "0 min"].map(str::to_owned)]
     );
     assert_eq!(
         report.totals,
-        ["0 h 18 min", "0 h 18 min", "0 h 0 min"].map(str::to_owned)
+        ["18 min", "18 min", "0 min"].map(str::to_owned)
     );
     app.selected.insert(none);
     app.doc.model.hidden.insert(second);
@@ -1539,12 +1543,12 @@ fn router_time_counts_saved_source_lengths_and_adds_work_without_waiting() {
     assert_eq!(selected.totals, report.totals);
     // Removing the last route with a profile also removes that setup allowance.
     app.doc.model.routes.remove(&third);
-    assert_eq!(app.time_estimate_report().totals[1], "0 h 13 min");
+    assert_eq!(app.time_estimate_report().totals[1], "13 min");
     app.doc.model.routes.clear();
     assert!(app.time_estimate_report().tasks.is_empty());
     assert_eq!(
         app.time_estimate_report().totals,
-        ["0 h 0 min"; 3].map(str::to_owned)
+        ["0 min"; 3].map(str::to_owned)
     );
 }
 
@@ -1590,5 +1594,5 @@ fn wood_glue_estimate_counts_touching_coated_faces_once() {
     );
     // Each face is 6 m², with a 3 m² matching patch between them.
     let report = app.time_estimate_report();
-    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 9.0000 m²"));
+    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 9.00 m²"));
 }

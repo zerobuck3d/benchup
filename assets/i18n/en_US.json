@@ -2099,6 +2099,7 @@
   "time_estimates.grit_2": "{grit} grit",
   "time_estimates.grit_3": "Grit",
   "time_estimates.h_min": "{} h {} min",
+  "time_estimates.minutes": "{minutes} min",
   "time_estimates.hands_on": "Hands-on",
   "time_estimates.hands_on_work": "Hands-on work",
   "time_estimates.include_in_estimate": "Include in estimate",

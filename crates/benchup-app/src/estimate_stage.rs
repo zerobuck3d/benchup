@@ -251,7 +251,7 @@ impl BenchUpApp {
         self.stage_panels(
             ui,
             "estimate",
-            |app, ui| app.estimate_categories(ui, &breakdown, &quote),
+            |app, ui| app.estimate_categories(ui, &breakdown),
             |app, ui| app.estimate_summary(ui, &breakdown, &quote),
             |app, ui| pick = app.estimate_centre(ui, &breakdown, &quote, &scope, &highlighted, &mut selection),
         );
@@ -281,45 +281,34 @@ impl BenchUpApp {
         if breakdown.partial() && amount <= 0. {
             return "—".to_owned();
         }
-        let mut text = self.money(amount);
+        let mut text = self.price(amount);
         if marker && breakdown.partial() {
             text.push_str(tr!("time_estimates.partial"));
         }
         text
     }
 
+    /// An amount in a table, whose header names the currency.
     fn money(&self, amount: f64) -> String {
         currency::format_value(&self.general_settings.stock.currency, amount)
     }
 
-    /// Hands-on time and what it costs, such as "2 h 30 min · 75.00".
+    /// An amount with its currency, such as "EUR 75.00", as in the price inputs.
+    fn price(&self, amount: f64) -> String {
+        let currency = &self.general_settings.stock.currency;
+        format!("{} {}", currency::code(currency), currency::format_value(currency, amount))
+    }
+
+    /// Hands-on time and what it costs, such as "2 h 30 min · EUR 75.00".
     fn time_and_cost(&self, minutes: f64, amount: f64) -> String {
-        tr!("estimate_pricing.time_and_amount", time = format_minutes(minutes), amount = self.money(amount))
+        tr!("estimate_pricing.time_and_amount", time = format_minutes(minutes), amount = self.price(amount))
     }
 
     /// The categories with their time and cost; a click scrolls the centre to one.
-    fn estimate_categories(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, quote: &Quote) {
+    fn estimate_categories(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown) {
         let colors = Palette::for_ui(ui);
-        let currency = self.general_settings.stock.currency.clone();
         let shares = shares(breakdown);
         let work = breakdown.time.duration.work;
-        egui::Panel::bottom("estimate_totals")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
-            .show_separator_line(true)
-            .show(ui, |ui| {
-                cutting_view::value_table(
-                    ui,
-                    &[
-                        (tr!("estimate_pricing.labour").to_owned(), self.time_and_cost(work, quote.labour)),
-                        (
-                            tr!("estimate_stage.materials_and_supplies").to_owned(),
-                            self.materials_text(breakdown, quote.materials, true),
-                        ),
-                        (tr!("estimate_pricing.cost").to_owned(), self.money(quote.cost)),
-                        (tr!("cutting_view.total").to_owned(), self.money(quote.total)),
-                    ],
-                );
-            });
         egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.text_strong(tr!("estimate_stage.breakdown"));
@@ -350,35 +339,34 @@ impl BenchUpApp {
                     let amount = if category == Category::Materials {
                         self.materials_text(breakdown, share.supplies, false)
                     } else {
-                        self.money(self.labour_cost(share.minutes) + share.supplies)
+                        self.price(self.labour_cost(share.minutes) + share.supplies)
                     };
                     let detail = match (share.minutes > 0., share.supplies > 0.) {
                         (true, true) => tr!(
                             "estimate_stage.time_and_materials",
                             time = format_minutes(share.minutes),
-                            amount = currency::format_value(&currency, share.supplies)
+                            amount = self.price(share.supplies)
                         ),
                         (true, false) => format_minutes(share.minutes),
                         (false, _) => tr!("estimate_stage.no_hands_on_work").to_owned(),
                     };
+                    let inner = rect.shrink2(egui::vec2(10., 0.));
+                    // The dot is centred on the two-line block of title and time.
+                    let dot = Rect::from_center_size(egui::pos2(inner.left() + 5., inner.center().y), egui::vec2(10., 10.));
+                    ui.painter().rect_filled(dot, 3., category.color());
                     let mut row = ui.new_child(
                         egui::UiBuilder::new()
-                            .max_rect(rect.shrink2(egui::vec2(10., 0.)))
+                            .max_rect(Rect::from_min_max(egui::pos2(dot.right() + 8., inner.top()), inner.max))
                             .layout(egui::Layout::right_to_left(egui::Align::Center)),
                     );
                     row.text_strong(amount);
-                    row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        swatch(ui, category.color());
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.;
-                            ui.add(crate::natural_text::Label::new(category.label()).truncate());
-                            ui.add(
-                                crate::natural_text::Label::new(
-                                    RichText::new(detail).small().color(colors.muted),
-                                )
+                    row.with_layout(egui::Layout::top_down(egui::Align::Min).with_main_align(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        ui.add(crate::natural_text::Label::new(category.label()).truncate());
+                        ui.add(
+                            crate::natural_text::Label::new(RichText::new(detail).small().color(colors.muted))
                                 .truncate(),
-                            );
-                        });
+                        );
                     });
                     // Registered after the texts so the whole row takes the click.
                     let response = ui.interact(rect, ui.make_persistent_id(("estimate_category", category as u8)), Sense::click());
@@ -405,12 +393,13 @@ impl BenchUpApp {
             .show_separator_line(true)
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                    let client = ui
-                        .add_enabled(enabled, egui::Button::new(tr!("client_quote.generate")))
-                        .on_hover_text(tr!("client_quote.generate_hint"))
-                        .clicked();
-                    let pdf = primary_button(ui, tr!("app.generate_time_cost_estimates"), enabled)
+                    // The primary action comes last, as in modal footers.
+                    let pdf = ui
+                        .add_enabled(enabled, egui::Button::new(tr!("app.generate_time_cost_estimates")))
                         .on_hover_text(tr!("app.export_time_and_cost_estimates_as_pdf"))
+                        .clicked();
+                    let client = primary_button(ui, tr!("client_quote.generate"), enabled)
+                        .on_hover_text(tr!("client_quote.generate_hint"))
                         .clicked();
                     (pdf, client)
                 })
@@ -432,7 +421,7 @@ impl BenchUpApp {
                     self.estimate_pricing_controls(ui);
                 });
                 sidebar::inspector_section(ui, tr!("estimate_pricing.totals"), "estimate_totals", true, |ui| {
-                    cutting_view::value_table(ui, &self.quote_lines(breakdown, quote));
+                    cutting_view::value_table(ui, "estimate_totals", &self.quote_lines(breakdown, quote));
                     if self.estimate.pricing.hourly_rate <= 0. && duration.work > 0. {
                         ui.text_weak(tr!("estimate_pricing.no_rate"));
                     }
@@ -441,6 +430,7 @@ impl BenchUpApp {
                     let materials = self.materials_text(breakdown, breakdown.materials_total(), true);
                     cutting_view::value_table(
                         ui,
+                        "estimate_summary",
                         &[
                             (tr!("time_estimates.hands_on_work").to_owned(), format_minutes(duration.work)),
                             (tr!("time_estimates.drying_waiting").to_owned(), format_minutes(duration.wait)),
@@ -457,17 +447,19 @@ impl BenchUpApp {
                     );
                     self.estimate_issues(ui, breakdown);
                 });
-                sidebar::inspector_section(
-                    ui,
-                    tr!("estimate_stage.sanding_and_finishing"),
-                    "estimate_treatment",
-                    false,
-                    |ui| {
-                        if !self.surface_treatment_info(ui, time_estimates::TreatmentKeys::Estimate) {
+                // The sanding and finishing sections of the selected parts sit beside
+                // the others, with the same headers; without a selection, a hint.
+                if !self.surface_treatment_info(ui, time_estimates::TreatmentKeys::Estimate) {
+                    sidebar::inspector_section(
+                        ui,
+                        tr!("estimate_stage.sanding_and_finishing"),
+                        "estimate_treatment",
+                        false,
+                        |ui| {
                             ui.text_weak(tr!("estimate_stage.treatment_hint"));
-                        }
-                    },
-                );
+                        },
+                    );
+                }
             });
         });
         sidebar::remember_scroll(&ctx, SETTINGS_SCROLL, output.state.clamped_offset());
@@ -559,23 +551,23 @@ impl BenchUpApp {
                 tr!("estimate_stage.materials_and_supplies").to_owned(),
                 self.materials_text(breakdown, quote.materials, true),
             ),
-            (tr!("estimate_pricing.cost").to_owned(), self.money(quote.cost)),
+            (tr!("estimate_pricing.cost").to_owned(), self.price(quote.cost)),
             (
                 tr!("estimate_pricing.markup_line", percent = estimate_pricing::percent(pricing.markup_percent)),
-                self.money(quote.markup),
+                self.price(quote.markup),
             ),
-            (tr!("estimate_pricing.price_before_tax").to_owned(), self.money(quote.price)),
+            (tr!("estimate_pricing.price_before_tax").to_owned(), self.price(quote.price)),
         ];
         for tax in &quote.taxes {
             lines.push((
                 tr!("estimate_pricing.tax_line", name = tax.label.as_str(), percent = estimate_pricing::percent(tax.rate_percent)),
-                self.money(tax.amount),
+                self.price(tax.amount),
             ));
         }
         if pricing.rounding != Rounding::None {
-            lines.push((tr!("estimate_pricing.rounding").to_owned(), self.money(quote.rounding)));
+            lines.push((tr!("estimate_pricing.rounding").to_owned(), self.price(quote.rounding)));
         }
-        lines.push((tr!("cutting_view.total").to_owned(), self.money(quote.total)));
+        lines.push((tr!("cutting_view.total").to_owned(), self.price(quote.total)));
         lines
     }
 
@@ -594,7 +586,7 @@ impl BenchUpApp {
         inspector_field(ui, "estimate_markup", tr!("estimate_pricing.markup"), |ui| {
             ui.add_sized(
                 fill(ui),
-                egui::DragValue::new(&mut pricing.markup_percent).range(0. ..=1e4).speed(0.5).suffix(" %"),
+                percent_input(&mut pricing.markup_percent, 1e4),
             )
             .on_hover_text(tr!("estimate_pricing.markup_hint"))
         });
@@ -610,7 +602,7 @@ impl BenchUpApp {
         })
         .changed();
         let rated = inspector_field(ui, "estimate_tax_rate", tr!("estimate_pricing.tax_rate"), |ui| {
-            ui.add_sized(fill(ui), egui::DragValue::new(&mut rate).range(0. ..=100.).speed(0.1).suffix(" %"))
+            ui.add_sized(fill(ui), percent_input(&mut rate, 100.))
                 .on_hover_text(tr!("estimate_pricing.tax_rate_hint"))
         })
         .changed();
@@ -633,7 +625,9 @@ impl BenchUpApp {
         });
         let stock = &mut self.general_settings.stock;
         inspector_field(ui, "estimate_currency", tr!("stock_settings.currency"), |ui| {
-            currency::selector(ui, "estimate_currency", &mut stock.currency, &mut stock.currency_filter)
+            // Fill the cell like the other inputs.
+            let width = ui.available_width();
+            currency::selector(ui, "estimate_currency", width, &mut stock.currency, &mut stock.currency_filter)
                 .on_hover_text(tr!("stock_settings.used_for_all_prices_and_cost_estimates_in"))
         });
         ui.text_weak(tr!("estimate_pricing.entered_without_tax"));
@@ -746,14 +740,14 @@ impl BenchUpApp {
         } else {
             quote.taxes
                 .iter()
-                .map(|tax| tr!("estimate_pricing.tax_amount", name = tax.label.as_str(), amount = self.money(tax.amount)))
+                .map(|tax| tr!("estimate_pricing.tax_amount", name = tax.label.as_str(), amount = self.price(tax.amount)))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
         figures(
             ui,
             &[
-                (tr!("estimate_pricing.labour"), self.money(quote.labour), self.time_and_cost(duration.work, quote.labour)),
+                (tr!("estimate_pricing.labour"), self.price(quote.labour), format_minutes(duration.work)),
                 (
                     tr!("estimate_stage.materials_and_supplies"),
                     materials,
@@ -761,10 +755,10 @@ impl BenchUpApp {
                 ),
                 (
                     tr!("estimate_pricing.price_before_tax"),
-                    self.money(quote.price),
-                    tr!("estimate_pricing.cost_amount", amount = self.money(quote.cost)),
+                    self.price(quote.price),
+                    tr!("estimate_pricing.cost_amount", amount = self.price(quote.cost)),
                 ),
-                (tr!("cutting_view.total"), self.money(quote.total), tax),
+                (tr!("cutting_view.total"), self.price(quote.total), tax),
             ],
         );
     }
@@ -772,7 +766,13 @@ impl BenchUpApp {
     fn estimate_category_header(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, category: Category) {
         let share = shares(breakdown)[category as usize];
         let cost = self.labour_cost(share.minutes) + share.supplies;
-        let total = if share.minutes > 0. { self.time_and_cost(share.minutes, cost) } else { self.money(cost) };
+        let total = if category == Category::Materials {
+            self.materials_text(breakdown, cost, true)
+        } else if share.minutes > 0. {
+            self.time_and_cost(share.minutes, cost)
+        } else {
+            self.price(cost)
+        };
         let header = ui
             .horizontal(|ui| {
                 swatch(ui, category.color());
@@ -895,24 +895,13 @@ impl BenchUpApp {
 
     fn estimate_router(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown) {
         ui.text_weak(tr!("time_estimates.router_scope"));
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width().min(420.));
-            for (id, label, minutes) in [
+        allowance_fields(
+            ui,
+            [
                 ("estimate_router_setup", tr!("time_estimates.router_setup"), &mut self.router_rates.setup_minutes),
                 ("estimate_router_rate", tr!("time_estimates.router_rate"), &mut self.router_rates.minutes_per_meter),
-            ] {
-                if crate::inspector_table::inspector_field(ui, id, label, |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), ui.spacing().interact_size.y],
-                        egui::DragValue::new(minutes).range(0. ..=f64::MAX).speed(0.1),
-                    )
-                })
-                .changed()
-                {
-                    ui.ctx().request_repaint();
-                }
-            }
-        });
+            ],
+        );
         let rows = &breakdown.time.router;
         if rows.is_empty() {
             ui.text_weak(tr!("time_estimates.router_empty"));
@@ -946,24 +935,13 @@ impl BenchUpApp {
 
     /// Sheets, pieces and cuts of each material, from the Cut list layout.
     fn estimate_cutting(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, picker: &mut RowPicker) {
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width().min(420.));
-            for (id, label, minutes) in [
+        allowance_fields(
+            ui,
+            [
                 ("estimate_cutting_setup", tr!("estimate_stage.cutting_setup"), &mut self.cutting_rates.setup_minutes),
                 ("estimate_cutting_rate", tr!("estimate_stage.minutes_per_cut"), &mut self.cutting_rates.minutes_per_cut),
-            ] {
-                if crate::inspector_table::inspector_field(ui, id, label, |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), ui.spacing().interact_size.y],
-                        egui::DragValue::new(minutes).range(0. ..=f64::MAX).speed(0.1),
-                    )
-                })
-                .changed()
-                {
-                    ui.ctx().request_repaint();
-                }
-            }
-        });
+            ],
+        );
         let rows = &breakdown.time.cutting;
         if rows.is_empty() {
             match &breakdown.cutting_issue {
@@ -1122,34 +1100,78 @@ fn material_table(ui: &egui::Ui) -> InspectorTable<4> {
     )
 }
 
-/// Captions with large values, in boxes of equal width.
+/// Editable allowances in minutes, as label and value rows whose inputs line up with
+/// the last column of the table below them.
+fn allowance_fields(ui: &mut egui::Ui, fields: [(&'static str, &str, &mut f64); 2]) {
+    let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
+    for (id, label, minutes) in fields {
+        table.row(ui, id, |column, cell| {
+            if column == 0 {
+                cell.text_label(label);
+            } else if cell
+                .add_sized(
+                    [cell.available_width(), cell.spacing().interact_size.y],
+                    egui::DragValue::new(&mut *minutes).range(0. ..=f64::MAX).speed(0.1),
+                )
+                .changed()
+            {
+                cell.ctx().request_repaint();
+            }
+        });
+    }
+}
+
+/// A percentage input shown like the totals, such as "21 %" or "7.5 %".
+fn percent_input(value: &mut f64, max: f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .range(0. ..=max)
+        .speed(0.1)
+        .custom_formatter(|value, _| format!("{} %", estimate_pricing::percent(value)))
+        .custom_parser(|text| text.trim().trim_end_matches('%').trim().replace(',', ".").parse().ok())
+}
+
+/// The narrowest a headline card gets before the cards wrap onto more rows.
+const FIGURE_MIN_WIDTH: f32 = 150.;
+
+/// Headline figures in boxes of equal width: a small caption, the large value below
+/// it, and a detail line under the value. Four in a row when they fit, otherwise two
+/// or one, so that nothing is cut short.
 fn figures(ui: &mut egui::Ui, items: &[(&str, String, String)]) {
     let colors = Palette::for_ui(ui);
     let spacing = ui.spacing().item_spacing.x;
-    let count = items.len().max(1) as f32;
-    let width = ((ui.available_width() - spacing * (count - 1.)) / count).max(0.);
-    ui.horizontal_top(|ui| {
-        for (caption, value, detail) in items {
-            egui::Frame::new()
-                .fill(colors.paper)
-                .stroke(Stroke::new(1., colors.border))
-                .corner_radius(8)
-                .inner_margin(12)
-                .show(ui, |ui| {
-                    ui.set_width((width - 26.).max(0.));
-                    ui.spacing_mut().item_spacing.y = 4.;
-                    ui.add(
-                        crate::natural_text::Label::new(RichText::new(*caption).small().color(colors.muted))
-                            .truncate(),
-                    );
-                    ui.add(crate::natural_text::Label::new(RichText::new(value).size(20.).strong()).truncate());
-                    ui.add(
-                        crate::natural_text::Label::new(RichText::new(detail).small().color(colors.muted))
-                            .truncate(),
-                    );
-                });
-        }
-    });
+    let available = ui.available_width();
+    let width_for = |columns: usize| (available - spacing * (columns as f32 - 1.)) / columns as f32;
+    let columns = [items.len().max(1), 2, 1]
+        .into_iter()
+        .find(|&columns| columns == 1 || width_for(columns) >= FIGURE_MIN_WIDTH)
+        .unwrap_or(1);
+    let width = width_for(columns).max(0.);
+    for row in items.chunks(columns) {
+        ui.horizontal_top(|ui| {
+            for (caption, value, detail) in row {
+                egui::Frame::new()
+                    .fill(colors.paper)
+                    .stroke(Stroke::new(1., colors.border))
+                    .corner_radius(8)
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_width((width - 26.).max(0.));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.;
+                            ui.add(
+                                crate::natural_text::Label::new(RichText::new(*caption).small().color(colors.muted))
+                                    .wrap(),
+                            );
+                            ui.add(crate::natural_text::Label::new(RichText::new(value).size(20.).strong()).wrap());
+                            ui.add(
+                                crate::natural_text::Label::new(RichText::new(detail).small().color(colors.muted))
+                                    .wrap(),
+                            );
+                        });
+                    });
+            }
+        });
+    }
 }
 
 /// A bar split by the hands-on time of each category, with a legend.
