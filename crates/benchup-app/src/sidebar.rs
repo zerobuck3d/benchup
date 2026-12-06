@@ -1176,7 +1176,7 @@ impl BenchUpApp {
         self.restore_inspector_preferences_with_language(ctx, storage, settings::detected_language);
     }
 
-    fn restore_inspector_preferences_with_language(
+    pub(super) fn restore_inspector_preferences_with_language(
         &mut self,
         ctx: &egui::Context,
         storage: Option<&dyn eframe::Storage>,
