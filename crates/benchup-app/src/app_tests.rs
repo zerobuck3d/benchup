@@ -5356,7 +5356,9 @@ fn move_copy_array_can_be_entered_in_the_measurements_field() {
     h.app.doc.display.dimension_input_overlay = false;
     begin_move_copy(&mut h, false);
     modeling_number(&mut h, "6");
-    h.click(egui::pos2(h.size.x - 90., h.size.y - 21.));
+    // The Measurements field lives in the top toolbar and shows the array hint.
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "/3 or 3x"));
     assert!(
         h.ctx.egui_wants_keyboard_input(),
         "click should focus the Measurements field"
@@ -5372,8 +5374,19 @@ fn floating_dimension_boxes_replace_the_measurements_field() {
     assert!(h.app.doc.display.dimension_input_overlay);
     begin_move_copy(&mut h, false);
     modeling_number(&mut h, "6");
-    h.click(egui::pos2(h.size.x - 90., h.size.y - 21.));
-    assert!(!h.ctx.egui_wants_keyboard_input(), "the field is hidden");
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    fn shows(shape: &egui::Shape, label: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.job.text == label,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| shows(shape, label)),
+            _ => false,
+        }
+    }
+    assert!(
+        !output.shapes.iter().any(|shape| shows(&shape.shape, "/3 or 3x")),
+        "the field is hidden"
+    );
+    assert!(!h.ctx.egui_wants_keyboard_input());
     // Typing still reaches the dimension without the field.
     modeling_number(&mut h, "/3");
     assert_copy_positions(&h, &[0., 2., 4., 6.]);
