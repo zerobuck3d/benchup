@@ -215,7 +215,7 @@ fn the_stage_shows_categories_breakdown_and_summary_in_three_panels() {
     assert!(!texts(&output, "30.00").is_empty(), "the board price");
     assert!(find_text(&output, JointKind::HalfLap.label()).is_some());
     assert!(!texts(&output, "0 h 8 min").is_empty(), "the half-lap time");
-    for label in [tr!("projects.generate_pdf"), tr!("estimate_stage.sanding_and_finishing")] {
+    for label in [tr!("app.generate_time_cost_estimates"), tr!("client_quote.generate"), tr!("estimate_stage.sanding_and_finishing")] {
         assert!(find_text(&output, label).is_some(), "missing {label}");
     }
     assert!(!stage.app.project.modified);
@@ -463,4 +463,63 @@ fn pricing_edits_are_remembered_without_a_model_edit_and_older_data_has_no_tax()
     let mut restored = BenchUpApp::with_document(Document::default(), None, true);
     restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
     assert_eq!(restored.estimate.pricing, stage.app.estimate.pricing);
+}
+
+#[test]
+fn the_client_quote_prices_items_labour_markup_and_tax_without_workshop_times() {
+    let (mut app, _) = bench();
+    priced(&mut app);
+    app.main_section = MainSection::Estimate;
+    let quote = app.client_quote();
+    assert_eq!(quote.currency, "EUR");
+    assert_eq!(quote.materials, vec![["Oak board".to_owned(), tr!("common.pieces", count = 1), "30.00".to_owned()]]);
+    assert_eq!(quote.labour, vec![[tr!("app.main_section.joinery").to_owned(), "8.00".to_owned()]]);
+    let totals: Vec<_> = quote.totals.iter().map(|[label, amount]| (label.as_str(), amount.as_str())).collect();
+    assert_eq!(
+        totals,
+        vec![
+            (tr!("estimate_stage.materials_and_supplies"), "30.00"),
+            (tr!("estimate_pricing.labour"), "8.00"),
+            (tr!("estimate_pricing.cost"), "38.00"),
+            (tr!("estimate_pricing.markup_line", percent = "25").as_str(), "9.50"),
+            (tr!("estimate_pricing.price_before_tax"), "47.50"),
+            ("GST (10 %)", "4.75"),
+            (tr!("estimate_pricing.rounding"), "-2.25"),
+            (tr!("estimate_pdf.total"), "50.00"),
+        ]
+    );
+    // Hands-on times and the hourly rate stay in the workshop.
+    let text = serde_json::to_string(&quote).unwrap();
+    for internal in [format_minutes(8.), "60.00".to_owned(), tr!("estimate_pricing.per_hour").to_owned()] {
+        assert!(!text.contains(&internal), "the quote shows {internal}");
+    }
+    // The browser export sends the quote as JSON.
+    let restored: crate::estimate_pdf::ClientQuote = serde_json::from_str(&text).unwrap();
+    assert_eq!(restored, quote);
+    let bytes = crate::estimate_pdf::render_quote(&quote).unwrap();
+    let pdf = String::from_utf8_lossy(&bytes);
+    assert!(bytes.starts_with(b"%PDF-1.4"));
+    assert!(pdf.contains("/XObject << /Logo 9 0 R >>"), "the shared header logo");
+    assert!(pdf.contains("/ToUnicode"));
+    assert!(!app.project.modified);
+}
+
+#[test]
+fn the_client_quote_leaves_out_steps_that_do_not_apply() {
+    let (mut app, _) = bench();
+    let quote = app.client_quote();
+    assert!(quote.labour.is_empty(), "no hourly rate, no labour lines");
+    let labels: Vec<_> = quote.totals.iter().map(|[label, _]| label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            tr!("estimate_stage.materials_and_supplies"),
+            tr!("estimate_pricing.labour"),
+            tr!("estimate_pricing.cost"),
+            tr!("estimate_pricing.price_before_tax"),
+            tr!("estimate_pdf.total"),
+        ]
+    );
+    assert_eq!(quote.notes, vec![tr!("client_quote.amounts_in", currency = "EUR")]);
+    assert!(crate::estimate_pdf::render_quote(&quote).is_ok());
 }

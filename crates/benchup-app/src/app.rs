@@ -3280,6 +3280,12 @@ impl BenchUpApp {
                 self.export_time_estimates(ctx);
                 ui.close();
             }
+            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("client_quote.generate"), Some("export_pdf")))
+                .on_hover_text(tr!("client_quote.generate_hint"))
+                .menu_activated() {
+                self.export_client_quote(ctx);
+                ui.close();
+            }
             if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.print_workshop_labels"), Some("export_pdf")))
                 .on_hover_text(tr!("app.create_a_printable_label_for_each_piece_in"))
                 .menu_activated() {

@@ -23,6 +23,21 @@ pub(crate) struct Group {
     pub rows: Vec<[String; 4]>,
 }
 
+/// A quote for a client: the priced items, labour, markup, tax and total, without the
+/// times and rates that only matter in the workshop.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ClientQuote {
+    pub name: String,
+    pub currency: String,
+    /// Item, quantity and amount of each material to buy.
+    pub materials: Vec<[String; 3]>,
+    /// Each kind of work and what it costs.
+    pub labour: Vec<[String; 2]>,
+    /// Each step from the cost to the total; the last line is the total.
+    pub totals: Vec<[String; 2]>,
+    pub notes: Vec<String>,
+}
+
 const LEFT: f64 = 42.;
 const RIGHT: f64 = 553.;
 const BOTTOM: f64 = 55.;
@@ -59,6 +74,10 @@ struct Pdf<'a> {
     page: String,
     header_name: String,
     header_date: String,
+    /// The report type in the header of every page.
+    title: String,
+    /// The note at the foot of every page.
+    footer: String,
     y: f64,
 }
 impl<'a> Pdf<'a> {
@@ -134,7 +153,7 @@ impl<'a> Pdf<'a> {
         if !self.page.is_empty() {
             self.pages.push(std::mem::take(&mut self.page));
         }
-        let header=crate::pdf_header::layout(&self.header_name,tr!("estimate_pdf.time_cost_estimates"),&self.header_date,[595.,842.],|text,size|self.width(text,size));
+        let header=crate::pdf_header::layout(&self.header_name,&self.title,&self.header_date,[595.,842.],|text,size|self.width(text,size));
         self.page.push_str(&header.graphics);
         for text in header.text {self.text(text.x,text.y,text.size,&text.value);}
         self.y=header.body_top;
@@ -259,12 +278,9 @@ impl<'a> Pdf<'a> {
         // Add page numbers before constructing the shared font's character map.
         for index in 0..count {
             self.page.clear();
-            self.text(
-                LEFT,
-                29.,
-                8.,
-                tr!("estimate_pdf.benchup_planning_estimate_verify_before_purchasing"),
-            );
+            let footer = std::mem::take(&mut self.footer);
+            self.text(LEFT, 29., 8., &footer);
+            self.footer = footer;
             self.text(480., 29., 8., &tr!("estimate_pdf.page_number", index + 1, count = count));
             self.pages[index].push_str(&self.page);
         }
@@ -402,7 +418,15 @@ fn date_from_unix_days(days: i64) -> String {
     )
 }
 
-pub(crate) fn render(report: &Report) -> Result<Vec<u8>, String> {
+/// Lays out a report with the shared header on every page. `text` is every string
+/// the body draws, checked against the embedded fonts first.
+fn compose<'a>(
+    name: &'a str,
+    title: &'a str,
+    footer: &'a str,
+    mut text: Vec<&'a str>,
+    body: impl FnOnce(&mut Pdf),
+) -> Result<Vec<u8>, String> {
     let definitions = egui::FontDefinitions::default();
     let data = &definitions.font_data["Ubuntu-Light"].font;
     let data: &[u8] = data.as_ref().as_ref();
@@ -415,16 +439,7 @@ pub(crate) fn render(report: &Report) -> Result<Vec<u8>, String> {
     // Keep the existing text and symbol fonts, and use Roboto for Vietnamese.
     let unicode_fallback = FontRef::new(ROBOTO_FONT_DATA)
         .map_err(|error| tr!("estimate_pdf.could_not_load_report_font", error = error))?;
-    let mut text = vec![report.name.as_str(), report.currency.as_str()];
-    text.extend(report.summary.iter().map(String::as_str));
-    text.extend(report.notes.iter().map(String::as_str));
-    text.extend(report.totals.iter().map(String::as_str));
-    text.extend(report.tasks.iter().flatten().map(String::as_str));
-    text.extend(report.joinery.iter().flatten().map(String::as_str));
-    for group in &report.costs {
-        text.push(&group.title);
-        text.extend(group.rows.iter().flatten().map(String::as_str));
-    }
+    text.extend([name, title, footer]);
     let chars: std::collections::BTreeSet<_> = text
         .iter()
         .flat_map(|text| text.chars())
@@ -451,11 +466,38 @@ pub(crate) fn render(report: &Report) -> Result<Vec<u8>, String> {
         chars: BTreeMap::new(),
         pages: Vec::new(),
         page: String::new(),
-        header_name: report.name.clone(),
+        header_name: name.to_owned(),
         header_date: generation_date()?,
+        title: title.to_owned(),
+        footer: footer.to_owned(),
         y: 0.,
     };
     pdf.new_page();
+    body(&mut pdf);
+    pdf.finish(data, fallback_data, ROBOTO_FONT_DATA)
+}
+
+pub(crate) fn render(report: &Report) -> Result<Vec<u8>, String> {
+    let mut text = vec![report.currency.as_str()];
+    text.extend(report.summary.iter().map(String::as_str));
+    text.extend(report.notes.iter().map(String::as_str));
+    text.extend(report.totals.iter().map(String::as_str));
+    text.extend(report.tasks.iter().flatten().map(String::as_str));
+    text.extend(report.joinery.iter().flatten().map(String::as_str));
+    for group in &report.costs {
+        text.push(&group.title);
+        text.extend(group.rows.iter().flatten().map(String::as_str));
+    }
+    compose(
+        &report.name,
+        tr!("estimate_pdf.time_cost_estimates"),
+        tr!("estimate_pdf.benchup_planning_estimate_verify_before_purchasing"),
+        text,
+        |pdf| estimate_body(pdf, report),
+    )
+}
+
+fn estimate_body(pdf: &mut Pdf, report: &Report) {
     let width = (RIGHT - LEFT) / 4.;
     let summary_lines: Vec<_> = report
         .summary
@@ -583,7 +625,51 @@ pub(crate) fn render(report: &Report) -> Result<Vec<u8>, String> {
             pdf.table_row(row, &widths, &headers, title, RowStyle::alternating(index));
         }
     }
-    pdf.finish(data, fallback_data, ROBOTO_FONT_DATA)
+}
+
+pub(crate) fn render_quote(quote: &ClientQuote) -> Result<Vec<u8>, String> {
+    let materials_title = tr!("estimate_stage.materials_and_supplies");
+    let labour_title = tr!("estimate_pricing.labour");
+    let totals_title = tr!("estimate_pricing.totals");
+    let material_headers = [
+        tr!("estimate_pdf.item").to_owned(),
+        tr!("estimate_pdf.quantity").to_owned(),
+        tr!("estimate_pdf.amount", quote.currency),
+    ];
+    let labour_headers = [tr!("client_quote.work").to_owned(), tr!("estimate_pdf.amount", quote.currency)];
+    let total_headers = [tr!("estimate_pdf.item").to_owned(), tr!("estimate_pdf.amount", quote.currency)];
+    let mut text = vec![materials_title, labour_title, totals_title];
+    text.extend(material_headers.iter().chain(&labour_headers).chain(&total_headers).map(String::as_str));
+    text.extend(quote.materials.iter().flatten().map(String::as_str));
+    text.extend(quote.labour.iter().chain(&quote.totals).flatten().map(String::as_str));
+    text.extend(quote.notes.iter().map(String::as_str));
+    compose(&quote.name, tr!("client_quote.title"), tr!("client_quote.footer"), text, |pdf| {
+        let table = |pdf: &mut Pdf, title: &str, headers: &[String], widths: &[f64], rows: &[&[String]], total: bool| {
+            pdf.ensure(95.);
+            pdf.y -= 16.;
+            pdf.heading(title);
+            pdf.y -= 14.;
+            pdf.table_header(headers, widths);
+            for (index, row) in rows.iter().enumerate() {
+                let style = if total && index + 1 == rows.len() { RowStyle::Total } else { RowStyle::alternating(index) };
+                pdf.table_row(row, widths, headers, title, style);
+            }
+            pdf.y -= 12.;
+        };
+        if !quote.materials.is_empty() {
+            let rows: Vec<&[String]> = quote.materials.iter().map(|row| row.as_slice()).collect();
+            table(pdf, materials_title, &material_headers, &[311., 100., 100.], &rows, false);
+        }
+        if !quote.labour.is_empty() {
+            let rows: Vec<&[String]> = quote.labour.iter().map(|row| row.as_slice()).collect();
+            table(pdf, labour_title, &labour_headers, &[411., 100.], &rows, false);
+        }
+        let rows: Vec<&[String]> = quote.totals.iter().map(|row| row.as_slice()).collect();
+        table(pdf, totals_title, &total_headers, &[411., 100.], &rows, true);
+        for note in &quote.notes {
+            pdf.note(note);
+        }
+    })
 }
 
 #[cfg(test)]
@@ -623,6 +709,8 @@ mod tests {
             page: String::new(),
             header_name: String::new(),
             header_date: String::new(),
+            title: String::new(),
+            footer: String::new(),
             y: 700.,
         };
         pdf.table_row(

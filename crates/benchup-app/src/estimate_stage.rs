@@ -5,6 +5,7 @@
 use super::*;
 use benchup_core::surface_treatment::Task;
 use benchup_core::tr;
+use crate::estimate_pdf::ClientQuote;
 use crate::inspector_table::{Column, InspectorTable};
 use cutting_view::Pick;
 use estimate_pricing::{Pricing, Quote, Rounding};
@@ -373,15 +374,22 @@ impl BenchUpApp {
     /// selected parts, and the exports.
     fn estimate_summary(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, quote: &Quote) {
         let ctx = ui.ctx().clone();
-        let pdf = egui::Panel::bottom("estimate_actions")
+        let enabled = !self.project.blocked();
+        let (pdf, client_pdf) = egui::Panel::bottom("estimate_actions")
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
             .show_separator_line(true)
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                    primary_button(ui, tr!("projects.generate_pdf"), !self.project.blocked())
+                    let client = ui
+                        .add_enabled(enabled, egui::Button::new(tr!("client_quote.generate")))
+                        .on_hover_text(tr!("client_quote.generate_hint"))
+                        .clicked();
+                    let pdf = primary_button(ui, tr!("app.generate_time_cost_estimates"), enabled)
+                        .on_hover_text(tr!("app.export_time_and_cost_estimates_as_pdf"))
+                        .clicked();
+                    (pdf, client)
                 })
                 .inner
-                .clicked()
             })
             .inner;
         let area = sidebar::restored_scroll_area(
@@ -445,6 +453,78 @@ impl BenchUpApp {
         if pdf {
             self.export_time_estimates(&ctx);
         }
+        if client_pdf {
+            self.export_client_quote(&ctx);
+        }
+    }
+
+    pub(super) fn export_client_quote(&mut self, ctx: &egui::Context) {
+        self.queue_pdf_export(ctx, pdf_export::Kind::Quote);
+    }
+
+    /// The client quote of the estimate: priced materials, labour by kind of work, and
+    /// each step to the total. Hands-on times and the hourly rate stay out of it.
+    pub(super) fn client_quote(&mut self) -> ClientQuote {
+        let scope = self.estimate_parts();
+        let breakdown = self.estimate_breakdown(&scope);
+        let quote = self.estimate_quote(&breakdown);
+        let pricing = &self.estimate.pricing;
+        let amount = |value: Option<f64>| {
+            value.map_or_else(|| tr!("time_estimates.unavailable").to_owned(), |value| self.money(value))
+        };
+        let materials = breakdown
+            .wood
+            .iter()
+            .map(|wood| [wood.name.clone(), tr!("common.pieces", count = wood.quantity), amount(wood.amount())])
+            .chain(breakdown.finishes.iter().map(|finish| {
+                [
+                    finish.name.clone(),
+                    finish
+                        .containers
+                        .map(|count| tr!("time_estimates.containers", count = count))
+                        .unwrap_or_else(|| tr!("time_estimates.unknown").into()),
+                    amount(finish.amount),
+                ]
+            }))
+            .collect();
+        let labour = if quote.labour > 0. {
+            Category::ALL
+                .into_iter()
+                .zip(shares(&breakdown))
+                .filter(|(_, share)| share.minutes > 0.)
+                .map(|(category, share)| [category.label().to_owned(), self.money(self.labour_cost(share.minutes))])
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut totals = vec![
+            [tr!("estimate_stage.materials_and_supplies").to_owned(), self.money(quote.materials)],
+            [tr!("estimate_pricing.labour").to_owned(), self.money(quote.labour)],
+            [tr!("estimate_pricing.cost").to_owned(), self.money(quote.cost)],
+        ];
+        if pricing.markup_percent > 0. {
+            totals.push([
+                tr!("estimate_pricing.markup_line", percent = estimate_pricing::percent(pricing.markup_percent)),
+                self.money(quote.markup),
+            ]);
+        }
+        totals.push([tr!("estimate_pricing.price_before_tax").to_owned(), self.money(quote.price)]);
+        for tax in &quote.taxes {
+            totals.push([
+                tr!("estimate_pricing.tax_line", name = tax.label.as_str(), percent = estimate_pricing::percent(tax.rate_percent)),
+                self.money(tax.amount),
+            ]);
+        }
+        if quote.rounding != 0. {
+            totals.push([tr!("estimate_pricing.rounding").to_owned(), self.money(quote.rounding)]);
+        }
+        totals.push([tr!("estimate_pdf.total").to_owned(), self.money(quote.total)]);
+        let code = currency::code(&self.general_settings.stock.currency);
+        let mut notes = vec![tr!("client_quote.amounts_in", currency = code)];
+        if breakdown.partial() {
+            notes.push(tr!("client_quote.partial").to_owned());
+        }
+        ClientQuote { name: self.doc.name.clone(), currency: code.into(), materials, labour, totals, notes }
     }
 
     /// Each step from cost to total, one line each. Tax and rounding lines appear only

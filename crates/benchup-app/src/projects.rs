@@ -45,6 +45,7 @@ pub(super) enum Operation {
     CutReport(CutReport),
     Screenshot,
     EstimatePdf,
+    QuotePdf,
 }
 
 pub(super) struct Project {
@@ -435,10 +436,12 @@ impl BenchUpApp {
         };
         self.project.operation = match kind {
             pdf_export::Kind::Estimates => Operation::EstimatePdf,
+            pdf_export::Kind::Quote => Operation::QuotePdf,
             pdf_export::Kind::CutReport(report, _) => Operation::CutReport(report),
         };
         let request = match kind {
             pdf_export::Kind::Estimates => pdf_export::Request::Estimates(self.estimate_pdf_input(ctx)),
+            pdf_export::Kind::Quote => pdf_export::Request::Quote(self.client_quote()),
             pdf_export::Kind::CutReport(report, selection) => {
                 let selected = if selection { self.cut_scope().clone() } else { BTreeSet::new() };
                 if selection && selected.is_empty() {
@@ -707,6 +710,8 @@ impl BenchUpApp {
                     }
                     (Operation::EstimatePdf, true) => tr!("projects.estimates_pdf_opened"),
                     (Operation::EstimatePdf, false) => tr!("projects.estimates_pdf_saved"),
+                    (Operation::QuotePdf, true) => tr!("client_quote.opened"),
+                    (Operation::QuotePdf, false) => tr!("client_quote.saved"),
                     (Operation::Screenshot, true) => tr!("projects.screenshot_download_started"),
                     (Operation::Screenshot, false) => tr!("projects.screenshot_exported"),
                     (_, true) => tr!("projects.geometry_download_started"),
@@ -795,6 +800,7 @@ impl BenchUpApp {
                                 Operation::CutReport(CutReport::WorkshopLabels) => tr!("projects.preparing_workshop_labels_pdf"),
                                 Operation::Screenshot => tr!("projects.exporting_screenshot"),
                                 Operation::EstimatePdf => tr!("projects.preparing_estimates_pdf"),
+                                Operation::QuotePdf => tr!("client_quote.preparing"),
                             });
                         });
                     });
