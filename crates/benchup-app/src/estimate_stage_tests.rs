@@ -372,6 +372,8 @@ fn priced(app: &mut BenchUpApp) {
         taxes: vec![estimate_pricing::Tax { name: "GST".into(), rate_percent: 10. }],
         rounding: Rounding::To(10),
     };
+    // Keep the arithmetic to joinery; cutting has tests of its own.
+    app.cutting_rates = time_estimates::CuttingRates { setup_minutes: 0., minutes_per_cut: 0. };
 }
 
 #[test]
@@ -522,4 +524,113 @@ fn the_client_quote_leaves_out_steps_that_do_not_apply() {
     );
     assert_eq!(quote.notes, vec![tr!("client_quote.amounts_in", currency = "EUR")]);
     assert!(crate::estimate_pdf::render_quote(&quote).is_ok());
+}
+
+#[test]
+fn cutting_counts_match_the_cut_list_layout_for_the_same_scope() {
+    let (mut app, bench) = bench();
+    let layout = app.project.cutting_plan_layout;
+    for scope in [BTreeSet::new(), BTreeSet::from([bench.top])] {
+        let view = cutting_view::compute(&app.doc.model, &scope, layout).unwrap();
+        let breakdown = app.estimate_breakdown(&scope);
+        let rows = &breakdown.time.cutting;
+        assert_eq!(rows.len(), view.sections.len());
+        for (row, section) in rows.iter().zip(&view.sections) {
+            assert_eq!(row.name, section.material.name);
+            assert_eq!(row.sheets, section.sheets());
+            assert_eq!(row.pieces, section.rows.iter().map(|row| row.quantity).sum::<usize>());
+            assert_eq!(row.cuts, section.layout.stock.iter().map(|stock| stock.cuts).sum::<usize>());
+        }
+    }
+    // Both boards fit on one 400 mm wide board: one rip between them and a
+    // crosscut for each.
+    let breakdown = app.estimate_breakdown(&BTreeSet::new());
+    let row = &breakdown.time.cutting[0];
+    assert_eq!((row.sheets, row.pieces, row.cuts), (1, 2, 4));
+    assert_eq!(row.objects, BTreeSet::from([bench.top, bench.shelf]));
+    // 5 minutes for the board and 1 for each cut, added to the hands-on work.
+    assert_eq!(breakdown.time.cutting_work, 9.);
+    assert_eq!(breakdown.time.duration.work, 9. + breakdown.time.joinery_work);
+}
+
+#[test]
+fn cutting_shows_first_with_its_own_table_and_reaches_labour_and_the_quote() {
+    let (mut app, _) = bench();
+    app.estimate.pricing.hourly_rate = 60.;
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    for label in [
+        tr!("estimate_stage.cutting"),
+        tr!("estimate_stage.cutting_setup"),
+        tr!("estimate_stage.minutes_per_cut"),
+        tr!("cutting_view.sheets"),
+        tr!("estimate_stage.cuts"),
+        "9.00",
+    ] {
+        assert!(find_text(&output, label).is_some(), "missing {label}");
+    }
+    assert_eq!(Category::ALL[1], Category::Cutting);
+    // In the breakdown list, cutting comes before joinery.
+    let left = stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[0];
+    let in_list = |label: &str| {
+        texts(&output, label).into_iter().filter(|pos| pos.x < left && pos.y > 120.).map(|pos| pos.y).fold(f32::MAX, f32::min)
+    };
+    assert!(in_list(tr!("estimate_stage.cutting")) < in_list(tr!("app.main_section.joinery")));
+    let quote = stage.app.client_quote();
+    assert_eq!(quote.labour[0], [tr!("estimate_stage.cutting").to_owned(), "9.00".to_owned()]);
+    // Editing an allowance changes the time without touching the model.
+    stage.app.cutting_rates.minutes_per_cut = 2.;
+    stage.frame(vec![]);
+    let breakdown = stage.app.estimate_breakdown(&BTreeSet::new());
+    assert_eq!(breakdown.time.cutting_work, 13.);
+    assert!(!stage.app.project.modified);
+    assert!(stage.app.doc.history.is_empty());
+}
+
+#[test]
+fn cutting_allowances_default_restore_and_save_without_a_model_edit() {
+    let defaults = time_estimates::CuttingRates::default();
+    assert_eq!((defaults.setup_minutes, defaults.minutes_per_cut), (5., 1.));
+    for old in ["{}", r#"{"router_rates":{"setup_minutes":3.0,"minutes_per_meter":2.0}}"#] {
+        let old: sidebar::InspectorPreferences = serde_json::from_str(old).unwrap();
+        let mut storage = Storage::default();
+        eframe::set_value(&mut storage, sidebar::PREFERENCE_KEY, &old);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.cutting_rates, defaults);
+    }
+    let (app, _) = bench();
+    let mut stage = Stage::new(app);
+    stage.app.cutting_rates = time_estimates::CuttingRates { setup_minutes: 8.5, minutes_per_cut: 1.5 };
+    stage.frame(vec![]);
+    let mut storage = Storage::default();
+    stage.app.save_inspector_preferences(&mut storage);
+    assert!(!stage.app.project.modified);
+    assert!(stage.app.dirty_since.is_none());
+    let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+    restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+    assert_eq!(restored.cutting_rates, stage.app.cutting_rates);
+    // Invalid saved values fall back to the defaults.
+    let mut invalid = time_estimates::CuttingRates { setup_minutes: -1., minutes_per_cut: f64::NAN };
+    invalid.sanitize();
+    assert_eq!(invalid, defaults);
+}
+
+#[test]
+fn unpriced_materials_show_a_dash_never_negative_zero_and_the_kerf_in_millimetres() {
+    assert_eq!(currency::format_value("EUR", -0.), "0.00");
+    assert_eq!(currency::format_value("EUR", -0.001), "0.00");
+    assert_eq!(currency::format_value("JPY", -0.2), "0");
+    assert_eq!(currency::format_value("EUR", -2.25), "-2.25");
+    let (mut app, _) = bench();
+    app.general_settings.stock.wood.clear();
+    app.doc.display.units.length = benchup_core::LengthUnit::Meters;
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, "-0.00").is_none());
+    assert!(texts(&output, "—").len() >= 2, "the headline card and the totals");
+    assert!(find_text(&output, tr!("estimate_stage.partial_prices")).is_some());
+    let kerf = tr!("time_estimates.kerf_rotation", "3 mm", tr!("time_estimates.rotation_on"));
+    assert!(find_text(&output, &kerf).is_some(), "missing {kerf}");
+    assert!(find_text(&output, &format!("—{}", tr!("time_estimates.partial"))).is_none());
 }

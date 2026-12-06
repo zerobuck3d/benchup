@@ -87,7 +87,7 @@ impl Cache {
     }
 }
 
-fn compute(model: &Model, selected: &BTreeSet<u64>, settings: LayoutSettings) -> CutResult {
+pub(crate) fn compute(model: &Model, selected: &BTreeSet<u64>, settings: LayoutSettings) -> CutResult {
     settings
         .validate()
         .and_then(|()| cutting_plan::CuttingPlan::collect_with_layout(model, selected, settings))

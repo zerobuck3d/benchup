@@ -104,6 +104,67 @@ impl RouterRates {
     }
 }
 
+/// Editable cutting allowances: handling each stock sheet or board, and each saw cut.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct CuttingRates {
+    /// Loading, squaring and clearing offcuts, per sheet or board in the layout.
+    pub setup_minutes: f64,
+    /// Measuring, setting the fence and making one cut.
+    pub minutes_per_cut: f64,
+}
+
+impl Default for CuttingRates {
+    fn default() -> Self {
+        Self { setup_minutes: 5., minutes_per_cut: 1. }
+    }
+}
+
+impl CuttingRates {
+    pub(super) fn sanitize(&mut self) {
+        let defaults = Self::default();
+        if !self.setup_minutes.is_finite() || self.setup_minutes < 0. {
+            self.setup_minutes = defaults.setup_minutes;
+        }
+        if !self.minutes_per_cut.is_finite() || self.minutes_per_cut < 0. {
+            self.minutes_per_cut = defaults.minutes_per_cut;
+        }
+    }
+}
+
+/// The cutting of one material, from the same layout as the Cut list.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CuttingRow {
+    pub name: String,
+    /// Stock sheets or boards in the layout.
+    pub sheets: usize,
+    pub pieces: usize,
+    /// Saw cuts counted from the layout.
+    pub cuts: usize,
+    pub objects: BTreeSet<u64>,
+}
+
+impl CuttingRow {
+    fn new(section: &crate::cutting_plan::MaterialSection) -> Self {
+        Self {
+            name: section.material.name.clone(),
+            sheets: section.sheets(),
+            pieces: section.rows.iter().map(|row| row.quantity).sum(),
+            cuts: section.layout.stock.iter().map(|stock| stock.cuts).sum(),
+            objects: section.rows.iter().flat_map(|row| row.objects.iter().flatten().copied()).collect(),
+        }
+    }
+
+    pub(super) fn work_minutes(&self, rates: &CuttingRates) -> f64 {
+        self.sheets as f64 * rates.setup_minutes + self.cuts as f64 * rates.minutes_per_cut
+    }
+}
+
+/// The saw kerf in millimetres, as the Cut list shows it.
+pub(super) fn kerf_text(kerf_mm: f64) -> String {
+    crate::cutting_plan::metric_length(crate::cutting_layout::tenths(kerf_mm))
+}
+
 pub(super) struct RouterRow {
     pub profile: Profile,
     pub count: usize,
@@ -168,6 +229,8 @@ pub(super) struct TimeBreakdown {
     pub joinery_work: f64,
     pub router: Vec<RouterRow>,
     pub router_work: f64,
+    pub cutting: Vec<CuttingRow>,
+    pub cutting_work: f64,
     pub duration: Duration,
 }
 
@@ -192,6 +255,7 @@ pub(super) struct EstimateCache {
         crate::cutting_layout::Settings,
         Result<MaterialEstimate, String>,
     )>,
+    cutting: Option<(crate::cutting_layout::Settings, Result<Vec<CuttingRow>, String>)>,
     #[cfg(test)]
     material_recomputations: usize,
 }
@@ -211,7 +275,24 @@ impl EstimateCache {
             self.source = Some((model.clone(), selected.clone()));
             self.area = None;
             self.materials = None;
+            self.cutting = None;
         }
+    }
+
+    /// The cutting of every material, laid out exactly as in the Cut list.
+    fn cutting(
+        &mut self,
+        model: &Model,
+        selected: &BTreeSet<u64>,
+        layout: crate::cutting_layout::Settings,
+    ) -> &Result<Vec<CuttingRow>, String> {
+        self.validate(model, selected);
+        if self.cutting.as_ref().is_none_or(|(previous, _)| *previous != layout) {
+            let rows = super::cutting_view::compute(model, selected, layout)
+                .map(|view| view.sections.iter().map(CuttingRow::new).collect());
+            self.cutting = Some((layout, rows));
+        }
+        &self.cutting.as_ref().unwrap().1
     }
 
     fn area(
@@ -468,6 +549,8 @@ fn time_breakdown(
     settings: &Settings,
     rates: &JoineryRates,
     router_rates: &RouterRates,
+    cutting: Vec<CuttingRow>,
+    cutting_rates: &CuttingRates,
 ) -> TimeBreakdown {
     let mut counts = BTreeMap::<JointKind, (usize, BTreeSet<u64>)>::new();
     // The persisted relation is the unit of work, even if it has multiple cuts
@@ -486,10 +569,11 @@ fn time_breakdown(
     let joinery_work = joinery.iter().map(JoineryRow::work_minutes).sum();
     let router = router_rows(model);
     let router_work = router.iter().map(|row| row.work_minutes(router_rates)).sum::<f64>();
+    let cutting_work = cutting.iter().map(|row| row.work_minutes(cutting_rates)).sum::<f64>();
     let finishing = object_tasks(model, areas, settings);
     let duration = finishing.iter().fold(
         Duration {
-            work: joinery_work + router_work,
+            work: cutting_work + joinery_work + router_work,
             wait: 0.,
         },
         |total, (_, task, _)| Duration {
@@ -503,6 +587,8 @@ fn time_breakdown(
         joinery_work,
         router,
         router_work,
+        cutting,
+        cutting_work,
         duration,
     }
 }
@@ -627,6 +713,8 @@ pub(super) struct Breakdown {
     pub skipped: usize,
     /// Why there is no stock estimate, when there is none.
     pub stock_issue: Option<String>,
+    /// Why there is no cutting layout, when there is none.
+    pub cutting_issue: Option<String>,
 }
 
 impl Breakdown {
@@ -1069,6 +1157,8 @@ pub(super) struct PdfInput {
     joinery_rates: JoineryRates,
     #[serde(default)]
     router_rates: RouterRates,
+    #[serde(default)]
+    cutting_rates: CuttingRates,
     stock: stock_settings::Settings,
     layout: crate::cutting_layout::Settings,
 }
@@ -1082,6 +1172,7 @@ impl PdfInput {
         app.time_estimates = self.settings;
         app.joinery_rates = self.joinery_rates;
         app.router_rates = self.router_rates;
+        app.cutting_rates = self.cutting_rates;
         app.general_settings.stock = self.stock;
         app.project.cutting_plan_layout = self.layout;
         crate::estimate_pdf::render(&app.time_estimate_report())
@@ -1094,8 +1185,21 @@ impl BenchUpApp {
     pub(super) fn estimate_breakdown(&mut self, scope: &BTreeSet<u64>) -> Breakdown {
         let model = &self.doc.model;
         let area = self.estimate_cache.area(model, scope, &self.general_settings.stock);
+        let (cutting, cutting_issue) =
+            match self.estimate_cache.cutting(model, scope, self.project.cutting_plan_layout) {
+                Ok(rows) => (rows.clone(), None),
+                Err(message) => (Vec::new(), Some(message.clone())),
+            };
         let areas = &self.estimate_cache.area.as_ref().unwrap().1;
-        let time = time_breakdown(model, areas, &self.time_estimates, &self.joinery_rates, &self.router_rates);
+        let time = time_breakdown(
+            model,
+            areas,
+            &self.time_estimates,
+            &self.joinery_rates,
+            &self.router_rates,
+            cutting,
+            &self.cutting_rates,
+        );
         let finishes = finishing_costs(model, areas, &self.time_estimates, &self.general_settings.stock.finishes);
         let mut task_objects = BTreeMap::<Task, BTreeSet<u64>>::new();
         for (id, task, _) in treatment_tasks(model, areas, &self.time_estimates) {
@@ -1121,7 +1225,7 @@ impl BenchUpApp {
                 ),
                 Err(message) => (Vec::new(), 0, Some(message.clone())),
             };
-        Breakdown { time, wood, finishes, task_objects, area, glue_area, skipped, stock_issue }
+        Breakdown { time, wood, finishes, task_objects, area, glue_area, skipped, stock_issue, cutting_issue }
     }
 
     pub(super) fn export_time_estimates(&mut self, ctx: &egui::Context) {
@@ -1138,6 +1242,7 @@ impl BenchUpApp {
             selected: self.estimate_parts(), display: self.doc.display.clone(),
             settings: self.time_estimates.clone(), joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
+            cutting_rates: self.cutting_rates,
             stock: self.general_settings.stock.clone(), layout: self.project.cutting_plan_layout,
         }
     }
@@ -1149,6 +1254,11 @@ impl BenchUpApp {
             &self.selected,
             &self.general_settings.stock,
         );
+        let cutting = self
+            .estimate_cache
+            .cutting(&self.doc.model, &self.selected, self.project.cutting_plan_layout)
+            .clone()
+            .unwrap_or_default();
         let areas = &self.estimate_cache.area.as_ref().unwrap().1;
         let time = time_breakdown(
             &self.doc.model,
@@ -1156,6 +1266,8 @@ impl BenchUpApp {
             &self.time_estimates,
             &self.joinery_rates,
             &self.router_rates,
+            cutting,
+            &self.cutting_rates,
         );
         let finishes = finishing_costs(
             &self.doc.model,
@@ -1170,7 +1282,10 @@ impl BenchUpApp {
         let mut report = Report {
             name: self.doc.name.clone(),
             currency: currency::code(&catalog.currency).into(),
-            tasks: time
+            tasks: (time.cutting_work > 0.)
+                .then(|| [tr!("estimate_stage.cutting").into(), format_minutes(time.cutting_work), format_minutes(0.)])
+                .into_iter()
+                .chain(time
                 .has_joints()
                 .then(|| {
                     [
@@ -1178,8 +1293,7 @@ impl BenchUpApp {
                         format_minutes(time.joinery_work),
                         format_minutes(0.),
                     ]
-                })
-                .into_iter()
+                }))
                 .chain(time.has_routes().then(|| [
                     tr!("time_estimates.router_task").into(), format_minutes(time.router_work), format_minutes(0.),
                 ]))
@@ -1213,6 +1327,13 @@ impl BenchUpApp {
         };
         report.notes.push(tr!("time_estimates.wood_surfaces_finishing_applies_only_to_objects_assigned",
             self.doc.display.units.format_area(area), if self.selected.is_empty() { tr!("time_estimates.visible") } else { tr!("time_estimates.selected") }));
+        if time.cutting_work > 0. {
+            report.notes.push(tr!(
+                "estimate_stage.cutting_report_note",
+                setup = self.cutting_rates.setup_minutes,
+                rate = self.cutting_rates.minutes_per_cut,
+            ));
+        }
         if time.has_routes() {
             report.notes.push(tr!("time_estimates.router_report_note",
                 setup = self.router_rates.setup_minutes, rate = self.router_rates.minutes_per_meter));
@@ -1223,7 +1344,7 @@ impl BenchUpApp {
             JOINERY_ALLOWANCE_NOTE = joinery_allowance_note(),
         ));
         report.notes.push(tr!("time_estimates.kerf_rotation_stock_uses_each_part_s_full",
-            self.doc.display.units.format_length(self.project.cutting_plan_layout.kerf_mm / 1000.),
+            kerf_text(self.project.cutting_plan_layout.kerf_mm),
             if self.project.cutting_plan_layout.allow_rotation { tr!("time_estimates.rotation_on") } else { tr!("time_estimates.rotation_off") }));
         report.notes.push(tr!("time_estimates.finishes_whole_containers_purchased_surface_area_and_coats").into());
         match self.estimate_cache.materials(

@@ -22,6 +22,7 @@ const CATEGORY_ROW_HEIGHT: f32 = 44.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Category {
     Materials,
+    Cutting,
     Joinery,
     Router,
     Sanding,
@@ -29,12 +30,13 @@ pub(super) enum Category {
 }
 
 impl Category {
-    pub(super) const ALL: [Self; 5] =
-        [Self::Materials, Self::Joinery, Self::Router, Self::Sanding, Self::Finishing];
+    pub(super) const ALL: [Self; 6] =
+        [Self::Materials, Self::Cutting, Self::Joinery, Self::Router, Self::Sanding, Self::Finishing];
 
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Materials => tr!("sidebar.materials"),
+            Self::Cutting => tr!("estimate_stage.cutting"),
             Self::Joinery => tr!("app.main_section.joinery"),
             Self::Router => tr!("router.router"),
             Self::Sanding => tr!("time_estimates.sanding"),
@@ -45,6 +47,7 @@ impl Category {
     fn color(self) -> Color32 {
         match self {
             Self::Materials => Color32::from_rgb(0xcf, 0xa7, 0x71),
+            Self::Cutting => Color32::from_rgb(0x5b, 0x8d, 0xb8),
             Self::Joinery => Color32::from_rgb(0xc4, 0x6a, 0x4a),
             Self::Router => Color32::from_rgb(0x9a, 0x86, 0xc2),
             Self::Sanding => Color32::from_rgb(0xd6, 0xb3, 0x5c),
@@ -66,7 +69,7 @@ fn is_sanding(task: Task) -> bool {
 }
 
 /// The share of each category, in the order of `Category::ALL`.
-pub(super) fn shares(breakdown: &Breakdown) -> [Share; 5] {
+pub(super) fn shares(breakdown: &Breakdown) -> [Share; 6] {
     let (mut sanding, mut finishing) = (0., 0.);
     for (task, duration, _) in &breakdown.time.finishing {
         if is_sanding(*task) {
@@ -77,6 +80,7 @@ pub(super) fn shares(breakdown: &Breakdown) -> [Share; 5] {
     }
     [
         Share { minutes: 0., supplies: breakdown.wood_total() },
+        Share { minutes: breakdown.time.cutting_work, supplies: 0. },
         Share { minutes: breakdown.time.joinery_work, supplies: 0. },
         Share { minutes: breakdown.time.router_work, supplies: 0. },
         Share { minutes: sanding, supplies: 0. },
@@ -90,6 +94,7 @@ fn breakdown_objects(breakdown: &Breakdown) -> impl Iterator<Item = u64> + '_ {
         .wood
         .iter()
         .flat_map(|wood| &wood.objects)
+        .chain(breakdown.time.cutting.iter().flat_map(|row| &row.objects))
         .chain(breakdown.time.joinery.iter().flat_map(|row| &row.objects))
         .chain(breakdown.task_objects.values().flatten())
         .copied()
@@ -270,6 +275,19 @@ impl BenchUpApp {
         minutes / 60. * self.estimate.pricing.hourly_rate
     }
 
+    /// A materials amount: a dash when nothing in it has a price, otherwise the amount,
+    /// marked as partial when `marker` is set and some prices are missing.
+    fn materials_text(&self, breakdown: &Breakdown, amount: f64, marker: bool) -> String {
+        if breakdown.partial() && amount <= 0. {
+            return "—".to_owned();
+        }
+        let mut text = self.money(amount);
+        if marker && breakdown.partial() {
+            text.push_str(tr!("time_estimates.partial"));
+        }
+        text
+    }
+
     fn money(&self, amount: f64) -> String {
         currency::format_value(&self.general_settings.stock.currency, amount)
     }
@@ -293,7 +311,10 @@ impl BenchUpApp {
                     ui,
                     &[
                         (tr!("estimate_pricing.labour").to_owned(), self.time_and_cost(work, quote.labour)),
-                        (tr!("estimate_stage.materials_and_supplies").to_owned(), self.money(quote.materials)),
+                        (
+                            tr!("estimate_stage.materials_and_supplies").to_owned(),
+                            self.materials_text(breakdown, quote.materials, true),
+                        ),
                         (tr!("estimate_pricing.cost").to_owned(), self.money(quote.cost)),
                         (tr!("cutting_view.total").to_owned(), self.money(quote.total)),
                     ],
@@ -326,7 +347,11 @@ impl BenchUpApp {
                         let fill = if active { colors.selected } else { colors.hovered };
                         ui.painter().rect_filled(rect, 6., fill);
                     }
-                    let amount = self.money(self.labour_cost(share.minutes) + share.supplies);
+                    let amount = if category == Category::Materials {
+                        self.materials_text(breakdown, share.supplies, false)
+                    } else {
+                        self.money(self.labour_cost(share.minutes) + share.supplies)
+                    };
                     let detail = match (share.minutes > 0., share.supplies > 0.) {
                         (true, true) => tr!(
                             "estimate_stage.time_and_materials",
@@ -402,22 +427,18 @@ impl BenchUpApp {
         let output = area.show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let currency = self.general_settings.stock.currency.clone();
                 let duration = &breakdown.time.duration;
                 sidebar::inspector_section(ui, tr!("estimate_pricing.pricing"), "estimate_pricing", true, |ui| {
                     self.estimate_pricing_controls(ui);
                 });
                 sidebar::inspector_section(ui, tr!("estimate_pricing.totals"), "estimate_totals", true, |ui| {
-                    cutting_view::value_table(ui, &self.quote_lines(duration.work, quote));
+                    cutting_view::value_table(ui, &self.quote_lines(breakdown, quote));
                     if self.estimate.pricing.hourly_rate <= 0. && duration.work > 0. {
                         ui.text_weak(tr!("estimate_pricing.no_rate"));
                     }
                 });
                 sidebar::inspector_section(ui, tr!("cutting_view.summary"), "estimate_summary", true, |ui| {
-                    let mut materials = currency::format_value(&currency, breakdown.materials_total());
-                    if breakdown.partial() {
-                        materials.push_str(tr!("time_estimates.partial"));
-                    }
+                    let materials = self.materials_text(breakdown, breakdown.materials_total(), true);
                     cutting_view::value_table(
                         ui,
                         &[
@@ -529,11 +550,15 @@ impl BenchUpApp {
 
     /// Each step from cost to total, one line each. Tax and rounding lines appear only
     /// when they apply.
-    fn quote_lines(&self, minutes: f64, quote: &Quote) -> Vec<(String, String)> {
+    fn quote_lines(&self, breakdown: &Breakdown, quote: &Quote) -> Vec<(String, String)> {
         let pricing = &self.estimate.pricing;
+        let minutes = breakdown.time.duration.work;
         let mut lines = vec![
             (tr!("estimate_pricing.labour").to_owned(), self.time_and_cost(minutes, quote.labour)),
-            (tr!("estimate_stage.materials_and_supplies").to_owned(), self.money(quote.materials)),
+            (
+                tr!("estimate_stage.materials_and_supplies").to_owned(),
+                self.materials_text(breakdown, quote.materials, true),
+            ),
             (tr!("estimate_pricing.cost").to_owned(), self.money(quote.cost)),
             (
                 tr!("estimate_pricing.markup_line", percent = estimate_pricing::percent(pricing.markup_percent)),
@@ -691,6 +716,7 @@ impl BenchUpApp {
                     self.estimate_category_header(ui, breakdown, category);
                     match category {
                         Category::Materials => self.estimate_materials(ui, breakdown, &mut picker),
+                        Category::Cutting => self.estimate_cutting(ui, breakdown, &mut picker),
                         Category::Joinery => self.estimate_joinery(ui, breakdown, &mut picker),
                         Category::Router => self.estimate_router(ui, breakdown),
                         Category::Sanding | Category::Finishing => {
@@ -708,10 +734,13 @@ impl BenchUpApp {
     /// The headline figures of the estimate, side by side.
     fn estimate_figures(&self, ui: &mut egui::Ui, breakdown: &Breakdown, quote: &Quote) {
         let duration = &breakdown.time.duration;
-        let mut materials = self.money(quote.materials);
-        if breakdown.partial() {
-            materials.push_str(tr!("time_estimates.partial"));
-        }
+        // The figure stays alone on its line; missing prices are noted below it.
+        let materials = self.materials_text(breakdown, quote.materials, false);
+        let materials_detail = if breakdown.partial() {
+            tr!("estimate_stage.partial_prices").to_owned()
+        } else {
+            tr!("estimate_pricing.drying", time = format_minutes(duration.wait))
+        };
         let tax = if quote.taxes.is_empty() {
             tr!("estimate_pricing.without_tax").to_owned()
         } else {
@@ -728,7 +757,7 @@ impl BenchUpApp {
                 (
                     tr!("estimate_stage.materials_and_supplies"),
                     materials,
-                    tr!("estimate_pricing.drying", time = format_minutes(duration.wait)),
+                    materials_detail,
                 ),
                 (
                     tr!("estimate_pricing.price_before_tax"),
@@ -806,7 +835,7 @@ impl BenchUpApp {
         let layout = self.project.cutting_plan_layout;
         ui.text_weak(tr!(
             "time_estimates.kerf_rotation",
-            self.doc.display.units.format_length(layout.kerf_mm / 1000.),
+            time_estimates::kerf_text(layout.kerf_mm),
             if layout.allow_rotation { tr!("time_estimates.rotation_on") } else { tr!("time_estimates.rotation_off") }
         ))
         .on_hover_text(tr!("time_estimates.uses_each_part_s_full_bounding_box_with"));
@@ -913,6 +942,76 @@ impl BenchUpApp {
             });
         }
         ui.text_weak(tr!("time_estimates.router_allowance"));
+    }
+
+    /// Sheets, pieces and cuts of each material, from the Cut list layout.
+    fn estimate_cutting(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, picker: &mut RowPicker) {
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(420.));
+            for (id, label, minutes) in [
+                ("estimate_cutting_setup", tr!("estimate_stage.cutting_setup"), &mut self.cutting_rates.setup_minutes),
+                ("estimate_cutting_rate", tr!("estimate_stage.minutes_per_cut"), &mut self.cutting_rates.minutes_per_cut),
+            ] {
+                if crate::inspector_table::inspector_field(ui, id, label, |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), ui.spacing().interact_size.y],
+                        egui::DragValue::new(minutes).range(0. ..=f64::MAX).speed(0.1),
+                    )
+                })
+                .changed()
+                {
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        let rows = &breakdown.time.cutting;
+        if rows.is_empty() {
+            match &breakdown.cutting_issue {
+                Some(issue) => ui.text_weak(issue.as_str()),
+                None => ui.text_weak(tr!("estimate_stage.no_cutting")),
+            };
+            return;
+        }
+        let mut table = InspectorTable::new(
+            ui.available_width(),
+            [
+                Column::flex(1.),
+                Column::fixed(COUNT_WIDTH),
+                Column::fixed(COUNT_WIDTH),
+                Column::fixed(COUNT_WIDTH),
+                Column::fixed(VALUE_WIDTH),
+                Column::fixed(VALUE_WIDTH),
+            ],
+        );
+        table.header_aligned(
+            ui,
+            [
+                tr!("cutting_view.material"),
+                tr!("cutting_view.sheets"),
+                tr!("cutting_view.pieces"),
+                tr!("estimate_stage.cuts"),
+                tr!("time_estimates.hands_on"),
+                tr!("estimate_pricing.cost"),
+            ],
+            aligned(1),
+        );
+        for (index, row) in rows.iter().enumerate() {
+            let minutes = row.work_minutes(&self.cutting_rates);
+            picker.row(ui, &mut table, ("estimate_cutting", index), &row.objects, None, |column, cell| match column {
+                0 => {
+                    cell.text_label(row.name.as_str());
+                }
+                1 => number(cell, row.sheets.to_string()),
+                2 => number(cell, row.pieces.to_string()),
+                3 => number(cell, row.cuts.to_string()),
+                4 => number(cell, format_minutes(minutes)),
+                _ => number(cell, self.money(self.labour_cost(minutes))),
+            });
+        }
+        ui.text_weak(tr!(
+            "estimate_stage.cutting_allowance",
+            kerf = time_estimates::kerf_text(self.project.cutting_plan_layout.kerf_mm)
+        ));
     }
 
     /// Sanding passes, or finishing coats and products, of the wood surfaces in scope.

@@ -90,6 +90,7 @@ pub(super) struct InspectorPreferences {
     time_estimates: time_estimates::Settings,
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
+    cutting_rates: time_estimates::CuttingRates,
     estimate: estimate_stage::Preferences,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
@@ -160,6 +161,7 @@ impl Default for InspectorPreferences {
             time_estimates: Default::default(),
             joinery_rates: Default::default(),
             router_rates: Default::default(),
+            cutting_rates: Default::default(),
             estimate: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
@@ -1300,6 +1302,8 @@ impl BenchUpApp {
         self.joinery_rates.sanitize();
         self.router_rates = preferences.router_rates;
         self.router_rates.sanitize();
+        self.cutting_rates = preferences.cutting_rates;
+        self.cutting_rates.sanitize();
         self.estimate = preferences.estimate.clone();
         self.estimate.pricing.sanitize();
         self.finish_product_filters = preferences.finish_product_filters.clone();
@@ -1439,6 +1443,7 @@ impl BenchUpApp {
             time_estimates: self.time_estimates.clone(),
             joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
+            cutting_rates: self.cutting_rates,
             estimate: self.estimate.clone(),
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
