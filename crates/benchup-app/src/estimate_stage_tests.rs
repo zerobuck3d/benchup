@@ -137,6 +137,33 @@ impl Stage {
         output
     }
 
+    /// The preferences the last frame captured. Each frame saves its changes; the test
+    /// frames have no storage, so they are saved here, and nothing is left to save.
+    fn saved_preferences(&mut self) -> Storage {
+        let mut storage = Storage::default();
+        self.app.save_inspector_preferences(&mut storage);
+        let mut current = Storage::default();
+        let ctx = self.ctx.clone();
+        self.app.persist_inspector_changes(&ctx, Some(&mut current), false);
+        assert!(current.0.is_empty(), "the last frame already recorded every change");
+        storage
+    }
+
+    /// Presses at `from`, moves to `to` and releases there, as when dragging a section.
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(from), button(from, true)]);
+        self.frame(vec![egui::Event::PointerMoved(to)]);
+        self.frame(vec![]);
+        self.frame(vec![button(to, false)]);
+        self.frame(vec![]);
+    }
+
     fn click(&mut self, pos: Pos2, modifiers: egui::Modifiers) -> egui::FullOutput {
         for pressed in [true, false] {
             self.frame(vec![
@@ -176,9 +203,14 @@ fn find_text(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
     texts(output, label).into_iter().next()
 }
 
+/// The stage's sidebar widths, which share Design's.
+fn side_widths(available: f32, left: Option<f32>, right: Option<f32>) -> [f32; 2] {
+    sidebar::stage_side_widths(available, CENTRE_MIN_WIDTH, left, right)
+}
+
 /// Where the centre of the stage starts.
 fn centre_left(app: &BenchUpApp) -> f32 {
-    stage_panels::side_widths(1440., app.left_inspector_width, app.inspector_width)[0]
+    side_widths(1440., Some(app.left_inspector_width), Some(app.inspector_width))[0]
 }
 
 #[test]
@@ -219,7 +251,7 @@ fn the_stage_shows_categories_breakdown_and_summary_in_three_panels() {
     assert!(
         texts(&output, tr!("estimate_pricing.cost")).iter().all(|pos| {
             pos.x < centre
-                || pos.x > 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1]
+                || pos.x > 1440. - side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[1]
         }),
         "cost headers name the currency"
     );
@@ -231,7 +263,7 @@ fn the_stage_shows_categories_breakdown_and_summary_in_three_panels() {
         assert!(find_text(&output, label).is_none(), "{label} moved to the hover text");
     }
     // The allowances live in Workshop rates on the right, not in the breakdown.
-    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let right = 1440. - side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[1];
     for label in [
         tr!("estimate_stage.cutting_setup"),
         tr!("estimate_stage.minutes_per_cut"),
@@ -346,9 +378,11 @@ fn scope_choice_and_sections_are_remembered_without_a_model_edit() {
         eframe::set_value(&mut storage, sidebar::PREFERENCE_KEY, &old);
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
         restored.restore_inspector_preferences(&ctx, Some(&storage));
-        restored.estimate
+        let areas = sidebar_areas(&restored);
+        (restored.estimate, areas)
     };
-    assert!(restored_old.selection, "older preferences estimate the selection");
+    assert!(restored_old.0.selection, "older preferences estimate the selection");
+    assert_eq!(restored_old.1, default_areas(), "older preferences use the default sidebars");
 
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
@@ -384,6 +418,98 @@ fn scope_choice_and_sections_are_remembered_without_a_model_edit() {
     assert!(find_text(&output, hands_on).is_none(), "Summary stays collapsed");
     assert!(find_text(&output, tr!("estimate_stage.workshop_rates")).is_some());
     assert!(find_text(&output, tr!("estimate_stage.cutting_setup")).is_none(), "Workshop rates stays collapsed");
+}
+
+type Areas = [Vec<Vec<EstimateSection>>; 2];
+
+fn sidebar_areas(app: &BenchUpApp) -> Areas {
+    [InspectorSide::Left, InspectorSide::Right].map(|side| app.estimate_sidebar.areas(side))
+}
+
+fn default_areas() -> Areas {
+    use EstimateSection::*;
+    [vec![vec![Categories]], vec![vec![Pricing, WorkshopRates, Totals, Summary, SandingFinishing]]]
+}
+
+/// The header of `section` in the left or the right sidebar.
+fn header(stage: &Stage, output: &egui::FullOutput, section: EstimateSection, left: bool) -> Pos2 {
+    let width = stage.size.x;
+    let [left_width, right_width] =
+        side_widths(width, Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
+    texts(output, section.title())
+        .into_iter()
+        .find(|pos| if left { pos.x < left_width } else { pos.x > width - right_width })
+        .unwrap_or_else(|| panic!("{section:?} is not in the {} sidebar", if left { "left" } else { "right" }))
+}
+
+#[test]
+fn estimate_sections_dock_like_design_and_their_layout_is_remembered() {
+    use EstimateSection::*;
+    let (app, _) = bench();
+    let mut stage = Stage::new(app);
+    let design = stage.app.inspector_layout.saved();
+    let cut_list = stage.app.cut_list_sidebar.saved();
+    // The categories on the left; the pricing, rates, totals, summary, and sanding and
+    // finishing on the right, in that order.
+    assert_eq!(sidebar_areas(&stage.app), default_areas());
+    let output = stage.frame(vec![]);
+    header(&stage, &output, Categories, true);
+    let right = [Pricing, WorkshopRates, Totals, Summary, SandingFinishing]
+        .map(|section| header(&stage, &output, section, false));
+    assert!(right.windows(2).all(|pair| pair[0].y < pair[1].y), "{right:?}");
+    // The exports close the Totals section, the primary client quote last.
+    let estimates = find_text(&output, tr!("app.generate_time_cost_estimates")).unwrap();
+    let client = find_text(&output, tr!("client_quote.generate")).unwrap();
+    assert!(right[2].y < estimates.y && estimates.y < client.y && client.y < right[3].y);
+
+    // Drag Summary above Pricing.
+    stage.drag(right[3], right[0]);
+    assert_eq!(
+        sidebar_areas(&stage.app),
+        [vec![vec![Categories]], vec![vec![Summary, Pricing, WorkshopRates, Totals, SandingFinishing]]]
+    );
+
+    // Drag Totals to the other sidebar, under the categories; its exports go with it.
+    let output = stage.frame(vec![]);
+    let [left_width, right_width] =
+        side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
+    let totals = header(&stage, &output, Totals, false);
+    stage.drag(totals, egui::pos2(left_width / 2., 1500.));
+    assert_eq!(
+        sidebar_areas(&stage.app),
+        [vec![vec![Categories, Totals]], vec![vec![Summary, Pricing, WorkshopRates, SandingFinishing]]]
+    );
+    let output = stage.frame(vec![]);
+    let client = find_text(&output, tr!("client_quote.generate")).unwrap();
+    assert!(client.x < left_width && header(&stage, &output, Totals, true).y < client.y);
+
+    // Drop Pricing on the bottom edge of the right sidebar to split it into a new area.
+    let pricing = header(&stage, &output, Pricing, false);
+    stage.drag(pricing, egui::pos2(1440. - right_width / 2., 1595.));
+    let moved: Areas = [
+        vec![vec![Categories, Totals]],
+        vec![vec![Summary, WorkshopRates, SandingFinishing], vec![Pricing]],
+    ];
+    assert_eq!(sidebar_areas(&stage.app), moved);
+    assert!(!stage.app.project.modified);
+    assert!(stage.app.doc.history.undo_label().is_none());
+    // Design's and the Cut list's sidebars keep their own layouts.
+    assert_eq!(stage.app.inspector_layout.saved(), design);
+    assert_eq!(stage.app.cut_list_sidebar.saved(), cut_list);
+
+    // The layout saves without a model edit and comes back after a restart.
+    let storage = stage.saved_preferences();
+    assert!(!stage.app.project.modified);
+    let ctx = context();
+    let (mut restored, _) = bench();
+    restored.restore_inspector_preferences(&ctx, Some(&storage));
+    let mut restored = Stage::with_context(ctx, restored);
+    assert_eq!(sidebar_areas(&restored.app), moved);
+    assert_eq!(restored.app.inspector_layout.saved(), design);
+    assert_eq!(restored.app.cut_list_sidebar.saved(), cut_list);
+    let output = restored.frame(vec![]);
+    assert!(header(&restored, &output, Categories, true).y < header(&restored, &output, Totals, true).y);
+    assert!(header(&restored, &output, SandingFinishing, false).y < header(&restored, &output, Pricing, false).y);
 }
 
 #[test]
@@ -482,7 +608,7 @@ fn without_a_tax_rate_there_is_no_tax_line() {
     // Without tax, the price before tax is the total: three cards, and the
     // totals keep the line.
     let centre = centre_left(&stage.app);
-    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let right = 1440. - side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[1];
     let before_tax = texts(&output, tr!("estimate_pricing.price_before_tax"));
     assert!(before_tax.iter().all(|pos| pos.x < centre || pos.x > right), "no price before tax card");
     assert!(before_tax.iter().any(|pos| pos.x > right));
@@ -508,7 +634,7 @@ fn pricing_edits_are_remembered_without_a_model_edit_and_older_data_has_no_tax()
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
     let centre = centre_left(&stage.app);
-    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let right = 1440. - side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[1];
     let hint = texts(&output, tr!("estimate_pricing.tax"))
         .into_iter()
         .find(|pos| pos.x > right && pos.x > centre)
@@ -635,7 +761,7 @@ fn cutting_shows_first_with_its_own_table_and_reaches_labour_and_the_quote() {
     }
     assert_eq!(Category::ALL[1], Category::Cutting);
     // In the breakdown list, cutting comes before joinery.
-    let left = stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[0];
+    let left = side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[0];
     let in_list = |label: &str| {
         texts(&output, label).into_iter().filter(|pos| pos.x < left && pos.y > 120.).map(|pos| pos.y).fold(f32::MAX, f32::min)
     };
@@ -735,7 +861,7 @@ fn headline_cards_put_the_caption_above_the_value_without_truncating_at_any_widt
             stage.frame(vec![]);
         }
         let output = stage.frame(vec![]);
-        let [left, right] = stage_panels::side_widths(width, stage.app.left_inspector_width, stage.app.inspector_width);
+        let [left, right] = side_widths(width, Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
         let centre = left..width - right;
         let shapes = text_shapes(&output);
         let in_centre = |text: &str| {
@@ -771,7 +897,7 @@ fn totals_and_summary_rows_centre_their_values_and_show_tidy_numbers() {
     priced(&mut app);
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
-    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let right = 1440. - side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[1];
     let shapes = text_shapes(&output);
     let in_panel = |text: &str| {
         shapes
@@ -816,7 +942,7 @@ fn totals_show_the_labour_amount_on_one_line() {
             stage.frame(vec![]);
         }
         let output = stage.frame(vec![]);
-        let right = size.x - stage_panels::side_widths(size.x, stage.app.left_inspector_width, stage.app.inspector_width)[1];
+        let right = size.x - side_widths(size.x, Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[1];
         let labour = texts(&output, tr!("estimate_pricing.labour")).into_iter().find(|pos| pos.x > right).unwrap();
         let value = text_shapes(&output)
             .into_iter()
@@ -845,7 +971,7 @@ fn an_empty_project_shows_one_message_and_no_incomplete_warning() {
     assert!(find_text(&output, tr!("time_estimates.estimate_incomplete")).is_none());
     assert!(find_text(&output, tr!("time_estimates.no_stock_estimate_yet")).is_none());
     let centre = centre_left(&stage.app);
-    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let right = 1440. - side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width))[1];
     for category in Category::ALL {
         assert!(
             texts(&output, category.label()).iter().all(|pos| pos.x < centre || pos.x > right || pos.y < 120.),

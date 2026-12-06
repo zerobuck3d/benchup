@@ -69,6 +69,8 @@ pub(super) struct InspectorPreferences {
     left_docking: Option<docking::DockLayout<InspectorSection>>,
     /// The Cut list stage's own sidebar layout, separate from Design's.
     cut_list_sidebar: SidebarDocking<cut_list_stage::CutListSection>,
+    /// The Estimate stage's own sidebar layout, separate from Design's.
+    estimate_sidebar: SidebarDocking<estimate_stage::EstimateSection>,
     component_filter: String,
     outliner_filter: String,
     shortcut_filter: String,
@@ -145,6 +147,7 @@ impl Default for InspectorPreferences {
             left_width: 300.,
             left_docking: None,
             cut_list_sidebar: Default::default(),
+            estimate_sidebar: Default::default(),
             component_filter: String::new(),
             outliner_filter: String::new(),
             shortcut_filter: String::new(),
@@ -1205,6 +1208,7 @@ impl BenchUpApp {
         );
         self.inspector_order = self.inspector_layout.order();
         self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
+        self.estimate_sidebar = SidebarLayout::restore_stage(&preferences.estimate_sidebar);
         for position in preferences.scroll_positions.values_mut() {
             *position = valid_scroll_position(*position);
         }
@@ -1414,6 +1418,7 @@ impl BenchUpApp {
             left_width: self.left_inspector_width,
             left_docking: layout.left_dock.clone(),
             cut_list_sidebar: self.cut_list_sidebar.saved(),
+            estimate_sidebar: self.estimate_sidebar.saved(),
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shortcut_filter: self.shortcut_filter.clone(),

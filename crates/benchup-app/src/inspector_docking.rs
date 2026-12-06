@@ -2302,5 +2302,74 @@ mod tests {
             assert_ne!(restored_app.inspector_layout.dock, design.0);
             assert_eq!(restored_app.cut_list_sidebar.saved(), cut_list);
         }
+
+        #[test]
+        fn the_estimate_layout_defaults_and_saves_apart_from_design_and_the_cut_list() {
+            use crate::app::estimate_stage::EstimateSection::{
+                self, Categories, Pricing, SandingFinishing, Summary as Recap, Totals, WorkshopRates,
+            };
+            type EstimateLayout = SidebarLayout<EstimateSection>;
+            let estimate_areas =
+                |layout: &EstimateLayout| [layout.areas(InspectorSide::Left), layout.areas(InspectorSide::Right)];
+            let defaults = [
+                vec![vec![Categories]],
+                vec![vec![Pricing, WorkshopRates, Totals, Recap, SandingFinishing]],
+            ];
+            assert_eq!(estimate_areas(&EstimateLayout::restore_stage(&SidebarDocking::default())), defaults);
+            // Older preferences have no Estimate layout and get the default one.
+            let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
+            assert_eq!(old.estimate_sidebar, SidebarDocking::default());
+            let mut older = Storage::default();
+            eframe::set_value(&mut older, PREFERENCE_KEY, &old);
+            assert_eq!(estimate_areas(&restored(&older).estimate_sidebar), defaults);
+
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, None);
+            let model = app.doc.model.clone();
+            let mut storage = Storage::default();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let design = app.inspector_layout.saved();
+            let cut_list = app.cut_list_sidebar.saved();
+
+            // Split Totals into its own area and move Pricing under the categories.
+            let estimate = &mut app.estimate_sidebar;
+            assert!(estimate.dock.as_mut().unwrap().dock(Totals, 0, Side::Bottom, 0));
+            estimate.dock_section(
+                Pricing,
+                InspectorSide::Left,
+                DropTarget {
+                    pane: 0,
+                    side: Side::Center,
+                    index: 1,
+                    preview: Rect::NOTHING,
+                },
+            );
+            let moved = [
+                vec![vec![Categories, Pricing]],
+                vec![vec![WorkshopRates, Recap, SandingFinishing], vec![Totals]],
+            ];
+            assert_eq!(estimate_areas(&app.estimate_sidebar), moved);
+            let flushes = storage.flushes;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushes > flushes, "the layout saves without a model edit");
+            assert!(!app.project.modified && app.dirty_since.is_none());
+            assert_eq!(app.doc.model, model);
+            let estimate = app.estimate_sidebar.saved();
+            let restored_app = restored(&storage);
+            assert_eq!(estimate_areas(&restored_app.estimate_sidebar), moved);
+            assert_eq!(restored_app.inspector_layout.saved(), design);
+            assert_eq!(restored_app.cut_list_sidebar.saved(), cut_list);
+
+            // Design and Cut list changes leave the Estimate layout as it was.
+            app.inspector_layout.dock.as_mut().unwrap().dock(InspectorSection::Components, 0, Side::Right, 0);
+            app.inspector_order = app.inspector_layout.order();
+            app.cut_list_sidebar.dock.as_mut().unwrap().dock(Summary, 0, Side::Bottom, 0);
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let restored_app = restored(&storage);
+            assert_ne!(restored_app.inspector_layout.saved(), design);
+            assert_ne!(restored_app.cut_list_sidebar.saved(), cut_list);
+            assert_eq!(restored_app.estimate_sidebar.saved(), estimate);
+        }
     }
 }

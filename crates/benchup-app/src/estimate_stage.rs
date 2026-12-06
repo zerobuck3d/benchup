@@ -1,7 +1,12 @@
 //! The Estimate stage: the breakdown by category on the left, the times, quantities
-//! and costs of each category in the centre, and the summary, the sanding and
-//! finishing of the selected parts and the PDF export on the right. Clicking a row
-//! selects its parts in the model, and the rows of selected parts are highlighted.
+//! and costs of each category in the centre, and the pricing, the workshop rates, the
+//! totals with the exports, the summary, and the sanding and finishing of the
+//! selected parts on the right. Clicking a row selects its parts in the model, and
+//! the rows of selected parts are highlighted.
+//!
+//! The side panels use the same docking as Design's sidebars, with their own sections
+//! and saved layout, so sections can be reordered, collapsed, moved between sides and
+//! split into areas.
 use super::*;
 use benchup_core::surface_treatment::Task;
 use benchup_core::tr;
@@ -9,11 +14,11 @@ use crate::estimate_pdf::ClientQuote;
 use crate::inspector_table::{Column, InspectorTable};
 use cutting_view::Pick;
 use estimate_pricing::{Pricing, Quote, Rounding};
+use sidebar::{DockSection, InspectorSide, SectionContents};
 use time_estimates::{Breakdown, format_minutes};
 
-const BREAKDOWN_SCROLL: &str = "estimate/breakdown";
+pub(super) const CENTRE_MIN_WIDTH: f32 = 360.;
 const CENTRE_SCROLL: &str = "estimate/centre";
-const SETTINGS_SCROLL: &str = "estimate/settings";
 const COUNT_WIDTH: f32 = 72.;
 const VALUE_WIDTH: f32 = 96.;
 const CATEGORY_ROW_HEIGHT: f32 = 44.;
@@ -64,6 +69,138 @@ pub(super) struct Share {
 }
 
 /// Sanding passes, including those between varnish coats.
+/// The sections of the Estimate stage's sidebars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EstimateSection {
+    Categories,
+    Pricing,
+    WorkshopRates,
+    Totals,
+    Summary,
+    SandingFinishing,
+}
+
+impl DockSection for EstimateSection {
+    // Keep new sections at the end so older saved layouts only gain them.
+    const SECTIONS: &'static [Self] = &[
+        Self::Categories,
+        Self::Pricing,
+        Self::WorkshopRates,
+        Self::Totals,
+        Self::Summary,
+        Self::SandingFinishing,
+    ];
+    const ID_SALT: &'static str = "estimate";
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    fn key(self) -> &'static str {
+        // The right-hand keys are the ones the sections had before they could be
+        // docked, so their remembered disclosure carries over.
+        match self {
+            Self::Categories => "estimate_categories",
+            Self::Pricing => "estimate_pricing",
+            Self::WorkshopRates => "estimate_workshop_rates",
+            Self::Totals => "estimate_totals",
+            Self::Summary => "estimate_summary",
+            Self::SandingFinishing => "estimate_treatment",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Categories => tr!("estimate_stage.breakdown"),
+            Self::Pricing => tr!("estimate_pricing.pricing"),
+            Self::WorkshopRates => tr!("estimate_stage.workshop_rates"),
+            Self::Totals => tr!("estimate_pricing.totals"),
+            Self::Summary => tr!("cutting_view.summary"),
+            Self::SandingFinishing => tr!("estimate_stage.sanding_and_finishing"),
+        }
+    }
+
+    fn default_open(self) -> bool {
+        true
+    }
+
+    fn default_side(self) -> InspectorSide {
+        match self {
+            Self::Categories => InspectorSide::Left,
+            _ => InspectorSide::Right,
+        }
+    }
+
+    fn scroll_key(side: InspectorSide) -> &'static str {
+        match side {
+            InspectorSide::Left => "estimate/left",
+            InspectorSide::Right => "estimate/right",
+        }
+    }
+
+    fn flush_body(self) -> bool {
+        self == Self::Categories
+    }
+}
+
+/// Draws the Estimate sections for one frame and collects the exports they ask for.
+struct Sections<'a> {
+    app: &'a mut BenchUpApp,
+    breakdown: &'a Breakdown,
+    quote: &'a Quote,
+    estimates_pdf: bool,
+    client_quote: bool,
+}
+
+impl SectionContents<EstimateSection> for Sections<'_> {
+    fn section_contents(&mut self, ui: &mut egui::Ui, section: EstimateSection, _fill_pane: bool) {
+        let breakdown = self.breakdown;
+        match section {
+            EstimateSection::Categories => self.app.estimate_categories(ui, breakdown),
+            EstimateSection::Pricing => self.app.estimate_pricing_controls(ui),
+            EstimateSection::WorkshopRates => self.app.estimate_workshop_rates(ui),
+            EstimateSection::Totals => {
+                let duration = &breakdown.time.duration;
+                cutting_view::value_table(ui, "estimate_totals", &self.app.quote_lines(breakdown, self.quote));
+                if self.app.estimate.pricing.hourly_rate <= 0. && duration.work > 0. {
+                    ui.text_weak(tr!("estimate_pricing.no_rate"));
+                }
+                // The exports follow the totals they report, wherever the section is docked.
+                ui.add_space(8.);
+                let (estimates_pdf, client_quote) = self.export_buttons(ui);
+                self.estimates_pdf |= estimates_pdf;
+                self.client_quote |= client_quote;
+            }
+            EstimateSection::Summary => self.app.estimate_time_summary(ui, breakdown),
+            EstimateSection::SandingFinishing => {
+                // The sanding and finishing of the selected parts; without a selection, a hint.
+                if !self.app.surface_treatment_info(ui, time_estimates::TreatmentKeys::Estimate) {
+                    ui.text_weak(tr!("estimate_stage.treatment_hint"));
+                }
+            }
+        }
+    }
+}
+
+impl Sections<'_> {
+    /// The PDF exports, the primary client quote last, as in modal footers.
+    fn export_buttons(&self, ui: &mut egui::Ui) -> (bool, bool) {
+        let enabled = !self.app.project.blocked();
+        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
+            let estimates_pdf = ui
+                .add_enabled(enabled, egui::Button::new(tr!("app.generate_time_cost_estimates")))
+                .on_hover_text(tr!("app.export_time_and_cost_estimates_as_pdf"))
+                .clicked();
+            let client_quote = primary_button(ui, tr!("client_quote.generate"), enabled)
+                .on_hover_text(tr!("client_quote.generate_hint"))
+                .clicked();
+            (estimates_pdf, client_quote)
+        })
+        .inner
+    }
+}
+
 fn is_sanding(task: Task) -> bool {
     matches!(task, Task::Sanding(_) | Task::Varnish { sanding_grit: Some(_), .. })
 }
@@ -241,20 +378,41 @@ impl BenchUpApp {
     }
 
     pub(super) fn estimate_stage(&mut self, ui: &mut egui::Ui) {
+        self.viewport = Rect::NOTHING;
         let ctx = ui.ctx().clone();
         let scope = self.estimate_parts();
         let breakdown = self.estimate_breakdown(&scope);
         let quote = self.estimate_quote(&breakdown);
         let highlighted = self.selected_parts(breakdown_objects(&breakdown));
         let mut selection = self.estimate.selection;
-        let mut pick = None;
-        self.stage_panels(
-            ui,
-            "estimate",
-            |app, ui| app.estimate_categories(ui, &breakdown),
-            |app, ui| app.estimate_summary(ui, &breakdown, &quote),
-            |app, ui| pick = app.estimate_centre(ui, &breakdown, &quote, &scope, &highlighted, &mut selection),
-        );
+
+        // The sidebars borrow the app while they draw the sections.
+        let mut sidebar = std::mem::take(&mut self.estimate_sidebar);
+        let mut widths = [self.left_inspector_width, self.inspector_width];
+        let mut sections = Sections {
+            app: self,
+            breakdown: &breakdown,
+            quote: &quote,
+            estimates_pdf: false,
+            client_quote: false,
+        };
+        sidebar.show_stage_sidebars(ui, &mut widths, CENTRE_MIN_WIDTH, &mut sections);
+        let Sections { estimates_pdf, client_quote, .. } = sections;
+        self.estimate_sidebar = sidebar;
+        [self.left_inspector_width, self.inspector_width] = widths;
+
+        let colors = Palette::for_ui(ui);
+        let background = if ui.visuals().dark_mode { colors.canvas } else { colors.surface };
+        let pick = egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(background))
+            .show(ui, |ui| self.estimate_centre(ui, &breakdown, &quote, &scope, &highlighted, &mut selection))
+            .inner;
+        if estimates_pdf {
+            self.export_time_estimates(&ctx);
+        }
+        if client_quote {
+            self.export_client_quote(&ctx);
+        }
         if selection != self.estimate.selection {
             self.estimate.selection = selection;
             // A new scope choice starts from the current selection.
@@ -337,171 +495,82 @@ impl BenchUpApp {
     fn estimate_categories(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown) {
         let colors = Palette::for_ui(ui);
         let shares = shares(breakdown);
-        let work = breakdown.time.duration.work;
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.text_strong(tr!("estimate_stage.breakdown"));
-                ui.text_weak(format_minutes(work));
+        ui.spacing_mut().item_spacing.y = 2.;
+        for (category, share) in Category::ALL.into_iter().zip(shares) {
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), CATEGORY_ROW_HEIGHT),
+                Sense::hover(),
+            );
+            let active = self.project.estimate.active == Some(category);
+            let hovered = ui.rect_contains_pointer(rect);
+            if active || hovered {
+                let fill = if active { colors.selected } else { colors.hovered };
+                ui.painter().rect_filled(rect, 6., fill);
+            }
+            let amount = self.category_amount(breakdown, category, share);
+            let detail = match (share.minutes > 0., share.supplies > 0.) {
+                _ if category == Category::Materials => self.stock_detail(breakdown),
+                (true, true) => tr!(
+                    "estimate_stage.time_and_materials",
+                    time = format_minutes(share.minutes),
+                    amount = self.price(share.supplies)
+                ),
+                (true, false) => format_minutes(share.minutes),
+                (false, _) => tr!("estimate_stage.no_hands_on_work").to_owned(),
+            };
+            let inner = rect.shrink2(egui::vec2(10., 0.));
+            // The dot is centred on the two-line block of title and time.
+            let dot = Rect::from_center_size(egui::pos2(inner.left() + 5., inner.center().y), egui::vec2(10., 10.));
+            ui.painter().rect_filled(dot, 3., category.color());
+            let mut row = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(Rect::from_min_max(egui::pos2(dot.right() + 8., inner.top()), inner.max))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            row.text_strong(amount);
+            row.with_layout(egui::Layout::top_down(egui::Align::Min).with_main_align(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
+                ui.add(crate::natural_text::Label::new(category.label()).truncate());
+                ui.add(
+                    crate::natural_text::Label::new(RichText::new(detail).small().color(colors.muted))
+                        .truncate(),
+                );
             });
-        });
-        let area = sidebar::restored_scroll_area(
-            ui,
-            BREAKDOWN_SCROLL,
-            egui::ScrollArea::vertical()
-                .id_salt(BREAKDOWN_SCROLL)
-                .auto_shrink([false, false]),
-        );
-        let output = area.show(ui, |ui| {
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.;
-                for (category, share) in Category::ALL.into_iter().zip(shares) {
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), CATEGORY_ROW_HEIGHT),
-                        Sense::hover(),
-                    );
-                    let active = self.project.estimate.active == Some(category);
-                    let hovered = ui.rect_contains_pointer(rect);
-                    if active || hovered {
-                        let fill = if active { colors.selected } else { colors.hovered };
-                        ui.painter().rect_filled(rect, 6., fill);
-                    }
-                    let amount = self.category_amount(breakdown, category, share);
-                    let detail = match (share.minutes > 0., share.supplies > 0.) {
-                        _ if category == Category::Materials => self.stock_detail(breakdown),
-                        (true, true) => tr!(
-                            "estimate_stage.time_and_materials",
-                            time = format_minutes(share.minutes),
-                            amount = self.price(share.supplies)
-                        ),
-                        (true, false) => format_minutes(share.minutes),
-                        (false, _) => tr!("estimate_stage.no_hands_on_work").to_owned(),
-                    };
-                    let inner = rect.shrink2(egui::vec2(10., 0.));
-                    // The dot is centred on the two-line block of title and time.
-                    let dot = Rect::from_center_size(egui::pos2(inner.left() + 5., inner.center().y), egui::vec2(10., 10.));
-                    ui.painter().rect_filled(dot, 3., category.color());
-                    let mut row = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(Rect::from_min_max(egui::pos2(dot.right() + 8., inner.top()), inner.max))
-                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                    );
-                    row.text_strong(amount);
-                    row.with_layout(egui::Layout::top_down(egui::Align::Min).with_main_align(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.;
-                        ui.add(crate::natural_text::Label::new(category.label()).truncate());
-                        ui.add(
-                            crate::natural_text::Label::new(RichText::new(detail).small().color(colors.muted))
-                                .truncate(),
-                        );
-                    });
-                    // Registered after the texts so the whole row takes the click.
-                    let response = ui.interact(rect, ui.make_persistent_id(("estimate_category", category as u8)), Sense::click());
-                    if response.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if response.clicked() {
-                        self.project.estimate.active = Some(category);
-                        self.project.estimate.scroll_to = Some(category);
-                    }
-                }
-            });
-        });
-        sidebar::remember_scroll(ui.ctx(), BREAKDOWN_SCROLL, output.state.clamped_offset());
+            // Registered after the texts so the whole row takes the click.
+            let response = ui.interact(rect, ui.make_persistent_id(("estimate_category", category as u8)), Sense::click());
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                self.project.estimate.active = Some(category);
+                self.project.estimate.scroll_to = Some(category);
+            }
+        }
     }
 
-    /// The pricing and totals, the time summary, the sanding and finishing of the
-    /// selected parts, and the exports.
-    fn estimate_summary(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, quote: &Quote) {
-        let ctx = ui.ctx().clone();
-        let enabled = !self.project.blocked();
-        let (pdf, client_pdf) = egui::Panel::bottom("estimate_actions")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
-            .show_separator_line(true)
-            .show(ui, |ui| {
-                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                    // The primary action comes last, as in modal footers.
-                    let pdf = ui
-                        .add_enabled(enabled, egui::Button::new(tr!("app.generate_time_cost_estimates")))
-                        .on_hover_text(tr!("app.export_time_and_cost_estimates_as_pdf"))
-                        .clicked();
-                    let client = primary_button(ui, tr!("client_quote.generate"), enabled)
-                        .on_hover_text(tr!("client_quote.generate_hint"))
-                        .clicked();
-                    (pdf, client)
-                })
-                .inner
-            })
-            .inner;
-        let area = sidebar::restored_scroll_area(
+    /// The hands-on and waiting times, the materials, the glue, and what the estimate
+    /// leaves out.
+    fn estimate_time_summary(&self, ui: &mut egui::Ui, breakdown: &Breakdown) {
+        let duration = &breakdown.time.duration;
+        let materials = self.materials_text(breakdown, breakdown.materials_total(), true);
+        cutting_view::value_table(
             ui,
-            SETTINGS_SCROLL,
-            egui::ScrollArea::vertical()
-                .id_salt(SETTINGS_SCROLL)
-                .auto_shrink([false, false]),
+            "estimate_summary",
+            &[
+                (tr!("time_estimates.hands_on_work").to_owned(), format_minutes(duration.work)),
+                (tr!("time_estimates.drying_waiting").to_owned(), format_minutes(duration.wait)),
+                (
+                    tr!("time_estimates.sequential_total").to_owned(),
+                    format_minutes(duration.work + duration.wait),
+                ),
+                (tr!("estimate_stage.materials_and_supplies").to_owned(), materials),
+                (
+                    tr!("wood_glue.estimate_label").to_owned(),
+                    time_estimates::glue_area_value(breakdown.glue_area),
+                ),
+            ],
         );
-        let output = area.show(ui, |ui| {
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let duration = &breakdown.time.duration;
-                sidebar::inspector_section(ui, tr!("estimate_pricing.pricing"), "estimate_pricing", true, |ui| {
-                    self.estimate_pricing_controls(ui);
-                });
-                sidebar::inspector_section(
-                    ui,
-                    tr!("estimate_stage.workshop_rates"),
-                    "estimate_workshop_rates",
-                    true,
-                    |ui| self.estimate_workshop_rates(ui),
-                );
-                sidebar::inspector_section(ui, tr!("estimate_pricing.totals"), "estimate_totals", true, |ui| {
-                    cutting_view::value_table(ui, "estimate_totals", &self.quote_lines(breakdown, quote));
-                    if self.estimate.pricing.hourly_rate <= 0. && duration.work > 0. {
-                        ui.text_weak(tr!("estimate_pricing.no_rate"));
-                    }
-                });
-                sidebar::inspector_section(ui, tr!("cutting_view.summary"), "estimate_summary", true, |ui| {
-                    let materials = self.materials_text(breakdown, breakdown.materials_total(), true);
-                    cutting_view::value_table(
-                        ui,
-                        "estimate_summary",
-                        &[
-                            (tr!("time_estimates.hands_on_work").to_owned(), format_minutes(duration.work)),
-                            (tr!("time_estimates.drying_waiting").to_owned(), format_minutes(duration.wait)),
-                            (
-                                tr!("time_estimates.sequential_total").to_owned(),
-                                format_minutes(duration.work + duration.wait),
-                            ),
-                            (tr!("estimate_stage.materials_and_supplies").to_owned(), materials),
-                            (
-                                tr!("wood_glue.estimate_label").to_owned(),
-                                time_estimates::glue_area_value(breakdown.glue_area),
-                            ),
-                        ],
-                    );
-                    self.estimate_issues(ui, breakdown);
-                });
-                // The sanding and finishing sections of the selected parts sit beside
-                // the others, with the same headers; without a selection, a hint.
-                if !self.surface_treatment_info(ui, time_estimates::TreatmentKeys::Estimate) {
-                    sidebar::inspector_section(
-                        ui,
-                        tr!("estimate_stage.sanding_and_finishing"),
-                        "estimate_treatment",
-                        false,
-                        |ui| {
-                            ui.text_weak(tr!("estimate_stage.treatment_hint"));
-                        },
-                    );
-                }
-            });
-        });
-        sidebar::remember_scroll(&ctx, SETTINGS_SCROLL, output.state.clamped_offset());
-        if pdf {
-            self.export_time_estimates(&ctx);
-        }
-        if client_pdf {
-            self.export_client_quote(&ctx);
-        }
+        self.estimate_issues(ui, breakdown);
     }
 
     pub(super) fn export_client_quote(&mut self, ctx: &egui::Context) {
