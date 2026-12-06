@@ -25,6 +25,8 @@ pub(super) fn render_cases() -> Vec<RenderCase> {
             let key = match key.as_str() {
                 "router_preview" => "router_preview",
                 "face_side_lengths" => "face_side_lengths",
+                "dimension_input_overlay" => "dimension_input_overlay",
+                "tool_tooltips" => "tool_tooltips",
                 "grain_direction" => "grain_direction",
                 "move_wireframe" => "move_wireframe",
                 "joinery_preview" => "joinery_preview",
@@ -204,7 +206,9 @@ pub(super) fn render_workspace(name: &str) -> BenchUpApp {
             }
         }
         "group_emphasis" => assert!(app.doc.model.enter_object(first)),
-        "guides" => {
+        // A pending line shows both its inference guide and its floating
+        // dimension box.
+        "guides" | "dimension_input_overlay" => {
             app.set_tool(Tool::Line);
             app.line_start = Some(DVec3::new(-2., -2., 0.));
             app.snap = Some(Snap {
@@ -481,8 +485,17 @@ fn reset_display_restores_every_setting_and_preserves_geometry() {
     }
     h.app.doc.display = serde_json::from_value(json).unwrap();
     let output = h.frame(vec![], egui::Modifiers::NONE);
+    let tool_tooltips = h.app.doc.display.tool_tooltips;
     h.click(sidebar_position(&h, &output, "Reset display"));
-    assert_eq!(h.app.doc.display, benchup_core::DisplaySettings::default());
+    // Tool tooltips are an application preference shared by every project.
+    assert_eq!(
+        h.app.doc.display,
+        benchup_core::DisplaySettings {
+            tool_tooltips,
+            ..Default::default()
+        }
+    );
+    assert_ne!(tool_tooltips, benchup_core::DisplaySettings::default().tool_tooltips);
     assert_eq!(h.app.doc.model, model);
     assert!(h.app.doc.model.edges.contains_key(&edge));
     assert!(h.app.project.modified);
