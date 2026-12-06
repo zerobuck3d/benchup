@@ -1,0 +1,885 @@
+//! The Estimate stage: the breakdown by category on the left, the times, quantities
+//! and costs of each category in the centre, and the summary, the sanding and
+//! finishing of the selected parts and the PDF export on the right. Clicking a row
+//! selects its parts in the model, and the rows of selected parts are highlighted.
+use super::*;
+use benchup_core::surface_treatment::Task;
+use benchup_core::tr;
+use crate::inspector_table::{Column, InspectorTable};
+use cutting_view::Pick;
+use time_estimates::{Breakdown, format_minutes};
+
+const BREAKDOWN_SCROLL: &str = "estimate/breakdown";
+const CENTRE_SCROLL: &str = "estimate/centre";
+const SETTINGS_SCROLL: &str = "estimate/settings";
+const COUNT_WIDTH: f32 = 72.;
+const VALUE_WIDTH: f32 = 104.;
+const CATEGORY_ROW_HEIGHT: f32 = 44.;
+
+/// The groups of work and materials an estimate is broken into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Category {
+    Materials,
+    Joinery,
+    Router,
+    Sanding,
+    Finishing,
+}
+
+impl Category {
+    pub(super) const ALL: [Self; 5] =
+        [Self::Materials, Self::Joinery, Self::Router, Self::Sanding, Self::Finishing];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Materials => tr!("sidebar.materials"),
+            Self::Joinery => tr!("app.main_section.joinery"),
+            Self::Router => tr!("router.router"),
+            Self::Sanding => tr!("time_estimates.sanding"),
+            Self::Finishing => tr!("time_estimates.finishing"),
+        }
+    }
+
+    fn color(self) -> Color32 {
+        match self {
+            Self::Materials => Color32::from_rgb(0xcf, 0xa7, 0x71),
+            Self::Joinery => Color32::from_rgb(0xc4, 0x6a, 0x4a),
+            Self::Router => Color32::from_rgb(0x9a, 0x86, 0xc2),
+            Self::Sanding => Color32::from_rgb(0xd6, 0xb3, 0x5c),
+            Self::Finishing => Color32::from_rgb(0x6f, 0x9c, 0x78),
+        }
+    }
+}
+
+/// Hands-on minutes and bought materials of one category.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Share {
+    pub minutes: f64,
+    pub supplies: f64,
+}
+
+/// Sanding passes, including those between varnish coats.
+fn is_sanding(task: Task) -> bool {
+    matches!(task, Task::Sanding(_) | Task::Varnish { sanding_grit: Some(_), .. })
+}
+
+/// The share of each category, in the order of `Category::ALL`.
+pub(super) fn shares(breakdown: &Breakdown) -> [Share; 5] {
+    let (mut sanding, mut finishing) = (0., 0.);
+    for (task, duration, _) in &breakdown.time.finishing {
+        if is_sanding(*task) {
+            sanding += duration.work;
+        } else {
+            finishing += duration.work;
+        }
+    }
+    [
+        Share { minutes: 0., supplies: breakdown.wood_total() },
+        Share { minutes: breakdown.time.joinery_work, supplies: 0. },
+        Share { minutes: breakdown.time.router_work, supplies: 0. },
+        Share { minutes: sanding, supplies: 0. },
+        Share { minutes: finishing, supplies: breakdown.finish_total() },
+    ]
+}
+
+/// Every part a row of the breakdown can select.
+fn breakdown_objects(breakdown: &Breakdown) -> impl Iterator<Item = u64> + '_ {
+    breakdown
+        .wood
+        .iter()
+        .flat_map(|wood| &wood.objects)
+        .chain(breakdown.time.joinery.iter().flat_map(|row| &row.objects))
+        .chain(breakdown.task_objects.values().flatten())
+        .copied()
+}
+
+/// Runtime state of the open stage, reset when it closes.
+#[derive(Default)]
+pub(crate) struct State {
+    /// The selection the estimate covered before a click in the stage changed it.
+    scope: Option<BTreeSet<u64>>,
+    /// The category last clicked in the breakdown.
+    active: Option<Category>,
+    /// A category the centre still has to scroll to.
+    scroll_to: Option<Category>,
+}
+
+/// Choices of the Estimate stage that are remembered across projects.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct Preferences {
+    /// Estimate the parts selected when the stage opened, when there are any,
+    /// instead of every visible part.
+    pub selection: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self { selection: true }
+    }
+}
+
+/// Rows that select their parts when clicked. Rows of selected parts are highlighted,
+/// and the row under the pointer is filled, as in the cut table.
+struct RowPicker<'a> {
+    highlighted: &'a BTreeSet<u64>,
+    hover_id: egui::Id,
+    hovered_before: Option<egui::Id>,
+    hovered_now: Option<egui::Id>,
+    pick: Option<Pick>,
+}
+
+impl<'a> RowPicker<'a> {
+    fn new(ui: &egui::Ui, highlighted: &'a BTreeSet<u64>) -> Self {
+        let hover_id = ui.make_persistent_id("estimate_row_hover");
+        let hovered_before = ui.data(|data| data.get_temp(hover_id));
+        Self { highlighted, hover_id, hovered_before, hovered_now: None, pick: None }
+    }
+
+    /// A table row for `objects`. Clicks on the cells before `editable` select them;
+    /// that column and the ones after it keep their own controls.
+    fn row<const N: usize, K: std::hash::Hash + std::fmt::Debug + Copy>(
+        &mut self,
+        ui: &mut egui::Ui,
+        table: &mut InspectorTable<N>,
+        key: K,
+        objects: &BTreeSet<u64>,
+        editable: Option<usize>,
+        mut contents: impl FnMut(usize, &mut egui::Ui),
+    ) {
+        let colors = Palette::for_ui(ui);
+        let id = ui.make_persistent_id(("estimate_row", key));
+        let fill = if !objects.is_disjoint(self.highlighted) {
+            Some(colors.selected)
+        } else {
+            (!objects.is_empty() && self.hovered_before == Some(id)).then_some(colors.hovered)
+        };
+        let mut edit_left = None;
+        let rect = table.row_filled(ui, key, fill, |column, cell| {
+            if Some(column) == editable {
+                edit_left = Some(cell.max_rect().left());
+            }
+            contents(column, cell);
+        });
+        if objects.is_empty() {
+            return;
+        }
+        let target = edit_left.map_or(rect, |left| {
+            Rect::from_min_max(rect.min, egui::pos2(left - 4., rect.max.y))
+        });
+        // Registered after the cells so the row takes the click.
+        let response = ui.interact(target, id.with("pick"), Sense::click());
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            self.hovered_now = Some(id);
+        }
+        if response.clicked() {
+            self.pick = Some(Pick {
+                objects: objects.iter().copied().collect(),
+                additive: ui.input(|input| input.modifiers.shift || input.modifiers.command),
+            });
+        }
+    }
+
+    fn finish(self, ui: &egui::Ui) -> Option<Pick> {
+        if self.hovered_now != self.hovered_before {
+            ui.data_mut(|data| match self.hovered_now {
+                Some(id) => {
+                    data.insert_temp(self.hover_id, id);
+                }
+                None => data.remove::<egui::Id>(self.hover_id),
+            });
+            ui.ctx().request_repaint();
+        }
+        self.pick
+    }
+}
+
+/// A right-aligned number in a table cell.
+fn number(cell: &mut egui::Ui, value: impl Into<egui::WidgetText>) {
+    cell.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+        ui.add(crate::natural_text::Label::new(value).truncate());
+    });
+}
+
+/// Minutes, or a dash when there are none.
+fn minutes_text(minutes: f64) -> String {
+    if minutes > 0. { format_minutes(minutes) } else { "—".into() }
+}
+
+fn swatch(ui: &mut egui::Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10., 10.), Sense::hover());
+    ui.painter().rect_filled(rect, 3., color);
+}
+
+const RIGHT: [egui::Align; 2] = [egui::Align::Min, egui::Align::Max];
+
+fn aligned<const N: usize>(numbers_from: usize) -> [egui::Align; N] {
+    std::array::from_fn(|column| RIGHT[usize::from(column >= numbers_from)])
+}
+
+impl BenchUpApp {
+    /// The parts the estimate covers; empty means every visible part. In the Estimate
+    /// stage that is the selection it opened with, unless it covers the whole project.
+    pub(super) fn estimate_parts(&self) -> BTreeSet<u64> {
+        if self.main_section != MainSection::Estimate {
+            return self.selected.clone();
+        }
+        if !self.estimate.selection {
+            return BTreeSet::new();
+        }
+        self.project.estimate.scope.clone().unwrap_or_else(|| self.selected.clone())
+    }
+
+    pub(super) fn estimate_stage(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let scope = self.estimate_parts();
+        let breakdown = self.estimate_breakdown(&scope);
+        let highlighted = self.selected_parts(breakdown_objects(&breakdown));
+        let mut selection = self.estimate.selection;
+        let mut pick = None;
+        self.stage_panels(
+            ui,
+            "estimate",
+            |app, ui| app.estimate_categories(ui, &breakdown),
+            |app, ui| app.estimate_summary(ui, &breakdown),
+            |app, ui| pick = app.estimate_centre(ui, &breakdown, &scope, &highlighted, &mut selection),
+        );
+        if selection != self.estimate.selection {
+            self.estimate.selection = selection;
+            // A new scope choice starts from the current selection.
+            self.project.estimate.scope = None;
+        }
+        if let Some(pick) = pick {
+            self.select_parts(pick, &ctx, |app| &mut app.project.estimate.scope);
+        }
+    }
+
+    /// The categories with their time and cost; a click scrolls the centre to one.
+    fn estimate_categories(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown) {
+        let colors = Palette::for_ui(ui);
+        let currency = self.general_settings.stock.currency.clone();
+        let shares = shares(breakdown);
+        let work = breakdown.time.duration.work;
+        egui::Panel::bottom("estimate_totals")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                cutting_view::value_table(
+                    ui,
+                    &[
+                        (tr!("time_estimates.hands_on_work").to_owned(), format_minutes(work)),
+                        (
+                            tr!("estimate_stage.materials_and_supplies").to_owned(),
+                            currency::format_value(&currency, breakdown.materials_total()),
+                        ),
+                    ],
+                );
+            });
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.text_strong(tr!("estimate_stage.breakdown"));
+                ui.text_weak(format_minutes(work));
+            });
+        });
+        let area = sidebar::restored_scroll_area(
+            ui,
+            BREAKDOWN_SCROLL,
+            egui::ScrollArea::vertical()
+                .id_salt(BREAKDOWN_SCROLL)
+                .auto_shrink([false, false]),
+        );
+        let output = area.show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                for (category, share) in Category::ALL.into_iter().zip(shares) {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), CATEGORY_ROW_HEIGHT),
+                        Sense::hover(),
+                    );
+                    let active = self.project.estimate.active == Some(category);
+                    let hovered = ui.rect_contains_pointer(rect);
+                    if active || hovered {
+                        let fill = if active { colors.selected } else { colors.hovered };
+                        ui.painter().rect_filled(rect, 6., fill);
+                    }
+                    let amount = if share.supplies > 0. {
+                        currency::format_value(&currency, share.supplies)
+                    } else {
+                        minutes_text(share.minutes)
+                    };
+                    let detail = match (share.minutes > 0., share.supplies > 0.) {
+                        (true, true) => tr!(
+                            "estimate_stage.time_and_materials",
+                            time = format_minutes(share.minutes),
+                            amount = currency::format_value(&currency, share.supplies)
+                        ),
+                        (true, false) => format_minutes(share.minutes),
+                        (false, _) => tr!("estimate_stage.no_hands_on_work").to_owned(),
+                    };
+                    let mut row = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(rect.shrink2(egui::vec2(10., 0.)))
+                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    );
+                    row.text_strong(amount);
+                    row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        swatch(ui, category.color());
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            ui.add(crate::natural_text::Label::new(category.label()).truncate());
+                            ui.add(
+                                crate::natural_text::Label::new(
+                                    RichText::new(detail).small().color(colors.muted),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    });
+                    // Registered after the texts so the whole row takes the click.
+                    let response = ui.interact(rect, ui.make_persistent_id(("estimate_category", category as u8)), Sense::click());
+                    if response.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if response.clicked() {
+                        self.project.estimate.active = Some(category);
+                        self.project.estimate.scroll_to = Some(category);
+                    }
+                }
+            });
+        });
+        sidebar::remember_scroll(ui.ctx(), BREAKDOWN_SCROLL, output.state.clamped_offset());
+    }
+
+    /// The summary, the sanding and finishing of the selected parts, and the exports.
+    fn estimate_summary(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown) {
+        let ctx = ui.ctx().clone();
+        let pdf = egui::Panel::bottom("estimate_actions")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
+                    primary_button(ui, tr!("projects.generate_pdf"), !self.project.blocked())
+                })
+                .inner
+                .clicked()
+            })
+            .inner;
+        let area = sidebar::restored_scroll_area(
+            ui,
+            SETTINGS_SCROLL,
+            egui::ScrollArea::vertical()
+                .id_salt(SETTINGS_SCROLL)
+                .auto_shrink([false, false]),
+        );
+        let output = area.show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let currency = self.general_settings.stock.currency.clone();
+                let duration = &breakdown.time.duration;
+                sidebar::inspector_section(ui, tr!("cutting_view.summary"), "estimate_summary", true, |ui| {
+                    let mut materials = currency::format_value(&currency, breakdown.materials_total());
+                    if breakdown.partial() {
+                        materials.push_str(tr!("time_estimates.partial"));
+                    }
+                    cutting_view::value_table(
+                        ui,
+                        &[
+                            (tr!("time_estimates.hands_on_work").to_owned(), format_minutes(duration.work)),
+                            (tr!("time_estimates.drying_waiting").to_owned(), format_minutes(duration.wait)),
+                            (
+                                tr!("time_estimates.sequential_total").to_owned(),
+                                format_minutes(duration.work + duration.wait),
+                            ),
+                            (tr!("estimate_stage.materials_and_supplies").to_owned(), materials),
+                            (
+                                tr!("wood_glue.estimate_label").to_owned(),
+                                time_estimates::glue_area_value(breakdown.glue_area),
+                            ),
+                        ],
+                    );
+                    self.estimate_issues(ui, breakdown);
+                });
+                sidebar::inspector_section(
+                    ui,
+                    tr!("estimate_stage.sanding_and_finishing"),
+                    "estimate_treatment",
+                    false,
+                    |ui| {
+                        if !self.surface_treatment_info(ui, time_estimates::TreatmentKeys::Estimate) {
+                            ui.text_weak(tr!("estimate_stage.treatment_hint"));
+                        }
+                    },
+                );
+            });
+        });
+        sidebar::remember_scroll(&ctx, SETTINGS_SCROLL, output.state.clamped_offset());
+        if pdf {
+            self.export_time_estimates(&ctx);
+        }
+    }
+
+    /// Why the material total leaves something out.
+    fn estimate_issues(&self, ui: &mut egui::Ui, breakdown: &Breakdown) {
+        if !breakdown.partial() {
+            return;
+        }
+        let colors = Palette::for_ui(ui);
+        ui.text_label(RichText::new(tr!("time_estimates.estimate_incomplete")).strong().color(colors.accent));
+        let unpriced: usize = breakdown
+            .wood
+            .iter()
+            .filter(|wood| wood.price.is_none())
+            .map(|wood| wood.quantity)
+            .sum();
+        if unpriced > 0 {
+            ui.text_weak(tr!("time_estimates.stock_pieces_without_price", count = unpriced));
+        }
+        if breakdown.wood.iter().any(|wood| wood.excluded > 0) {
+            ui.text_weak(tr!("time_estimates.some_cuts_need_larger_stock_their_cost_is"));
+        }
+        if breakdown.skipped > 0 {
+            ui.text_weak(tr!("time_estimates.assigned_items_omitted", count = breakdown.skipped));
+        }
+        if let Some(issue) = breakdown.finishes.iter().find_map(|cost| cost.issue) {
+            ui.text_weak(issue);
+        }
+        if breakdown.stock_issue.is_some() {
+            ui.text_weak(tr!("time_estimates.no_stock_estimate_yet"));
+        }
+    }
+
+    /// The breakdown: summary figures, time by category and a table per category.
+    fn estimate_centre(
+        &mut self,
+        ui: &mut egui::Ui,
+        breakdown: &Breakdown,
+        scope: &BTreeSet<u64>,
+        highlighted: &BTreeSet<u64>,
+        selection: &mut bool,
+    ) -> Option<Pick> {
+        let area = sidebar::restored_scroll_area(
+            ui,
+            CENTRE_SCROLL,
+            egui::ScrollArea::vertical()
+                .id_salt(CENTRE_SCROLL)
+                .auto_shrink([false, false]),
+        );
+        let mut pick = None;
+        let output = area.show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 20)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+                ui.text_heading(tr!("time_estimates.estimate"));
+                ui.text_weak(tr!("estimate_stage.lead"));
+                let can_select = !self.project.estimate.scope.as_ref().unwrap_or(&self.selected).is_empty()
+                    || !self.selected.is_empty();
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_enabled_ui(can_select, |ui| {
+                        ui.radio_value(selection, true, tr!("projects.selected_parts_assemblies_visible_only"));
+                    });
+                    ui.radio_value(selection, false, tr!("projects.whole_project_visible_only"));
+                });
+                ui.text_weak(if scope.is_empty() {
+                    tr!("estimate_stage.scope_all")
+                } else {
+                    tr!("estimate_stage.scope_selected")
+                });
+                ui.add_space(4.);
+                self.estimate_figures(ui, breakdown);
+                ui.add_space(4.);
+                time_by_category(ui, breakdown);
+                let mut picker = RowPicker::new(ui, highlighted);
+                for category in Category::ALL {
+                    ui.add_space(12.);
+                    self.estimate_category_header(ui, breakdown, category);
+                    match category {
+                        Category::Materials => self.estimate_materials(ui, breakdown, &mut picker),
+                        Category::Joinery => self.estimate_joinery(ui, breakdown, &mut picker),
+                        Category::Router => self.estimate_router(ui, breakdown),
+                        Category::Sanding | Category::Finishing => {
+                            self.estimate_treatment(ui, breakdown, category, scope, &mut picker)
+                        }
+                    }
+                }
+                pick = picker.finish(ui);
+            });
+        });
+        sidebar::remember_scroll(ui.ctx(), CENTRE_SCROLL, output.state.clamped_offset());
+        pick
+    }
+
+    /// The headline figures of the estimate, side by side.
+    fn estimate_figures(&self, ui: &mut egui::Ui, breakdown: &Breakdown) {
+        let currency = &self.general_settings.stock.currency;
+        let duration = &breakdown.time.duration;
+        let mut materials = currency::format_value(currency, breakdown.materials_total());
+        if breakdown.partial() {
+            materials.push_str(tr!("time_estimates.partial"));
+        }
+        figures(
+            ui,
+            &[
+                (tr!("time_estimates.hands_on_work"), format_minutes(duration.work)),
+                (tr!("time_estimates.drying_waiting"), format_minutes(duration.wait)),
+                (tr!("estimate_stage.materials_and_supplies"), materials),
+            ],
+        );
+    }
+
+    fn estimate_category_header(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, category: Category) {
+        let share = shares(breakdown)[category as usize];
+        let currency = &self.general_settings.stock.currency;
+        let total = match (share.minutes > 0., share.supplies > 0.) {
+            (true, true) => tr!(
+                "estimate_stage.time_and_materials",
+                time = format_minutes(share.minutes),
+                amount = currency::format_value(currency, share.supplies)
+            ),
+            (true, false) => format_minutes(share.minutes),
+            (false, true) => currency::format_value(currency, share.supplies),
+            (false, false) => String::new(),
+        };
+        let header = ui
+            .horizontal(|ui| {
+                swatch(ui, category.color());
+                ui.text_strong(RichText::new(category.label()).size(16.));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.text_strong(total);
+                });
+            })
+            .response;
+        if self.project.estimate.scroll_to == Some(category) {
+            ui.scroll_to_rect(header.rect, Some(egui::Align::TOP));
+            self.project.estimate.scroll_to = None;
+        }
+    }
+
+    fn estimate_materials(&self, ui: &mut egui::Ui, breakdown: &Breakdown, picker: &mut RowPicker) {
+        let colors = Palette::for_ui(ui);
+        let currency = &self.general_settings.stock.currency;
+        let code = currency::code(currency);
+        if !breakdown.wood.is_empty() {
+            let mut table = material_table(ui);
+            let unit_price = tr!("time_estimates.unit_price", currency = code);
+            let amount = tr!("time_estimates.amount", currency = code);
+            table.header_aligned(
+                ui,
+                [tr!("time_estimates.wood_stock"), tr!("time_estimates.quantity"), &unit_price, &amount],
+                aligned(1),
+            );
+            for (index, wood) in breakdown.wood.iter().enumerate() {
+                picker.row(ui, &mut table, ("estimate_wood", index), &wood.objects, None, |column, cell| {
+                    let money = |value: Option<f64>| {
+                        value.map_or_else(|| "—".to_owned(), |value| currency::format_value(currency, value))
+                    };
+                    match column {
+                        0 => {
+                            cell.text_label(wood.name.as_str());
+                            if wood.price.is_none() {
+                                cell.text_label(
+                                    RichText::new(tr!("time_estimates.price_unavailable")).small().color(colors.accent),
+                                );
+                            }
+                            if wood.excluded > 0 {
+                                cell.text_label(
+                                    RichText::new(tr!("time_estimates.cuts_excluded_label", count = wood.excluded))
+                                        .small()
+                                        .color(colors.accent),
+                                );
+                            }
+                        }
+                        1 => number(cell, tr!("common.pieces", count = wood.quantity)),
+                        2 => number(cell, money(wood.price)),
+                        _ => number(cell, RichText::new(money(wood.amount())).strong()),
+                    }
+                });
+            }
+        } else if let Some(issue) = &breakdown.stock_issue {
+            ui.text_label(tr!("time_estimates.no_stock_estimate_yet"));
+            ui.text_weak(issue.as_str());
+        }
+        let layout = self.project.cutting_plan_layout;
+        ui.text_weak(tr!(
+            "time_estimates.kerf_rotation",
+            self.doc.display.units.format_length(layout.kerf_mm / 1000.),
+            if layout.allow_rotation { tr!("time_estimates.rotation_on") } else { tr!("time_estimates.rotation_off") }
+        ))
+        .on_hover_text(tr!("time_estimates.uses_each_part_s_full_bounding_box_with"));
+    }
+
+    fn estimate_joinery(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown, picker: &mut RowPicker) {
+        ui.text_weak(tr!("time_estimates.counts_all_configured_wood_joints_regardless_of_selection"));
+        if !breakdown.time.has_joints() {
+            ui.text_weak(tr!("estimate_stage.no_joints"));
+            return;
+        }
+        let mut table = InspectorTable::new(
+            ui.available_width(),
+            [
+                Column::flex(1.),
+                Column::fixed(COUNT_WIDTH),
+                Column::fixed(VALUE_WIDTH),
+                Column::fixed(VALUE_WIDTH),
+            ],
+        );
+        table.header_aligned(
+            ui,
+            [
+                tr!("time_estimates.joint"),
+                tr!("time_estimates.count"),
+                tr!("time_estimates.min_joint"),
+                tr!("time_estimates.hands_on"),
+            ],
+            aligned(1),
+        );
+        for row in breakdown.time.joinery.iter().filter(|row| row.count > 0) {
+            let rates = &mut self.joinery_rates;
+            picker.row(ui, &mut table, ("estimate_joint", row.kind as u8), &row.objects, Some(2), |column, cell| {
+                match column {
+                    0 => {
+                        cell.text_label(row.kind.label());
+                    }
+                    1 => number(cell, row.count.to_string()),
+                    2 => {
+                        let mut minutes = row.minutes_per_joint;
+                        if cell
+                            .add_sized(
+                                [cell.available_width(), cell.spacing().interact_size.y],
+                                egui::DragValue::new(&mut minutes).speed(0.5).range(0.0..=f64::MAX),
+                            )
+                            .on_hover_text(tr!(
+                                "time_estimates.default_allowance_is_minutes_per_joint",
+                                time_estimates::JoineryRates::default_minutes(row.kind)
+                            ))
+                            .changed()
+                        {
+                            rates.set_minutes(row.kind, minutes);
+                            cell.ctx().request_repaint();
+                        }
+                    }
+                    _ => number(cell, format_minutes(row.work_minutes())),
+                }
+            });
+        }
+        ui.text_weak(tr!("time_estimates.allowances_cover_layout_cutting_and_fitting_both_parts"));
+    }
+
+    fn estimate_router(&mut self, ui: &mut egui::Ui, breakdown: &Breakdown) {
+        ui.text_weak(tr!("time_estimates.router_scope"));
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(420.));
+            for (id, label, minutes) in [
+                ("estimate_router_setup", tr!("time_estimates.router_setup"), &mut self.router_rates.setup_minutes),
+                ("estimate_router_rate", tr!("time_estimates.router_rate"), &mut self.router_rates.minutes_per_meter),
+            ] {
+                if crate::inspector_table::inspector_field(ui, id, label, |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), ui.spacing().interact_size.y],
+                        egui::DragValue::new(minutes).range(0. ..=f64::MAX).speed(0.1),
+                    )
+                })
+                .changed()
+                {
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        let rows = &breakdown.time.router;
+        if rows.is_empty() {
+            ui.text_weak(tr!("time_estimates.router_empty"));
+            return;
+        }
+        let mut table = InspectorTable::new(
+            ui.available_width(),
+            [
+                Column::flex(1.),
+                Column::fixed(COUNT_WIDTH),
+                Column::fixed(VALUE_WIDTH),
+                Column::fixed(VALUE_WIDTH),
+            ],
+        );
+        table.header_aligned(
+            ui,
+            [tr!("router.profile"), tr!("time_estimates.count"), tr!("app.length"), tr!("time_estimates.hands_on")],
+            aligned(1),
+        );
+        for row in rows {
+            table.row(ui, ("estimate_router", row.profile as u8), |column, cell| match column {
+                0 => {
+                    cell.text_label(row.profile.label());
+                }
+                1 => number(cell, row.count.to_string()),
+                2 => number(cell, self.doc.display.units.format_length(row.meters)),
+                _ => number(cell, format_minutes(row.work_minutes(&self.router_rates))),
+            });
+        }
+        ui.text_weak(tr!("time_estimates.router_allowance"));
+    }
+
+    /// Sanding passes, or finishing coats and products, of the wood surfaces in scope.
+    fn estimate_treatment(
+        &self,
+        ui: &mut egui::Ui,
+        breakdown: &Breakdown,
+        category: Category,
+        scope: &BTreeSet<u64>,
+        picker: &mut RowPicker,
+    ) {
+        let sanding = category == Category::Sanding;
+        if breakdown.area <= 0. {
+            ui.text_weak(if scope.is_empty() {
+                tr!("time_estimates.no_visible_surfaces_with_assigned_wood_materials")
+            } else {
+                tr!("time_estimates.select_faces_or_groups_with_assigned_wood_materials")
+            });
+            return;
+        }
+        let tasks: Vec<_> = breakdown
+            .time
+            .finishing
+            .iter()
+            .enumerate()
+            .filter(|(_, (task, _, _))| is_sanding(*task) == sanding)
+            .collect();
+        if tasks.is_empty() {
+            ui.text_weak(if sanding { tr!("estimate_stage.no_sanding") } else { tr!("estimate_stage.no_finishing") });
+        } else {
+            let mut table = InspectorTable::new(
+                ui.available_width(),
+                [
+                    Column::flex(1.),
+                    Column::fixed(COUNT_WIDTH),
+                    Column::fixed(VALUE_WIDTH),
+                    Column::fixed(VALUE_WIDTH),
+                ],
+            );
+            table.header_aligned(
+                ui,
+                [
+                    tr!("time_estimates.task"),
+                    tr!("cutting_view.parts"),
+                    tr!("time_estimates.hands_on"),
+                    tr!("time_estimates.drying_waiting"),
+                ],
+                aligned(1),
+            );
+            let none = BTreeSet::new();
+            for (index, (task, duration, count)) in tasks {
+                let objects = breakdown.task_objects.get(task).unwrap_or(&none);
+                picker.row(ui, &mut table, ("estimate_task", index), objects, None, |column, cell| match column {
+                    0 => {
+                        cell.text_label(task.label());
+                    }
+                    1 => number(cell, count.to_string()),
+                    2 => number(cell, minutes_text(duration.work)),
+                    _ => number(cell, minutes_text(duration.wait)),
+                });
+            }
+        }
+        if sanding {
+            let surfaces = if scope.is_empty() {
+                tr!("time_estimates.visible_wood_surfaces")
+            } else {
+                tr!("time_estimates.selected_wood_surfaces")
+            };
+            ui.text_weak(format!("{} · {surfaces}", self.doc.display.units.format_area(breakdown.area)));
+            return;
+        }
+        ui.text_weak(tr!("time_estimates.includes_final_drying_objects_dry_together_between_steps"));
+        if !breakdown.finishes.is_empty() {
+            let currency = &self.general_settings.stock.currency;
+            let code = currency::code(currency);
+            let mut table = material_table(ui);
+            let unit_price = tr!("time_estimates.unit_price", currency = code);
+            let amount = tr!("time_estimates.amount", currency = code);
+            table.header_aligned(
+                ui,
+                [tr!("estimate_stage.finishing_products"), tr!("time_estimates.quantity"), &unit_price, &amount],
+                aligned(1),
+            );
+            time_estimates::finishing_cost_rows(ui, &mut table, &breakdown.finishes, currency);
+            ui.text_weak(tr!("time_estimates.finishes_whole_containers_needs_combined_across_objects_and"));
+        }
+    }
+}
+
+/// Items with a quantity, a unit price and an amount.
+fn material_table(ui: &egui::Ui) -> InspectorTable<4> {
+    InspectorTable::new(
+        ui.available_width(),
+        [
+            Column::flex(1.),
+            Column::fixed(VALUE_WIDTH),
+            Column::fixed(VALUE_WIDTH),
+            Column::fixed(VALUE_WIDTH),
+        ],
+    )
+}
+
+/// Captions with large values, in boxes of equal width.
+fn figures(ui: &mut egui::Ui, items: &[(&str, String)]) {
+    let colors = Palette::for_ui(ui);
+    let spacing = ui.spacing().item_spacing.x;
+    let count = items.len().max(1) as f32;
+    let width = ((ui.available_width() - spacing * (count - 1.)) / count).max(0.);
+    ui.horizontal_top(|ui| {
+        for (caption, value) in items {
+            egui::Frame::new()
+                .fill(colors.paper)
+                .stroke(Stroke::new(1., colors.border))
+                .corner_radius(8)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width((width - 26.).max(0.));
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    ui.add(
+                        crate::natural_text::Label::new(RichText::new(*caption).small().color(colors.muted))
+                            .truncate(),
+                    );
+                    ui.add(crate::natural_text::Label::new(RichText::new(value).size(20.).strong()).truncate());
+                });
+        }
+    });
+}
+
+/// A bar split by the hands-on time of each category, with a legend.
+fn time_by_category(ui: &mut egui::Ui, breakdown: &Breakdown) {
+    let shares = shares(breakdown);
+    let total: f64 = shares.iter().map(|share| share.minutes).sum();
+    if total <= 0. {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.text_strong(tr!("estimate_stage.time_by_stage"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.text_weak(format_minutes(total));
+        });
+    });
+    let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.), Sense::hover());
+    let mut left = bar.left();
+    for (category, share) in Category::ALL.into_iter().zip(shares) {
+        if share.minutes <= 0. {
+            continue;
+        }
+        let width = bar.width() * (share.minutes / total) as f32;
+        let segment = Rect::from_min_max(egui::pos2(left, bar.top()), egui::pos2(left + width, bar.bottom()));
+        ui.painter().rect_filled(segment, 2., category.color());
+        left += width;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (category, share) in Category::ALL.into_iter().zip(shares) {
+            if share.minutes <= 0. {
+                continue;
+            }
+            swatch(ui, category.color());
+            ui.text_label(category.label());
+            ui.text_strong(format_minutes(share.minutes));
+            ui.add_space(8.);
+        }
+    });
+}
+
+#[cfg(test)]
+#[path = "estimate_stage_tests.rs"]
+mod tests;

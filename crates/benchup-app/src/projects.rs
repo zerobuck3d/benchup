@@ -79,6 +79,7 @@ pub(super) struct Project {
     /// It is kept only while the Cut list stage is open.
     pub cut_scope: Option<BTreeSet<u64>>,
     pub cut_list: super::cut_list_stage::State,
+    pub estimate: super::estimate_stage::State,
 }
 impl Default for Project {
     fn default() -> Self {
@@ -107,6 +108,7 @@ impl Default for Project {
             cut_view: Default::default(),
             cut_scope: None,
             cut_list: Default::default(),
+            estimate: Default::default(),
         }
     }
 }

@@ -867,11 +867,11 @@ pub(super) fn section_icon(id: &str) -> &str {
     match id {
         "time_estimates_joinery" => "connections/wood_joinery",
         "time_estimates_router" => "router",
-        "settings/treatment/sanding" | "entity/treatment/sanding" => "time_estimates_sanding",
-        "settings/treatment/finishing" | "entity/treatment/finishing" => "time_estimates_finishing",
-        "settings/treatment/pre_stain" | "entity/treatment/pre_stain" => "time_estimates_pre_stain",
-        "settings/treatment/stain" | "entity/treatment/stain" => "time_estimates_stain",
-        "settings/treatment/varnish" | "entity/treatment/varnish" => "time_estimates_varnish",
+        "settings/treatment/sanding" | "entity/treatment/sanding" | "estimate/treatment/sanding" => "time_estimates_sanding",
+        "settings/treatment/finishing" | "entity/treatment/finishing" | "estimate/treatment/finishing" => "time_estimates_finishing",
+        "settings/treatment/pre_stain" | "entity/treatment/pre_stain" | "estimate/treatment/pre_stain" => "time_estimates_pre_stain",
+        "settings/treatment/stain" | "entity/treatment/stain" | "estimate/treatment/stain" => "time_estimates_stain",
+        "settings/treatment/varnish" | "entity/treatment/varnish" | "estimate/treatment/varnish" => "time_estimates_varnish",
         _ => id,
     }
 }

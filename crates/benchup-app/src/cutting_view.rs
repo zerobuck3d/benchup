@@ -481,7 +481,7 @@ pub(crate) fn totals(view: &CutView, catalog: &stock_settings::Settings) -> Tota
 
 const VALUE_WIDTH: f32 = 110.;
 
-fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
+pub(crate) fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
     // A fixed value column leaves the rest of the width to the labels.
     let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
     for (index, (label, value)) in rows.iter().enumerate() {

@@ -115,6 +115,8 @@ pub(crate) struct MaterialRequirement {
     pub material: benchup_core::StockMaterial,
     pub quantity: usize,
     pub excluded: usize,
+    /// The objects of the parts cut from this material.
+    pub objects: BTreeSet<u64>,
 }
 
 // Both the estimate and PDF must pack identical marks in identical order.
@@ -413,6 +415,11 @@ impl CuttingPlan {
             .sections
             .into_iter()
             .map(|section| MaterialRequirement {
+                objects: section
+                    .rows
+                    .iter()
+                    .flat_map(|row| row.objects.iter().flatten().copied())
+                    .collect(),
                 quantity: section.sheets(),
                 excluded: section.excluded(),
                 material_id: section.material_id,

@@ -1,0 +1,365 @@
+use super::*;
+use crate::test_ui::ContextExt as _;
+use benchup_core::connections::{Connection, ConnectionOperation};
+use benchup_core::joinery::{JointKind, JointSettings};
+use eframe::App as _;
+
+fn blank(size: DVec3) -> Model {
+    let mut model = Model::default();
+    let corners = [
+        DVec3::ZERO,
+        DVec3::X * size.x,
+        DVec3::new(size.x, size.y, 0.),
+        DVec3::Y * size.y,
+    ];
+    for i in 0..4 {
+        model.add_edge(corners[i], corners[(i + 1) % 4]).unwrap();
+    }
+    let face = *model.faces.keys().next().unwrap();
+    let normal = benchup_core::faces::plane(&model, &model.faces[&face].vertices)
+        .unwrap()
+        .normal;
+    model.push_pull(face, size.z / normal.z).unwrap();
+    model
+}
+
+fn oak() -> stock_settings::Stock {
+    stock_settings::Stock {
+        name: "Oak board".into(),
+        thickness_mm: 20.,
+        width_mm: 400.,
+        length_mm: 2400.,
+        price: 30.,
+        ..Default::default()
+    }
+}
+
+struct Bench {
+    top: u64,
+    shelf: u64,
+}
+
+/// A priced oak top and shelf joined by a half lap.
+fn bench() -> (BenchUpApp, Bench) {
+    let stock = oak();
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    let model = &mut app.doc.model;
+    model.stock_materials.insert(stock.id, stock.definition());
+    let mut board = |size: DVec3, offset: DVec3, name: &str| {
+        let entities = model.paste_entities(&blank(size), offset);
+        let id = model.make_object(&entities, false, name).unwrap();
+        model.objects.get_mut(&id).unwrap().stock_material_id = Some(stock.id);
+        id
+    };
+    let top = board(DVec3::new(0.9, 0.35, 0.02), DVec3::new(0., 0., 0.5), "Top");
+    let shelf = board(DVec3::new(0.7, 0.25, 0.02), DVec3::new(0., 0., 0.2), "Shelf");
+    model.connections.insert(
+        9000,
+        Connection {
+            members: [top, shelf],
+            entry_face: None,
+            operation: ConnectionOperation::Joinery(JointSettings {
+                kind: JointKind::HalfLap,
+                ..Default::default()
+            }),
+        },
+    );
+    app.general_settings.stock.wood = vec![stock];
+    app.general_settings.stock.currency = "EUR".into();
+    (app, Bench { top, shelf })
+}
+
+#[derive(Default)]
+struct Storage(std::collections::BTreeMap<String, String>);
+
+impl eframe::Storage for Storage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.into(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+struct Stage {
+    ctx: egui::Context,
+    app: BenchUpApp,
+    time: f64,
+}
+
+fn context() -> egui::Context {
+    let ctx = egui::Context::default();
+    apply(&ctx);
+    ctx.all_styles_mut(|style| {
+        style.animation_time = 0.;
+        style.scroll_animation = egui::style::ScrollAnimation::none();
+    });
+    ctx
+}
+
+impl Stage {
+    fn new(app: BenchUpApp) -> Self {
+        Self::with_context(context(), app)
+    }
+
+    fn with_context(ctx: egui::Context, mut app: BenchUpApp) -> Self {
+        app.main_section = MainSection::Estimate;
+        let mut stage = Self { ctx, app, time: 0. };
+        // Centred table rows settle after they have been measured once.
+        for _ in 0..3 {
+            stage.frame(vec![]);
+        }
+        // Fixtures edit the model directly; only what the stage does afterwards counts.
+        stage.app.project.modified = false;
+        stage.app.dirty_since = None;
+        stage
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+        self.time += 0.01;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440., 1600.))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        let mut output = self
+            .ctx
+            .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
+        output.textures_delta.clear();
+        output
+    }
+
+    fn click(&mut self, pos: Pos2, modifiers: egui::Modifiers) -> egui::FullOutput {
+        for pressed in [true, false] {
+            self.frame(vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers,
+                },
+            ]);
+        }
+        self.frame(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)])
+    }
+}
+
+/// The positions of every text shape that reads exactly `label`, in paint order.
+fn texts(output: &egui::FullOutput, label: &str) -> Vec<Pos2> {
+    fn visit(shape: &egui::Shape, label: &str, found: &mut Vec<Pos2>) {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                found.push(text.pos + text.galley.rect.center().to_vec2());
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, label, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for shape in &output.shapes {
+        visit(&shape.shape, label, &mut found);
+    }
+    found
+}
+
+fn find_text(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
+    texts(output, label).into_iter().next()
+}
+
+/// Where the centre of the stage starts.
+fn centre_left(app: &BenchUpApp) -> f32 {
+    stage_panels::side_widths(1440., app.left_inspector_width, app.inspector_width)[0]
+}
+
+#[test]
+fn the_estimate_stage_is_enabled_and_restored_like_the_other_stages() {
+    assert!(MainSection::Estimate.enabled());
+    let ctx = egui::Context::default();
+    let mut storage = Storage::default();
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    app.main_section = MainSection::Estimate;
+    app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+    let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+    restored.restore_inspector_preferences(&ctx, Some(&storage));
+    assert_eq!(restored.main_section, MainSection::Estimate);
+}
+
+#[test]
+fn the_stage_shows_categories_breakdown_and_summary_in_three_panels() {
+    let (app, _) = bench();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let lead = find_text(&output, tr!("estimate_stage.lead")).expect("breakdown lead");
+    let breakdown = find_text(&output, tr!("estimate_stage.breakdown")).expect("category list");
+    let summary = find_text(&output, tr!("cutting_view.summary")).expect("summary");
+    assert!(breakdown.x < lead.x && lead.x < summary.x, "{breakdown:?} {lead:?} {summary:?}");
+    // Every category is listed on the left and has a section in the centre.
+    let centre = centre_left(&stage.app);
+    for category in Category::ALL {
+        let found = texts(&output, category.label());
+        assert!(found.iter().any(|pos| pos.x < centre), "{} in the list", category.label());
+        assert!(found.iter().any(|pos| pos.x > centre && pos.x < summary.x), "{} in the centre", category.label());
+    }
+    // One oak board covers both parts; the joint uses the half-lap allowance.
+    assert!(find_text(&output, "Oak board").is_some());
+    assert!(find_text(&output, &tr!("common.pieces", count = 1)).is_some());
+    assert!(!texts(&output, "30.00").is_empty(), "the board price");
+    assert!(find_text(&output, JointKind::HalfLap.label()).is_some());
+    assert!(!texts(&output, "0 h 8 min").is_empty(), "the half-lap time");
+    for label in [tr!("projects.generate_pdf"), tr!("estimate_stage.sanding_and_finishing")] {
+        assert!(find_text(&output, label).is_some(), "missing {label}");
+    }
+    assert!(!stage.app.project.modified);
+    assert!(stage.app.doc.history.undo_label().is_none());
+}
+
+#[test]
+fn breakdown_shares_split_time_and_materials_by_category() {
+    let (mut app, _) = bench();
+    app.time_estimates.sanding[0].enabled = true;
+    app.time_estimates.stain.enabled = true;
+    for object in app.doc.model.objects.values_mut() {
+        object.surface_treatment = app.time_estimates.clone();
+        object.surface_treatment_customized = true;
+    }
+    let breakdown = app.estimate_breakdown(&BTreeSet::new());
+    let shares = shares(&breakdown);
+    assert_eq!(shares[Category::Materials as usize], Share { minutes: 0., supplies: 30. });
+    assert_eq!(shares[Category::Joinery as usize].minutes, 8.);
+    assert_eq!(shares[Category::Router as usize].minutes, 0.);
+    assert!(shares[Category::Sanding as usize].minutes > 0.);
+    assert!(shares[Category::Finishing as usize].minutes > 0.);
+    let total: f64 = shares.iter().map(|share| share.minutes).sum();
+    assert!((total - breakdown.time.duration.work).abs() < 1e-9);
+    // Each treatment task knows the parts it covers, so its row can select them.
+    assert!(breakdown.task_objects.values().all(|objects| objects.len() == 2));
+    assert_eq!(breakdown.wood[0].objects.len(), 2);
+    assert_eq!(breakdown.time.joinery[JointKind::ALL.iter().position(|k| *k == JointKind::HalfLap).unwrap()].objects.len(), 2);
+}
+
+#[test]
+fn clicking_a_row_selects_its_parts_and_keeps_the_scope() {
+    let (mut app, bench) = bench();
+    app.selected = BTreeSet::from([bench.top]);
+    let mut stage = Stage::new(app);
+    assert_eq!(stage.app.estimate_parts(), BTreeSet::from([bench.top]));
+
+    // The joint row selects both parts it joins, in the centre table.
+    let output = stage.frame(vec![]);
+    let joint = find_text(&output, JointKind::HalfLap.label()).expect("joint row");
+    stage.click(joint, egui::Modifiers::NONE);
+    assert_eq!(stage.app.selected, BTreeSet::from([bench.top, bench.shelf]));
+    // The estimate still covers what was selected when the stage opened.
+    assert_eq!(stage.app.estimate_parts(), BTreeSet::from([bench.top]));
+
+    // Choosing the whole project forgets the kept selection.
+    stage.app.estimate.selection = false;
+    assert!(stage.app.estimate_parts().is_empty());
+
+    // Leaving the stage forgets the kept scope, and the PDF follows the selection again.
+    stage.app.estimate.selection = true;
+    stage.app.main_section = MainSection::Design;
+    stage.frame(vec![]);
+    assert!(stage.app.project.estimate.scope.is_none());
+    assert_eq!(stage.app.estimate_parts(), stage.app.selected);
+    assert!(stage.app.doc.history.undo_label().is_none());
+    assert!(!stage.app.project.modified);
+}
+
+#[test]
+fn categories_scroll_the_breakdown_to_their_section() {
+    let (app, _) = bench();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let centre = centre_left(&stage.app);
+    let finishing = tr!("time_estimates.finishing");
+    let entry = texts(&output, finishing).into_iter().find(|pos| pos.x < centre).unwrap();
+    stage.click(entry, egui::Modifiers::NONE);
+    assert_eq!(stage.app.project.estimate.active, Some(Category::Finishing));
+    assert!(stage.app.project.estimate.scroll_to.is_none(), "the centre scrolled");
+    assert!(stage.app.selected.is_empty());
+}
+
+#[test]
+fn scope_choice_and_sections_are_remembered_without_a_model_edit() {
+    let old: sidebar::InspectorPreferences = serde_json::from_str("{}").unwrap();
+    let (app, _) = bench();
+    let restored_old = {
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        eframe::set_value(&mut storage, sidebar::PREFERENCE_KEY, &old);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&ctx, Some(&storage));
+        restored.estimate
+    };
+    assert!(restored_old.selection, "older preferences estimate the selection");
+
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let hands_on = tr!("time_estimates.sequential_total");
+    assert!(find_text(&output, hands_on).is_some());
+    stage.click(find_text(&output, tr!("cutting_view.summary")).unwrap(), egui::Modifiers::NONE);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, hands_on).is_none(), "Summary collapses");
+    let whole = find_text(&output, tr!("projects.whole_project_visible_only")).unwrap();
+    stage.click(whole, egui::Modifiers::NONE);
+    assert!(!stage.app.estimate.selection);
+
+    // Each frame captures the preferences and saves them when they change; the test
+    // frame has no storage, so save what the last frame captured.
+    let mut storage = Storage::default();
+    stage.app.save_inspector_preferences(&mut storage);
+    assert!(!stage.app.project.modified);
+    assert!(stage.app.dirty_since.is_none());
+
+    let ctx = context();
+    let (mut restored, _) = bench();
+    restored.restore_inspector_preferences(&ctx, Some(&storage));
+    assert!(!restored.estimate.selection);
+    let mut stage = Stage::with_context(ctx, restored);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, tr!("cutting_view.summary")).is_some());
+    assert!(find_text(&output, hands_on).is_none(), "Summary stays collapsed");
+}
+
+#[test]
+fn router_work_is_listed_with_its_profile_length_and_time() {
+    let mut model = Model::default();
+    let edge = model.add_edge(DVec3::ZERO, DVec3::X * 2.).unwrap();
+    model.routes.insert(edge, benchup_core::router::Settings::default());
+    let app = BenchUpApp::with_document(Document { model, ..Default::default() }, None, true);
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    for label in [
+        tr!("router.router"),
+        tr!("time_estimates.router_setup"),
+        benchup_core::router::Profile::Chamfer.label(),
+        "0 h 7 min",
+    ] {
+        assert!(find_text(&output, label).is_some(), "missing {label}");
+    }
+    assert!(stage.app.doc.history.is_empty());
+}
+
+#[test]
+fn the_estimate_pdf_from_the_stage_covers_the_stage_scope() {
+    let (mut app, bench) = bench();
+    app.selected = BTreeSet::from([bench.shelf]);
+    app.main_section = MainSection::Estimate;
+    app.project.estimate.scope = Some(BTreeSet::from([bench.top]));
+    let ctx = egui::Context::default();
+    let input = app.estimate_pdf_input(&ctx);
+    let json = serde_json::to_value(&input).unwrap();
+    assert_eq!(json["selected"], serde_json::json!([bench.top]));
+    app.main_section = MainSection::Design;
+    let json = serde_json::to_value(app.estimate_pdf_input(&ctx)).unwrap();
+    assert_eq!(json["selected"], serde_json::json!([bench.shelf]));
+}

@@ -496,6 +496,7 @@ impl InspectorLayout {
     ) -> Self {
         let mut right = right.cloned().unwrap_or_else(|| DockLayout::stack(order));
         right.remove(InspectorSection::Fasteners);
+        right.remove(InspectorSection::TimeCostEstimates);
         let mut left = match left {
             Some(saved) => saved.clone(),
             None => {
@@ -506,6 +507,7 @@ impl InspectorLayout {
             }
         };
         left.remove(InspectorSection::Fasteners);
+        left.remove(InspectorSection::TimeCostEstimates);
         let mut present = Vec::new();
         if !right.valid(0, &mut BTreeSet::new(), &mut present)
             || !left.valid(0, &mut BTreeSet::new(), &mut present)
@@ -1204,7 +1206,7 @@ impl DockSection for InspectorSection {
     }
 
     fn has_header_action(self) -> bool {
-        matches!(self, Self::Materials | Self::TimeCostEstimates)
+        self == Self::Materials
     }
 
     fn flush_body(self) -> bool {
@@ -1222,12 +1224,11 @@ impl SectionContents<InspectorSection> for BenchUpApp {
             InspectorSection::Display => self.display_contents(ui),
             InspectorSection::View => self.view_contents(ui),
             InspectorSection::Units => self.units_contents(ui),
-            InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
             InspectorSection::Materials => self.materials_contents(ui),
             InspectorSection::History => self.history_contents(ui),
             InspectorSection::Appearance => self.appearance_contents(ui),
             InspectorSection::Router => self.router_contents(ui),
-            InspectorSection::Fasteners => {}
+            InspectorSection::TimeCostEstimates | InspectorSection::Fasteners => {}
         }
     }
 
@@ -1244,16 +1245,6 @@ impl SectionContents<InspectorSection> for BenchUpApp {
                 self.settings_open = true;
                 ui.close();
             }
-        } else if ui
-            .add_enabled(
-                !self.project.blocked(),
-                egui::Button::new(tr!("inspector_docking.generate_pdf")),
-            )
-            .on_hover_text(tr!("inspector_docking.export_time_and_cost_estimates_as_pdf"))
-            .clicked()
-        {
-            self.export_time_estimates(ui.ctx());
-            ui.close();
         }
     }
 
@@ -1291,6 +1282,30 @@ mod tests {
             restored.left_dock,
             Some(DockLayout::stack(&[InspectorSection::Outliner]))
         );
+    }
+    #[test]
+    fn retired_estimates_pane_is_removed_from_both_sidebars() {
+        let right = DockLayout::Split {
+            id: 90,
+            horizontal: true,
+            ratio: 0.5,
+            first: Box::new(DockLayout::Stack {
+                id: 91,
+                sections: vec![InspectorSection::TimeCostEstimates],
+            }),
+            second: Box::new(DockLayout::Stack {
+                id: 92,
+                sections: InspectorSection::ALL
+                    .into_iter()
+                    .filter(|section| *section != InspectorSection::Outliner)
+                    .collect(),
+            }),
+        };
+        let left = DockLayout::stack(&[InspectorSection::Outliner, InspectorSection::TimeCostEstimates]);
+        let restored = InspectorLayout::restore(Some(&right), Some(&left), &InspectorSection::ALL);
+        assert!(matches!(restored.dock, Some(DockLayout::Stack { id: 92, .. })));
+        assert_eq!(restored.left_dock, Some(DockLayout::stack(&[InspectorSection::Outliner])));
+        assert!(!restored.order().contains(&InspectorSection::TimeCostEstimates));
     }
     #[test]
     fn reordering_waits_for_the_hovered_sections_midpoint_in_both_directions() {

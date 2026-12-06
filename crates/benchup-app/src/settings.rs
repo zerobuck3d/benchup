@@ -674,7 +674,7 @@ impl BenchUpApp {
                 time_estimates::treatment_controls(
                     ui,
                     &mut self.time_estimates,
-                    true,
+                    time_estimates::TreatmentKeys::Settings,
                     &self.general_settings.stock.finishes,
                     &mut self.finish_product_filters,
                 );

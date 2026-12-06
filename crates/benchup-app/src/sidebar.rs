@@ -23,7 +23,7 @@ pub(super) use docking::stage_side_widths;
 
 const ORDER_PREFERENCE_KEY: &str = "benchup.inspector-order.v1";
 
-const PREFERENCE_KEY: &str = "benchup.inspector.v1";
+pub(super) const PREFERENCE_KEY: &str = "benchup.inspector.v1";
 const OUTLINER_SEARCH_ID: &str = "outliner_search";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -90,6 +90,7 @@ pub(super) struct InspectorPreferences {
     time_estimates: time_estimates::Settings,
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
+    estimate: estimate_stage::Preferences,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     sketch_stock_id: Option<benchup_core::MaterialId>,
@@ -159,6 +160,7 @@ impl Default for InspectorPreferences {
             time_estimates: Default::default(),
             joinery_rates: Default::default(),
             router_rates: Default::default(),
+            estimate: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             sketch_stock_id: None,
@@ -1298,6 +1300,7 @@ impl BenchUpApp {
         self.joinery_rates.sanitize();
         self.router_rates = preferences.router_rates;
         self.router_rates.sanitize();
+        self.estimate = preferences.estimate.clone();
         self.finish_product_filters = preferences.finish_product_filters.clone();
         self.stock_material_filter = preferences.stock_material_filter.clone();
         self.wood_type_filters = preferences.wood_type_filters.clone();
@@ -1435,6 +1438,7 @@ impl BenchUpApp {
             time_estimates: self.time_estimates.clone(),
             joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
+            estimate: self.estimate.clone(),
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
             sketch_stock_id: self.sketch_stock_id,
@@ -1522,13 +1526,22 @@ pub(super) enum InspectorSection {
     Display,
     View,
     Units,
-    TimeCostEstimates,
     Materials,
     History,
     Appearance,
     Router,
-    // Legacy serialized section retained only to migrate saved layouts.
+    // Legacy serialized sections retained only to migrate saved layouts. They come
+    // last because shown sections index per-section arrays of length COUNT. Time
+    // and cost estimates moved to the Estimate stage.
+    TimeCostEstimates,
     Fasteners,
+}
+
+impl InspectorSection {
+    /// Sections that are no longer shown, kept so older saved layouts still load.
+    pub(super) fn retired(self) -> bool {
+        matches!(self, Self::TimeCostEstimates | Self::Fasteners)
+    }
 }
 
 pub(super) fn restore_order(
@@ -1546,7 +1559,7 @@ pub(super) fn restore_order(
     };
     let mut order = Vec::new();
     for section in saved {
-        if section==InspectorSection::Fasteners {continue;}
+        if section.retired() {continue;}
         if order.contains(&section) {
             return InspectorSection::ALL;
         }
@@ -1561,7 +1574,6 @@ pub(super) fn restore_order(
         InspectorSection::Display,
         InspectorSection::View,
         InspectorSection::Units,
-        InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
         InspectorSection::Appearance,
@@ -1592,6 +1604,15 @@ mod preference_tests {
         let mut old=InspectorSection::ALL.to_vec();old.insert(2,InspectorSection::Fasteners);
         eframe::set_value(&mut storage,ORDER_PREFERENCE_KEY,&old);
         assert_eq!(restore_order(Some(&storage)),InspectorSection::ALL);
+    }
+
+    #[test]
+    fn retired_estimates_section_is_removed_without_resetting_saved_order() {
+        let mut storage=SavedPreferences::default();
+        let mut old: Vec<_> = InspectorSection::ALL.to_vec();
+        old.insert(4, InspectorSection::TimeCostEstimates);
+        eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &old);
+        assert_eq!(restore_order(Some(&storage)), InspectorSection::ALL);
     }
 
     #[test]
@@ -4651,8 +4672,6 @@ mod preference_tests {
             ("time_estimates_stain", true),
             ("time_estimates_varnish", false),
             ("time_estimates_material_cost", true),
-            (time_estimates::JOINERY_SECTION_KEY, false),
-            (time_estimates::ROUTER_SECTION_KEY, true),
         ];
         for (key, open) in subsections {
             set_section_open(&ctx, key, open);
@@ -4785,7 +4804,7 @@ mod preference_tests {
                     time_estimates::treatment_controls(
                         ui,
                         &mut app.time_estimates,
-                        true,
+                        time_estimates::TreatmentKeys::Settings,
                         &app.general_settings.stock.finishes,
                         &mut app.finish_product_filters,
                     );
@@ -4810,7 +4829,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn estimator_appends_to_previously_complete_orders() {
+    fn missing_sections_append_to_previously_complete_orders() {
         let previous = vec![
             InspectorSection::View,
             InspectorSection::Units,
@@ -4825,7 +4844,6 @@ mod preference_tests {
         let restored = restore_order(Some(&storage));
         assert_eq!(&restored[..previous.len()], previous.as_slice());
         assert_eq!(&restored[previous.len()..], &[
-            InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
             InspectorSection::Appearance,
@@ -4850,7 +4868,6 @@ mod preference_tests {
             InspectorSection::Components,
             InspectorSection::View,
             InspectorSection::Units,
-            InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
             InspectorSection::Appearance,
@@ -4950,7 +4967,6 @@ mod preference_tests {
         assert_eq!(&restored[..previous.len()], previous.as_slice());
         assert_eq!(&restored[previous.len()..], &[
             InspectorSection::Units,
-            InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
             InspectorSection::Appearance,
@@ -5199,7 +5215,6 @@ mod preference_tests {
                 InspectorSection::Components,
                 InspectorSection::View,
                 InspectorSection::Units,
-                InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
                 InspectorSection::Appearance,
@@ -5226,7 +5241,8 @@ mod preference_tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
         let mut expected = previous;
-        expected.retain(|s| *s != InspectorSection::Outliner);
+        // The retired estimates section is dropped; the Estimate stage replaced it.
+        expected.retain(|s| !matches!(s, InspectorSection::Outliner | InspectorSection::TimeCostEstimates));
         expected.extend([
             InspectorSection::Materials,
             InspectorSection::History,
@@ -5433,7 +5449,7 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 12;
+    pub(super) const COUNT: usize = 11;
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
@@ -5444,7 +5460,6 @@ impl InspectorSection {
         Self::Tags,
         Self::Display,
         Self::View,
-        Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
         Self::Router,
@@ -5780,7 +5795,7 @@ fn inspector_section_sized<R>(
             .into_iter()
             .find(|section| section.id() == key)
             .map_or(primary, InspectorSection::default_open),
-        has_action: matches!(key, "materials" | "time_cost_estimates"),
+        has_action: key == "materials",
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)
