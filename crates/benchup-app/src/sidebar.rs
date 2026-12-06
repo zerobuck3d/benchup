@@ -60,9 +60,9 @@ pub(super) struct InspectorPreferences {
     general: settings::GeneralSettings,
     visible: bool,
     width: f32,
-    docking: Option<docking::DockLayout>,
+    docking: Option<docking::DockLayout<InspectorSection>>,
     left_width: f32,
-    left_docking: Option<docking::DockLayout>,
+    left_docking: Option<docking::DockLayout<InspectorSection>>,
     component_filter: String,
     outliner_filter: String,
     shortcut_filter: String,
@@ -5747,6 +5747,16 @@ pub(super) fn inspector_section<R>(
     inspector_section_sized(ui, title, id, primary, None, None, contents)
 }
 
+/// How a sidebar section's header and body are drawn.
+#[derive(Clone, Copy)]
+pub(super) struct SectionStyle {
+    pub(super) default_open: bool,
+    /// Leaves room in the header for a "Section actions" menu.
+    pub(super) has_action: bool,
+    /// Draws the body without side margins, for lists that draw their own rows.
+    pub(super) flush: bool,
+}
+
 fn inspector_section_sized<R>(
     ui: &mut egui::Ui,
     title: &str,
@@ -5756,11 +5766,31 @@ fn inspector_section_sized<R>(
     sticky_viewport: Option<Rect>,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<egui::Response> {
-    let default_open = InspectorSection::ALL
-        .into_iter()
-        .find(|section| section.id() == key)
-        .map_or(primary, InspectorSection::default_open);
-    let has_action = matches!(key, "materials" | "time_cost_estimates");
+    let style = SectionStyle {
+        default_open: InspectorSection::ALL
+            .into_iter()
+            .find(|section| section.id() == key)
+            .map_or(primary, InspectorSection::default_open),
+        has_action: matches!(key, "materials" | "time_cost_estimates"),
+        flush: key == "outliner",
+    };
+    inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)
+}
+
+fn inspector_section_styled<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    key: &'static str,
+    style: SectionStyle,
+    fill_height: Option<f32>,
+    sticky_viewport: Option<Rect>,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<egui::Response> {
+    let SectionStyle {
+        default_open,
+        has_action,
+        flush,
+    } = style;
     let id = ui.make_persistent_id(key);
     // A lone section fills its pane without changing its saved disclosure.
     let mut state = fill_height.is_none().then(|| {
@@ -5770,7 +5800,7 @@ fn inspector_section_sized<R>(
 
     ui.scope(|ui| {
         ui.set_min_width(ui.available_width());
-        let body_margin = if key == "outliner" {
+        let body_margin = if flush {
             ui.spacing_mut().item_spacing.y = 4.;
             egui::Margin::ZERO
         } else {
