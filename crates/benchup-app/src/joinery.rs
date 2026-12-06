@@ -1211,9 +1211,13 @@ mod tests {
         let connection = app.doc.model.connections.values_mut().next().unwrap();
         let ConnectionOperation::Joinery(settings) = &mut connection.operation else { panic!() };
         settings.clearance += 0.0001;
+        let (members, edited) = (connection.members, settings.clone());
         render(&mut app);
         assert_eq!(app.joinery_geometry.revision, revision + 1);
-        assert_eq!(app.joinery_dialog.orientations.builds, orientations + 1);
+        // Orientation choices refresh for the new settings while reusing the
+        // prepared stock intersection of unchanged boards.
+        assert_eq!(app.joinery_dialog.orientations.builds, orientations);
+        assert_eq!(app.joinery_dialog.orientations.entries[&members].settings, edited);
         assert_eq!(app.joinery_geometry.result.as_ref().unwrap().model,
             app.doc.model.evaluate_joinery().model, "the preview must reflect edited settings");
         render(&mut app);
