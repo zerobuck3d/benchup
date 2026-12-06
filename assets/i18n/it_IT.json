@@ -832,6 +832,7 @@
   "cutting_view.calculating": "Calcolo del layout…",
   "cutting_view.costs": "Costi",
   "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "Impossibile calcolare il layout di taglio.",
   "cutting_view.layout_options": "Disposizione",
   "cutting_view.lead": "Misure finite di taglio dei pezzi visibili con un materiale assegnato. Fai clic su una riga o su un pezzo per selezionarlo nel modello.",

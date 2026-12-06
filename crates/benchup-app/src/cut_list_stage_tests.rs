@@ -610,3 +610,51 @@ fn areas_use_square_metres_and_the_summary_names_the_total_of_several_materials(
     assert!(find_text(&output, tr!("cutting_view.net_area_total")).is_some());
     assert!(find_text(&output, &tr!("cutting_view.area_m2", area = 0.608)).is_some());
 }
+
+/// Every text galley reading `label`, with where it was painted.
+fn galleys(output: &egui::FullOutput, label: &str) -> Vec<(Pos2, std::sync::Arc<egui::Galley>)> {
+    fn visit(shape: &egui::Shape, label: &str, found: &mut Vec<(Pos2, std::sync::Arc<egui::Galley>)>) {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => found.push((text.pos, text.galley.clone())),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| visit(shape, label, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for shape in &output.shapes {
+        visit(&shape.shape, label, &mut found);
+    }
+    found
+}
+
+#[test]
+fn part_names_get_the_free_width_and_sizes_line_up_in_millimetres() {
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    add_board(&mut app.doc.model, DVec3::new(0.5913, 0.363, 0.015), DVec3::ZERO, "Costado izquierdo");
+    add_board(&mut app.doc.model, DVec3::new(0.7, 0.4, 0.015), DVec3::new(0., 1., 0.), "Puerta izquierda");
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let [left_width, _] = side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
+    let in_parts = |label: &str| {
+        galleys(&output, label)
+            .into_iter()
+            .find(|(pos, _)| pos.x < left_width)
+            .unwrap_or_else(|| panic!("{label} is not in the parts list"))
+    };
+    let sizes = [
+        tr!("cutting_view.dimensions_mm", 15, 363, "591.3"),
+        tr!("cutting_view.dimensions_mm", 15, 400, 700),
+    ];
+    let mut names = Vec::new();
+    for (name, size) in ["Costado izquierdo", "Puerta izquierda"].into_iter().zip(&sizes) {
+        let (name_pos, name_galley) = in_parts(name);
+        let (size_pos, size_galley) = in_parts(size);
+        assert!(!name_galley.elided, "{name} is cut short at the default width");
+        assert!(!size_galley.elided, "{size} is cut short");
+        assert!(name_pos.x + name_galley.rect.max.x < size_pos.x, "{name} overlaps its size");
+        names.push((name_pos.x, size_pos.x + size_galley.rect.max.x));
+    }
+    // Names start at one x and the sizes end at one x, whatever their length.
+    assert!((names[0].0 - names[1].0).abs() < 0.5, "{names:?}");
+    assert!((names[0].1 - names[1].1).abs() < 0.5, "{names:?}");
+}

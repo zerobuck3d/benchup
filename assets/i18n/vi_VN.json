@@ -832,6 +832,7 @@
   "cutting_view.calculating": "Đang tính sơ đồ cắt…",
   "cutting_view.costs": "Chi phí",
   "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "Không thể tính sơ đồ cắt.",
   "cutting_view.layout_options": "Bố trí",
   "cutting_view.lead": "Kích thước cắt hoàn thiện của các chi tiết đang hiển thị đã gán vật liệu. Nhấp vào một hàng hoặc một chi tiết để chọn nó trong mô hình.",

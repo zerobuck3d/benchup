@@ -832,6 +832,7 @@
   "cutting_view.calculating": "Calculando la distribución…",
   "cutting_view.costs": "Costos",
   "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "No se pudo calcular la distribución de corte.",
   "cutting_view.layout_options": "Distribución",
   "cutting_view.lead": "Medidas finales de corte de las piezas visibles con material asignado. Haz clic en una fila o en una pieza para seleccionarla en el modelo.",

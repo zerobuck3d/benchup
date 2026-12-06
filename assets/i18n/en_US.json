@@ -832,6 +832,7 @@
   "cutting_view.calculating": "Calculating layout…",
   "cutting_view.costs": "Costs",
   "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "The cutting layout could not be calculated.",
   "cutting_view.layout_options": "Layout",
   "cutting_view.lead": "Finished cut sizes for the visible parts with assigned stock. Click a row or a piece to select it in the model.",

@@ -297,6 +297,8 @@ pub(crate) fn show(
 }
 
 const PART_ROW_HEIGHT: f32 = 26.;
+/// The narrowest a part name gets before its size is shortened instead.
+const NAME_MIN_WIDTH: f32 = 80.;
 
 enum PartLine<'a> {
     Material(&'a MaterialSection),
@@ -357,6 +359,21 @@ pub(crate) fn parts_list(
     }
     let colors = crate::theme::Palette::for_ui(ui);
     let mut picked = None;
+    // Sizes sit in a right-aligned column as wide as the widest one, so they line up
+    // down the list and the names get the rest of each row.
+    let sizes_width = view
+        .sections
+        .iter()
+        .flat_map(|section| &section.rows)
+        .map(|row| {
+            egui::WidgetText::from(egui::RichText::new(size_text(row)))
+                .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+                .size()
+                .x
+        })
+        .fold(0., f32::max)
+        .ceil()
+        + 1.;
     // show_rows adds the outer item spacing to each row, so clear it here to keep
     // rows exactly PART_ROW_HEIGHT apart, as the reveal arithmetic expects.
     ui.spacing_mut().item_spacing.y = 0.;
@@ -364,24 +381,22 @@ pub(crate) fn parts_list(
         for line in &lines[range] {
             let (_, rect) =
                 ui.allocate_space(Vec2::new(ui.available_width(), PART_ROW_HEIGHT));
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(rect.shrink2(Vec2::new(8., 0.)))
-                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            );
+            let inner = rect.shrink2(Vec2::new(8., 0.));
+            let column = |ui: &mut egui::Ui, rect: Rect, layout| {
+                ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
+            };
             match *line {
                 PartLine::Material(section) => {
-                    child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            crate::natural_text::Label::new(
-                                egui::RichText::new(section.material.name.as_str())
-                                    .small()
-                                    .strong()
-                                    .color(colors.muted),
-                            )
-                            .truncate(),
-                        );
-                    });
+                    let mut child = column(ui, inner, egui::Layout::left_to_right(egui::Align::Center));
+                    child.add(
+                        crate::natural_text::Label::new(
+                            egui::RichText::new(section.material.name.as_str())
+                                .small()
+                                .strong()
+                                .color(colors.muted),
+                        )
+                        .truncate(),
+                    );
                 }
                 PartLine::Piece(row, index) => {
                     let object = row.objects.get(index).copied().flatten();
@@ -391,16 +406,23 @@ pub(crate) fn parts_list(
                         let fill = if chosen { colors.selected } else { colors.hovered };
                         ui.painter().rect_filled(rect, 4., fill);
                     }
-                    child.text_weak(size_text(row));
-                    child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        swatch(ui, row.mark);
-                        let path = row.parts.get(index).map_or("", String::as_str);
-                        let name = match part_name(path) {
-                            "" => tr!("cutting_plan.unnamed_part"),
-                            name => name,
-                        };
-                        ui.add(crate::natural_text::Label::new(name).truncate());
-                    });
+                    // A narrow row keeps some room for the name and shortens the size instead.
+                    let room = (inner.width() - NAME_MIN_WIDTH).max(inner.width() * 0.4);
+                    let sizes_left = inner.right() - sizes_width.min(room);
+                    let sizes = Rect::from_min_max(egui::pos2(sizes_left, inner.top()), inner.max);
+                    let name = Rect::from_min_max(inner.min, egui::pos2(sizes_left - 8., inner.bottom()));
+                    let mut child = column(ui, sizes, egui::Layout::right_to_left(egui::Align::Center));
+                    child.add(
+                        crate::natural_text::Label::new(egui::RichText::new(size_text(row)).weak()).truncate(),
+                    );
+                    let mut child = column(ui, name, egui::Layout::left_to_right(egui::Align::Center));
+                    swatch(&mut child, row.mark);
+                    let path = row.parts.get(index).map_or("", String::as_str);
+                    let label = match part_name(path) {
+                        "" => tr!("cutting_plan.unnamed_part"),
+                        name => name,
+                    };
+                    child.add(crate::natural_text::Label::new(label).truncate());
                     if object.is_some() {
                         let id = ui.make_persistent_id(("cut_part", row.mark, index));
                         let response = ui.interact(rect, id, Sense::click());
@@ -551,9 +573,17 @@ fn millimetres(tenths: u64) -> String {
     }
 }
 
+/// Thickness × width × length in millimetres, with the precision of the cut table's
+/// columns and the unit written once, such as "15 × 363 × 591.3 mm".
 fn size_text(row: &CutRow) -> String {
-    let [t, w, l] = row.dimensions.map(metric_length);
-    tr!("cutting_view.dimensions", t, w, l)
+    let [t, w, l] = row.dimensions.map(|tenths| {
+        if tenths.is_multiple_of(10) {
+            (tenths / 10).to_string()
+        } else {
+            format!("{}.{}", tenths / 10, tenths % 10)
+        }
+    });
+    tr!("cutting_view.dimensions_mm", t, w, l)
 }
 
 
