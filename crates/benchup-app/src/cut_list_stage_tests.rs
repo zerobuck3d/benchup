@@ -658,3 +658,61 @@ fn part_names_get_the_free_width_and_sizes_line_up_in_millimetres() {
     assert!((names[0].0 - names[1].0).abs() < 0.5, "{names:?}");
     assert!((names[0].1 - names[1].1).abs() < 0.5, "{names:?}");
 }
+
+#[test]
+fn layout_options_use_the_shared_scope_control_and_one_value_column() {
+    let (mut app, bench) = app_with_bench();
+    app.selected = BTreeSet::from([bench.top]);
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let [_, right_width] = side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
+    let right_left = 1440. - right_width;
+    let in_right = |output: &egui::FullOutput, label: &str| {
+        texts(output, label).into_iter().find(|pos| pos.x > right_left).unwrap_or_else(|| panic!("missing {label}"))
+    };
+    // The long radio labels give way to the compact control, explained on hover.
+    assert!(texts(&output, tr!("projects.whole_project_visible_only")).is_empty());
+    let whole = in_right(&output, tr!("estimate_stage.scope_whole"));
+    let selection = in_right(&output, tr!("estimate_stage.scope_selection"));
+    assert!((whole.y - selection.y).abs() < 1. && whole.x < selection.x);
+    assert!(stage.app.cut_report_selection());
+    stage.click(whole, egui::Modifiers::NONE);
+    assert!(!stage.app.cut_report_selection());
+    assert_eq!(stage.app.project.cutting_plan_selection_preference, Some(false));
+    let output = stage.frame(vec![]);
+    stage.click(in_right(&output, tr!("estimate_stage.scope_selection")), egui::Modifiers::NONE);
+    assert_eq!(stage.app.project.cutting_plan_selection_preference, Some(true));
+    assert!(!stage.app.project.modified);
+
+    // Labels share one column and values another, as in Design's sections.
+    let output = stage.frame(vec![]);
+    let labels = [
+        tr!("projects.saw_kerf_cut_width"),
+        tr!("projects.edge_trim"),
+        tr!("projects.cut_layout_strategy"),
+    ]
+    .map(|label| in_right(&output, label));
+    let values = [
+        in_right(&output, "3.0"),
+        in_right(&output, "0.0"),
+        in_right(&output, stage.app.project.cutting_plan_layout.strategy.label()),
+    ];
+    let middle = right_left + right_width / 2.;
+    for (label, value) in labels.iter().zip(&values) {
+        assert!(label.x < middle && value.x > middle, "{label:?} {value:?}");
+        assert!((label.y - value.y).abs() < 2., "{label:?} {value:?}");
+        assert!(label.y > whole.y);
+    }
+    assert!(labels.windows(2).all(|pair| pair[0].y < pair[1].y));
+}
+
+#[test]
+fn the_selection_scope_is_disabled_without_a_selection() {
+    let (app, _) = app_with_bench();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let selection = texts(&output, tr!("estimate_stage.scope_selection"))[0];
+    stage.click(selection, egui::Modifiers::NONE);
+    assert!(!stage.app.cut_report_selection());
+    assert_eq!(stage.app.project.cutting_plan_selection_preference, None);
+}

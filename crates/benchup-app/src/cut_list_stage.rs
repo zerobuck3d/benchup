@@ -9,6 +9,7 @@
 //! split into areas.
 use super::*;
 use benchup_core::tr;
+use crate::cutting_layout::Strategy;
 use crate::cutting_plan::{CutReport, CutView};
 use cutting_view::{ListView, Pick, Totals};
 use sidebar::{DockSection, InspectorSide, SectionContents};
@@ -137,7 +138,7 @@ impl SectionContents<CutListSection> for Sections<'_> {
                 self.pdf |= pdf;
             }
             CutListSection::Layout => {
-                self.app.cut_report_controls(ui, CutReport::CuttingPlan, self.selection);
+                self.app.cut_list_layout_options(ui, self.selection);
             }
         }
     }
@@ -271,6 +272,77 @@ impl BenchUpApp {
         if let Some((panel, pick)) = picks.into_iter().flatten().last() {
             self.select_cut_parts(pick, &ctx);
             self.project.cut_list.origin = Some(panel);
+        }
+    }
+
+    /// The scope and layout options of the cut list, with values in one column like
+    /// the other sidebar tables.
+    fn cut_list_layout_options(&mut self, ui: &mut egui::Ui, selection: &mut bool) {
+        use crate::inspector_table::inspector_field;
+        // Parts selected from the stage can become the new scope.
+        let can_select = !self.cut_scope().is_empty() || !self.selected.is_empty();
+        sidebar::scope_control(
+            ui,
+            selection,
+            can_select,
+            [tr!("projects.whole_project_visible_only"), tr!("projects.selected_parts_assemblies_visible_only")],
+        );
+        ui.add_space(4.);
+        let fill = |ui: &egui::Ui| [ui.available_width(), ui.spacing().interact_size.y];
+        let millimetres = |value| {
+            egui::DragValue::new(value).speed(0.1).range(0. ..=100.).suffix(tr!("projects.mm"))
+        };
+        let layout = &mut self.project.cutting_plan_layout;
+        inspector_field(ui, "cut_list_kerf", tr!("projects.saw_kerf_cut_width"), |ui| {
+            ui.add_sized(fill(ui), millimetres(&mut layout.kerf_mm))
+        });
+        inspector_field(ui, "cut_list_edge_trim", tr!("projects.edge_trim"), |ui| {
+            ui.add_sized(fill(ui), millimetres(&mut layout.edge_trim_mm))
+                .on_hover_text(tr!("projects.edge_trim_hint"))
+        });
+        inspector_field(ui, "cut_list_strategy", tr!("projects.cut_layout_strategy"), |ui| {
+            egui::ComboBox::from_id_salt("cut_layout_strategy")
+                .width(ui.available_width())
+                .selected_text(layout.strategy.label())
+                .show_ui(ui, |ui| {
+                    for strategy in [Strategy::Fewest, Strategy::RipFirst, Strategy::LargestOffcut] {
+                        ui.selectable_value(&mut layout.strategy, strategy, strategy.label())
+                            .on_hover_text(strategy.hint());
+                    }
+                })
+                .response
+                .on_hover_text(layout.strategy.hint())
+        });
+        for (value, label, hint) in [
+            (
+                &mut layout.allow_rotation,
+                tr!("projects.allow_rotating_pieces_90_degrees"),
+                tr!("projects.leave_off_when_the_length_must_follow_the"),
+            ),
+            (
+                &mut layout.respect_grain,
+                tr!("projects.respect_wood_grain_direction"),
+                tr!("projects.align_part_grain_with_stock_length"),
+            ),
+            (
+                &mut layout.show_joinery,
+                tr!("projects.show_wood_joinery"),
+                tr!("projects.show_joinery_as_dashed_outlines"),
+            ),
+            (
+                &mut self.project.cutting_plan_used_area_cost,
+                tr!("projects.show_used_area_cost"),
+                tr!("projects.used_area_cost_hint"),
+            ),
+        ] {
+            ui.checkbox(value, label).on_hover_text(hint);
+        }
+        ui.add_space(4.);
+        for note in [
+            tr!("projects.only_visible_parts_with_assigned_stock_materials_are"),
+            tr!("projects.layouts_use_assigned_stock_dimensions_and_saw_kerf"),
+        ] {
+            ui.text_weak(egui::RichText::new(note).small());
         }
     }
 

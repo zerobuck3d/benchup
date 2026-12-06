@@ -1,6 +1,5 @@
 use benchup_core::tr;
 use super::*;
-use crate::cutting_layout::Strategy;
 use crate::project_files::{self, Outcome};
 use std::{path::PathBuf, sync::mpsc::TryRecvError};
 
@@ -726,7 +725,8 @@ impl BenchUpApp {
         }
     }
 
-    pub(super) fn cut_report_controls(&mut self, ui: &mut egui::Ui, report: CutReport, selection: &mut bool) {
+    /// The scope of the workshop labels. The Cut list stage has its own layout options.
+    pub(super) fn cut_report_controls(&mut self, ui: &mut egui::Ui, selection: &mut bool) {
         // Parts selected from the Cut list stage can become the new scope.
         ui.add_enabled_ui(!self.cut_scope().is_empty() || !self.selected.is_empty(), |ui| {
             ui.radio_value(
@@ -737,75 +737,9 @@ impl BenchUpApp {
         });
         ui.radio_value(selection, false, tr!("projects.whole_project_visible_only"));
         ui.add_space(10.);
-        if report == CutReport::CuttingPlan {
-            ui.horizontal_wrapped(|ui| {
-                ui.text_label(tr!("projects.saw_kerf_cut_width"));
-                ui.add(
-                    egui::DragValue::new(&mut self.project.cutting_plan_layout.kerf_mm)
-                        .speed(0.1)
-                        .range(0. ..=100.)
-                        .suffix(tr!("projects.mm")),
-                );
-            });
-            ui.checkbox(
-                &mut self.project.cutting_plan_layout.allow_rotation,
-                tr!("projects.allow_rotating_pieces_90_degrees"),
-            )
-            .on_hover_text(tr!("projects.leave_off_when_the_length_must_follow_the"));
-            ui.checkbox(
-                &mut self.project.cutting_plan_layout.respect_grain,
-                tr!("projects.respect_wood_grain_direction"),
-            )
-            .on_hover_text(tr!("projects.align_part_grain_with_stock_length"));
-            ui.checkbox(
-                &mut self.project.cutting_plan_layout.show_joinery,
-                tr!("projects.show_wood_joinery"),
-            )
-            .on_hover_text(tr!("projects.show_joinery_as_dashed_outlines"));
-            ui.text_label(tr!("projects.cut_layout_strategy"));
-            egui::ComboBox::from_id_salt("cut_layout_strategy")
-                .width(ui.available_width())
-                .selected_text(self.project.cutting_plan_layout.strategy.label())
-                .show_ui(ui, |ui| {
-                    for strategy in [
-                        Strategy::Fewest,
-                        Strategy::RipFirst,
-                        Strategy::LargestOffcut,
-                    ] {
-                        ui.selectable_value(
-                            &mut self.project.cutting_plan_layout.strategy,
-                            strategy,
-                            strategy.label(),
-                        )
-                        .on_hover_text(strategy.hint());
-                    }
-                })
-                .response
-                .on_hover_text(self.project.cutting_plan_layout.strategy.hint());
-            ui.horizontal_wrapped(|ui| {
-                ui.text_label(tr!("projects.edge_trim"));
-                ui.add(
-                    egui::DragValue::new(&mut self.project.cutting_plan_layout.edge_trim_mm)
-                        .speed(0.1)
-                        .range(0. ..=100.)
-                        .suffix(tr!("projects.mm")),
-                )
-                .on_hover_text(tr!("projects.edge_trim_hint"));
-            });
-            ui.checkbox(
-                &mut self.project.cutting_plan_used_area_cost,
-                tr!("projects.show_used_area_cost"),
-            )
-            .on_hover_text(tr!("projects.used_area_cost_hint"));
-        }
         ui.text_weak(tr!(
             "projects.only_visible_parts_with_assigned_stock_materials_are"
         ));
-        if report == CutReport::CuttingPlan {
-            ui.text_weak(tr!(
-                "projects.layouts_use_assigned_stock_dimensions_and_saw_kerf"
-            ));
-        }
     }
 
     pub(super) fn project_dialogs(&mut self, ctx: &egui::Context) {
@@ -817,7 +751,7 @@ impl BenchUpApp {
                     ui.text_heading(tr!("projects.workshop_labels"));
                     ui.text_weak(tr!("projects.create_one_label_per_piece_with_its_cutting"));
                 });
-                modal.body(|ui| self.cut_report_controls(ui, report, &mut selection));
+                modal.body(|ui| self.cut_report_controls(ui, &mut selection));
                 modal.footer(|ui| {
                     if ui.button(tr!("common.cancel")).clicked() { Some(false) }
                     else if primary_button(ui, tr!("projects.generate_pdf"), true).clicked() { Some(true) }

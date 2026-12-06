@@ -858,6 +858,8 @@
   "cutting_view.used_area_note": "Chi phí theo diện tích sử dụng được tính theo diện tích cắt ra từ mỗi tấm. Không tính phần thừa giữ lại để dùng sau.",
   "cutting_view.waste": "Hao hụt",
   "cutting_view.whole_sheets_amount": "Nguyên tấm ({currency})",
+  "estimate_stage.scope_selection": "Vùng chọn",
+  "estimate_stage.scope_whole": "Toàn bộ dự án",
   "desktop_files.missing_project_output_path": "Thiếu đường dẫn đầu ra của dự án BenchUp",
   "desktop_files.missing_sketchup_file_path": "Thiếu đường dẫn tệp SketchUp",
   "drawing_groups.the_drawing_could_not_be_grouped": "Không thể nhóm bản vẽ",

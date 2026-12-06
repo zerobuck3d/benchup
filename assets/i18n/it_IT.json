@@ -858,6 +858,8 @@
   "cutting_view.used_area_note": "L'area utilizzata calcola il prezzo di ogni pannello in base all'area ritagliata. I ritagli conservati per dopo non sono conteggiati.",
   "cutting_view.waste": "Scarto",
   "cutting_view.whole_sheets_amount": "Pannelli interi ({currency})",
+  "estimate_stage.scope_selection": "Selezione",
+  "estimate_stage.scope_whole": "Intero progetto",
   "desktop_files.missing_project_output_path": "Percorso di output del progetto BenchUp mancante",
   "desktop_files.missing_sketchup_file_path": "Percorso del file SketchUp mancante",
   "drawing_groups.the_drawing_could_not_be_grouped": "Impossibile raggruppare il disegno",

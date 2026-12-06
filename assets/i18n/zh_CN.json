@@ -858,6 +858,8 @@
   "cutting_view.used_area_note": "按用料面积计价时，每张板材按其实际裁下的面积计算。留作以后使用的余料不计入。",
   "cutting_view.waste": "损耗",
   "cutting_view.whole_sheets_amount": "整张板材（{currency}）",
+  "estimate_stage.scope_selection": "所选内容",
+  "estimate_stage.scope_whole": "整个项目",
   "desktop_files.missing_project_output_path": "缺少 BenchUp 项目输出路径",
   "desktop_files.missing_sketchup_file_path": "缺少 SketchUp 文件路径",
   "drawing_groups.the_drawing_could_not_be_grouped": "无法对绘图进行分组",

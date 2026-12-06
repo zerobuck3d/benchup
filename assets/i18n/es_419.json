@@ -858,6 +858,8 @@
   "cutting_view.used_area_note": "El costo por área utilizada se calcula según el área cortada de cada placa. No se incluyen los sobrantes guardados para después.",
   "cutting_view.waste": "Desperdicio",
   "cutting_view.whole_sheets_amount": "Placas completas ({currency})",
+  "estimate_stage.scope_selection": "Selección",
+  "estimate_stage.scope_whole": "Todo el proyecto",
   "desktop_files.missing_project_output_path": "Falta la ruta de salida del proyecto de BenchUp",
   "desktop_files.missing_sketchup_file_path": "Falta la ruta del archivo de SketchUp",
   "drawing_groups.the_drawing_could_not_be_grouped": "No se pudo agrupar el dibujo",

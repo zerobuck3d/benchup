@@ -5871,6 +5871,34 @@ fn inspector_section_styled<R>(
     })
 }
 
+/// A compact two-way choice between the whole project and the selection, shared by
+/// the stages that cover either. `hover` explains what the whole project and the
+/// selection cover, in that order. The selection is disabled when nothing is selected.
+pub(super) fn scope_control(ui: &mut egui::Ui, selection: &mut bool, can_select: bool, hover: [&str; 2]) {
+    let colors = Palette::for_ui(ui);
+    egui::Frame::new()
+        .stroke(Stroke::new(1., colors.border))
+        .corner_radius(6)
+        .inner_margin(2)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                for (value, label, hover, enabled) in [
+                    (false, tr!("estimate_stage.scope_whole"), hover[0], true),
+                    (true, tr!("estimate_stage.scope_selection"), hover[1], can_select),
+                ] {
+                    let response = ui
+                        .add_enabled(enabled, egui::Button::selectable(*selection == value, label).corner_radius(4))
+                        .on_hover_text(hover)
+                        .on_disabled_hover_text(hover);
+                    if response.clicked() {
+                        *selection = value;
+                    }
+                }
+            });
+        });
+}
+
 fn inspector_search<'a>(ui: &egui::Ui, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
     use egui::AtomExt as _;
 
