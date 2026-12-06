@@ -3,6 +3,7 @@ use crate::test_ui::ContextExt as _;
 use benchup_core::connections::{Connection, ConnectionOperation};
 use benchup_core::joinery::{JointKind, JointSettings};
 use eframe::App as _;
+use estimate_pricing::{Pricing, Rounding};
 
 fn blank(size: DVec3) -> Model {
     let mut model = Model::default();
@@ -362,4 +363,104 @@ fn the_estimate_pdf_from_the_stage_covers_the_stage_scope() {
     app.main_section = MainSection::Design;
     let json = serde_json::to_value(app.estimate_pdf_input(&ctx)).unwrap();
     assert_eq!(json["selected"], serde_json::json!([bench.shelf]));
+}
+
+fn priced(app: &mut BenchUpApp) {
+    app.estimate.pricing = Pricing {
+        hourly_rate: 60.,
+        markup_percent: 25.,
+        taxes: vec![estimate_pricing::Tax { name: "GST".into(), rate_percent: 10. }],
+        rounding: Rounding::To(10),
+    };
+}
+
+#[test]
+fn totals_show_each_step_from_cost_to_the_rounded_total() {
+    let (mut app, _) = bench();
+    priced(&mut app);
+    // 8 minutes of joinery at 60 an hour and one 30.00 board.
+    let breakdown = app.estimate_breakdown(&BTreeSet::new());
+    let quote = app.estimate_quote(&breakdown);
+    assert_eq!((quote.labour, quote.materials, quote.cost), (8., 30., 38.));
+    assert_eq!((quote.markup, quote.price), (9.5, 47.5));
+    assert_eq!(quote.taxes[0].amount, 4.75);
+    assert_eq!(quote.total, 50.);
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    for (label, value) in [
+        (tr!("estimate_pricing.cost"), "38.00"),
+        (&tr!("estimate_pricing.markup_line", percent = "25"), "9.50"),
+        (tr!("estimate_pricing.price_before_tax"), "47.50"),
+        ("GST (10 %)", "4.75"),
+        (tr!("estimate_pricing.rounding"), "-2.25"),
+        (tr!("cutting_view.total"), "50.00"),
+    ] {
+        assert!(find_text(&output, label).is_some(), "missing {label}");
+        assert!(find_text(&output, value).is_some(), "missing {value} for {label}");
+    }
+    // The joint row prices its own labour.
+    assert!(find_text(&output, "8.00").is_some());
+
+    // Currencies without decimals show whole amounts.
+    stage.app.general_settings.stock.currency = "JPY".into();
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, "50").is_some());
+    assert!(find_text(&output, "48").is_some(), "the price before tax");
+    assert!(!stage.app.project.modified);
+}
+
+#[test]
+fn without_a_tax_rate_there_is_no_tax_line() {
+    let (mut app, _) = bench();
+    priced(&mut app);
+    app.estimate.pricing.taxes[0].rate_percent = 0.;
+    app.estimate.pricing.rounding = Rounding::None;
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, "GST (0 %)").is_none());
+    assert!(find_text(&output, tr!("estimate_pricing.rounding")).is_none());
+    assert!(find_text(&output, tr!("estimate_pricing.without_tax")).is_some());
+    // 38.00 cost with a 25 % markup.
+    assert!(texts(&output, "47.50").len() >= 2, "price before tax and total");
+}
+
+#[test]
+fn pricing_edits_are_remembered_without_a_model_edit_and_older_data_has_no_tax() {
+    for old in ["{}", r#"{"estimate":{"selection":false}}"#] {
+        let old: sidebar::InspectorPreferences = serde_json::from_str(old).unwrap();
+        let ctx = egui::Context::default();
+        let mut storage = Storage::default();
+        eframe::set_value(&mut storage, sidebar::PREFERENCE_KEY, &old);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(restored.estimate.pricing, Pricing::default());
+        assert!(restored.estimate.pricing.quote(60., 10.).taxes.is_empty());
+    }
+
+    // Type a tax name in the stage: it is user text, kept as typed.
+    let (app, _) = bench();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let centre = centre_left(&stage.app);
+    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let hint = texts(&output, tr!("estimate_pricing.tax"))
+        .into_iter()
+        .find(|pos| pos.x > right && pos.x > centre)
+        .expect("the tax name field");
+    stage.click(hint, egui::Modifiers::NONE);
+    stage.frame(vec![egui::Event::Text("IVA".into())]);
+    stage.frame(vec![]);
+    assert_eq!(stage.app.estimate.pricing.taxes[0].name, "IVA");
+    assert_eq!(stage.app.estimate.pricing.taxes[0].rate_percent, 0.);
+    priced(&mut stage.app);
+    stage.frame(vec![]);
+
+    let mut storage = Storage::default();
+    stage.app.save_inspector_preferences(&mut storage);
+    assert!(!stage.app.project.modified);
+    assert!(stage.app.dirty_since.is_none());
+    assert!(stage.app.doc.history.undo_label().is_none());
+    let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+    restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+    assert_eq!(restored.estimate.pricing, stage.app.estimate.pricing);
 }

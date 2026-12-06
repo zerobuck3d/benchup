@@ -1301,6 +1301,7 @@ impl BenchUpApp {
         self.router_rates = preferences.router_rates;
         self.router_rates.sanitize();
         self.estimate = preferences.estimate.clone();
+        self.estimate.pricing.sanitize();
         self.finish_product_filters = preferences.finish_product_filters.clone();
         self.stock_material_filter = preferences.stock_material_filter.clone();
         self.wood_type_filters = preferences.wood_type_filters.clone();

@@ -84,6 +84,8 @@ mod construction_guides;
 mod dimension_overlay;
 #[path = "drawing_inference.rs"]
 mod drawing_inference;
+#[path = "estimate_pricing.rs"]
+mod estimate_pricing;
 #[path = "estimate_stage.rs"]
 mod estimate_stage;
 #[path = "entity_gizmo.rs"]
