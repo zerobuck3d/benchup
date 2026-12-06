@@ -547,6 +547,8 @@ pub struct BenchUpApp {
     estimate_cache: time_estimates::EstimateCache,
     inspector_order: [sidebar::InspectorSection; sidebar::InspectorSection::COUNT],
     inspector_layout: sidebar::InspectorLayout,
+    /// The Cut list stage's sidebars, docked like Design's but laid out separately.
+    cut_list_sidebar: sidebar::SidebarLayout<cut_list_stage::CutListSection>,
     component_filter: String,
     new_tag_name: String,
     tag_rename: Option<(u64, String)>,
@@ -755,6 +757,7 @@ impl BenchUpApp {
             estimate_cache: Default::default(),
             inspector_order: sidebar::InspectorSection::ALL,
             inspector_layout: sidebar::InspectorLayout::default(),
+            cut_list_sidebar: Default::default(),
             component_filter: String::new(),
             new_tag_name: String::new(),
             tag_rename: None,

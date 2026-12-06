@@ -1,16 +1,81 @@
 //! The Cut list stage: the parts on the left, the cut table and stock sheets in the
-//! centre, and the stock to buy, summary, layout options and exports on the right.
+//! centre, and the stock to buy, the summary with the exports, and the layout options
+//! on the right.
 //! Clicking a part, row or piece selects it in the model, and the model selection is
 //! highlighted here.
+//!
+//! The side panels use the same docking as Design's sidebars, with their own sections
+//! and saved layout, so sections can be reordered, collapsed, moved between sides and
+//! split into areas.
 use super::*;
 use benchup_core::tr;
 use crate::cutting_plan::{CutReport, CutView};
-use cutting_view::{ListView, Pick};
+use cutting_view::{ListView, Pick, Totals};
+use sidebar::{DockSection, InspectorSide, SectionContents};
 
 const CENTRE_MIN_WIDTH: f32 = 360.;
 const PARTS_SCROLL: &str = "cut_list/parts";
-const SUMMARY_SCROLL: &str = "cut_list/summary";
 const TABLE_SCROLL: &str = "cut_list/table";
+
+/// The sections of the Cut list stage's sidebars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CutListSection {
+    Parts,
+    Stock,
+    Summary,
+    Layout,
+}
+
+impl DockSection for CutListSection {
+    // Keep new sections at the end so older saved layouts only gain them.
+    const SECTIONS: &'static [Self] = &[Self::Parts, Self::Stock, Self::Summary, Self::Layout];
+    const ID_SALT: &'static str = "cut_list";
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Parts => "cut_list_parts",
+            Self::Stock => "cut_list_stock",
+            Self::Summary => "cut_list_summary",
+            Self::Layout => "cut_list_layout",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Parts => tr!("cutting_view.parts"),
+            Self::Stock => tr!("cutting_view.stock_to_buy"),
+            Self::Summary => tr!("cutting_view.summary"),
+            Self::Layout => tr!("cutting_view.layout_options"),
+        }
+    }
+
+    fn default_open(self) -> bool {
+        true
+    }
+
+    fn default_side(self) -> InspectorSide {
+        match self {
+            Self::Parts => InspectorSide::Left,
+            Self::Stock | Self::Summary | Self::Layout => InspectorSide::Right,
+        }
+    }
+
+    fn scroll_key(side: InspectorSide) -> &'static str {
+        match side {
+            InspectorSide::Left => "cut_list/left",
+            InspectorSide::Right => "cut_list/right",
+        }
+    }
+
+    fn flush_body(self) -> bool {
+        self == Self::Parts
+    }
+}
 
 /// Where a click in the stage came from. The panel that was clicked stays where it
 /// is; the others scroll to the new selection.
@@ -34,12 +99,101 @@ pub(crate) struct State {
 }
 
 /// Side panel widths shared with the Design sidebars, so both stages keep one layout.
-fn side_widths(available: f32, left: f32, right: f32) -> [f32; 2] {
+/// `None` stands for a side without sections, which shrinks to a strip that still
+/// accepts dropped sections.
+fn side_widths(available: f32, left: Option<f32>, right: Option<f32>) -> [f32; 2] {
     let budget = (available - CENTRE_MIN_WIDTH).max(0.);
-    let minimum = MIN_INSPECTOR_WIDTH.min(budget / 2.);
-    let left = left.clamp(minimum, (budget - minimum).max(minimum));
-    let right = right.clamp(minimum, (budget - left).max(minimum));
-    [left, right]
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            let minimum = MIN_INSPECTOR_WIDTH.min(budget / 2.);
+            let left = left.clamp(minimum, (budget - minimum).max(minimum));
+            let right = right.clamp(minimum, (budget - left).max(minimum));
+            [left, right]
+        }
+        (Some(width), None) | (None, Some(width)) => {
+            let budget = (budget - EMPTY_INSPECTOR_WIDTH).max(0.);
+            let width = width.clamp(MIN_INSPECTOR_WIDTH.min(budget), budget);
+            if left.is_some() {
+                [width, EMPTY_INSPECTOR_WIDTH]
+            } else {
+                [EMPTY_INSPECTOR_WIDTH, width]
+            }
+        }
+        (None, None) => [EMPTY_INSPECTOR_WIDTH; 2],
+    }
+}
+
+/// Draws the Cut list sections for one frame and collects what they ask for.
+struct Sections<'a> {
+    app: &'a mut BenchUpApp,
+    view: Option<&'a CutView>,
+    totals: Option<&'a Totals>,
+    highlighted: &'a BTreeSet<u64>,
+    reveal_parts: bool,
+    selection: &'a mut bool,
+    pick: Option<Pick>,
+    labels: bool,
+    pdf: bool,
+}
+
+impl SectionContents<CutListSection> for Sections<'_> {
+    fn section_contents(&mut self, ui: &mut egui::Ui, section: CutListSection, fill_pane: bool) {
+        let currency = self.app.general_settings.stock.currency.clone();
+        match section {
+            CutListSection::Parts => {
+                let pick =
+                    self.app.cut_list_parts(ui, self.view, self.highlighted, self.reveal_parts, fill_pane);
+                self.pick = self.pick.take().or(pick);
+            }
+            CutListSection::Stock => {
+                if let (Some(view), Some(totals)) = (self.view, self.totals) {
+                    cutting_view::stock_to_buy(ui, view, totals, &currency);
+                }
+            }
+            CutListSection::Summary => {
+                if let Some(totals) = self.totals {
+                    let used_cost = self.app.project.cutting_plan_used_area_cost;
+                    cutting_view::summary(ui, totals, &currency, used_cost);
+                    ui.add_space(8.);
+                }
+                // The exports follow the totals they report, wherever the section is docked.
+                let (labels, pdf) = self.export_buttons(ui);
+                self.labels |= labels;
+                self.pdf |= pdf;
+            }
+            CutListSection::Layout => {
+                self.app.cut_report_controls(ui, CutReport::CuttingPlan, self.selection);
+            }
+        }
+    }
+}
+
+impl Sections<'_> {
+    fn export_buttons(&self, ui: &mut egui::Ui) -> (bool, bool) {
+        let enabled = !self.app.project.blocked();
+        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
+        ui.horizontal(|ui| {
+            let labels = ui
+                .add_enabled(
+                    enabled,
+                    egui::Button::new(tr!("projects.workshop_labels")).min_size(egui::vec2(width, 0.)),
+                )
+                .clicked();
+            let pdf = ui
+                .scope(|ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().button_padding.x = 0.;
+                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
+                        primary_button(ui, tr!("projects.generate_pdf"), enabled && self.view.is_some())
+                    })
+                    .inner
+                })
+                .inner
+                .clicked();
+            (labels, pdf)
+        })
+        .inner
+    }
 }
 
 impl BenchUpApp {
@@ -57,6 +211,10 @@ impl BenchUpApp {
         let result = cache.view(&ctx, revision, &model, &scope, layout);
         let view = cutting_view::finished(result);
         let highlighted = view.as_ref().map(|view| self.selected_cut_parts(view)).unwrap_or_default();
+        let totals = view
+            .as_ref()
+            .ok()
+            .map(|view| cutting_view::totals(view, &self.general_settings.stock));
         // A new selection scrolls into view, except in the panel where it was clicked.
         let origin = self.project.cut_list.origin.take();
         let changed = self.project.cut_list.highlighted.as_ref() != Some(&highlighted);
@@ -69,29 +227,63 @@ impl BenchUpApp {
         let (reveal_parts, reveal_table) =
             (self.project.cut_list.reveal_parts, self.project.cut_list.reveal_table);
 
-        let [left_width, right_width] =
-            side_widths(ui.available_width(), self.left_inspector_width, self.inspector_width);
-        let mut picks = Vec::new();
+        // The sidebars borrow the app while they draw the sections.
+        let mut sidebar = std::mem::take(&mut self.cut_list_sidebar);
+        sidebar.ensure_restored();
+        sidebar.begin(ui);
+        let shown = |side, width| (!sidebar.is_empty(side)).then_some(width);
+        let [left_width, right_width] = side_widths(
+            ui.available_width(),
+            shown(InspectorSide::Left, self.left_inspector_width),
+            shown(InspectorSide::Right, self.inspector_width),
+        );
         let fill = Palette::sidebar_fill(ui);
-        let left = egui::Panel::left("cut_list_left")
-            .exact_size(left_width)
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(egui::Frame::new().fill(fill))
-            .show(ui, |ui| {
-                let pick = self.cut_list_parts(ui, view.as_ref().ok().copied(), &highlighted, reveal_parts);
-                picks.push(pick.map(|pick| (Panel::Parts, pick)));
-            });
-        let right = egui::Panel::right("cut_list_right")
-            .exact_size(right_width)
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(egui::Frame::new().fill(fill))
-            .show(ui, |ui| self.cut_list_summary(ui, view.as_ref().ok().copied(), &mut selection));
+        let mut sections = Sections {
+            app: self,
+            view: view.as_ref().ok().copied(),
+            totals: totals.as_ref(),
+            highlighted: &highlighted,
+            reveal_parts,
+            selection: &mut selection,
+            pick: None,
+            labels: false,
+            pdf: false,
+        };
+        let mut panels = Vec::new();
+        for (side, panel, width) in [
+            (InspectorSide::Left, egui::Panel::left("cut_list_left"), left_width),
+            (InspectorSide::Right, egui::Panel::right("cut_list_right"), right_width),
+        ] {
+            let panel = panel
+                .exact_size(width)
+                .resizable(false)
+                .show_separator_line(true)
+                .frame(egui::Frame::new().fill(fill))
+                .show(ui, |ui| {
+                    ui.spacing_mut().scroll.bar_outer_margin = 0.;
+                    sidebar.show_side(ui, side, &mut sections);
+                });
+            panels.push((side, panel.response.rect));
+        }
+        sidebar.finish(ui, &mut sections);
+        let Sections { pick, labels, pdf, .. } = sections;
         let maximum = (ui.available_width() + left_width + right_width - CENTRE_MIN_WIDTH)
             .clamp(MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
-        resize_edge(ui, left.response.rect.right(), left.response.rect, 1., &mut self.left_inspector_width, maximum);
-        resize_edge(ui, right.response.rect.left(), right.response.rect, -1., &mut self.inspector_width, maximum);
+        for (side, rect) in panels {
+            if sidebar.is_empty(side) {
+                continue;
+            }
+            match side {
+                InspectorSide::Left => {
+                    resize_edge(ui, rect.right(), rect, 1., &mut self.left_inspector_width, maximum);
+                }
+                InspectorSide::Right => {
+                    resize_edge(ui, rect.left(), rect, -1., &mut self.inspector_width, maximum);
+                }
+            }
+        }
+        self.cut_list_sidebar = sidebar;
+        let mut picks = vec![pick.map(|pick| (Panel::Parts, pick))];
 
         let colors = Palette::for_ui(ui);
         let background = if ui.visuals().dark_mode { colors.canvas } else { colors.surface };
@@ -128,6 +320,12 @@ impl BenchUpApp {
             });
         self.project.cut_view = cache;
 
+        if labels {
+            self.prepare_cut_report(CutReport::WorkshopLabels);
+        }
+        if pdf {
+            self.export_cut_report(&ctx, CutReport::CuttingPlan, selection);
+        }
         if selection != selection_before {
             self.project.cutting_plan_selection_preference = Some(selection);
             // A new scope choice starts from the current selection.
@@ -139,109 +337,37 @@ impl BenchUpApp {
         }
     }
 
+    /// The parts list. Alone in its area it fills the area; beside other sections it
+    /// keeps a bounded height and scrolls on its own, like the Outliner.
     fn cut_list_parts(
         &mut self,
         ui: &mut egui::Ui,
         view: Option<&CutView>,
         highlighted: &BTreeSet<u64>,
         reveal: bool,
+        fill_pane: bool,
     ) -> Option<Pick> {
-        let pieces: usize = view.map_or(0, |view| {
-            view.sections.iter().flat_map(|section| &section.rows).map(|row| row.quantity).sum()
-        });
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.text_strong(tr!("cutting_view.parts"));
-                ui.text_weak(pieces.to_string());
-            });
-        });
         let view = view?;
+        let height = if fill_pane {
+            ui.available_height()
+        } else {
+            (ui.clip_rect().bottom() - ui.cursor().min.y).clamp(60., 480.)
+        };
         let area = sidebar::restored_scroll_area(
             ui,
             PARTS_SCROLL,
             egui::ScrollArea::vertical()
                 .id_salt(PARTS_SCROLL)
-                .auto_shrink([false, false]),
+                .max_height(height)
+                .auto_shrink([false, !fill_pane]),
         );
         let last = self.project.cut_list.parts;
-        let (pick, shown, in_view) = egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(4, 0))
-            .show(ui, |ui| {
-                cutting_view::parts_list(ui, area, view, highlighted, reveal.then_some(last))
-            })
-            .inner;
+        let (pick, shown, in_view) =
+            cutting_view::parts_list(ui, area, view, highlighted, reveal.then_some(last));
         self.project.cut_list.parts = shown;
         self.project.cut_list.reveal_parts &= !in_view;
         sidebar::remember_scroll(ui.ctx(), PARTS_SCROLL, egui::vec2(0., shown.offset));
         pick
-    }
-
-    fn cut_list_summary(&mut self, ui: &mut egui::Ui, view: Option<&CutView>, selection: &mut bool) {
-        let ctx = ui.ctx().clone();
-        let actions = egui::Panel::bottom("cut_list_actions")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
-            .show_separator_line(true)
-            .show(ui, |ui| {
-                let enabled = !self.project.blocked();
-                let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-                ui.horizontal(|ui| {
-                    let labels = ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::new(tr!("projects.workshop_labels"))
-                                .min_size(egui::vec2(width, 0.)),
-                        )
-                        .clicked();
-                    let pdf = ui
-                        .scope(|ui| {
-                            ui.set_width(width);
-                            ui.spacing_mut().button_padding.x = 0.;
-                            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                                primary_button(ui, tr!("projects.generate_pdf"), enabled && view.is_some())
-                            })
-                            .inner
-                        })
-                        .inner
-                        .clicked();
-                    (labels, pdf)
-                })
-                .inner
-            })
-            .inner;
-        let area = sidebar::restored_scroll_area(
-            ui,
-            SUMMARY_SCROLL,
-            egui::ScrollArea::vertical()
-                .id_salt(SUMMARY_SCROLL)
-                .auto_shrink([false, false]),
-        );
-        let output = area.show(ui, |ui| {
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if let Some(view) = view {
-                    let currency = self.general_settings.stock.currency.clone();
-                    let totals = cutting_view::totals(view, &self.general_settings.stock);
-                    sidebar::inspector_section(ui, tr!("cutting_view.stock_to_buy"), "cut_list_stock", true, |ui| {
-                        cutting_view::stock_to_buy(ui, view, &totals, &currency);
-                    });
-                    let used_cost = self.project.cutting_plan_used_area_cost;
-                    sidebar::inspector_section(ui, tr!("cutting_view.summary"), "cut_list_summary", true, |ui| {
-                        cutting_view::summary(ui, &totals, &currency, used_cost);
-                    });
-                }
-                sidebar::inspector_section(ui, tr!("cutting_view.layout_options"), "cut_list_layout", true, |ui| {
-                    self.cut_report_controls(ui, CutReport::CuttingPlan, selection);
-                });
-            });
-        });
-        sidebar::remember_scroll(&ctx, SUMMARY_SCROLL, output.state.clamped_offset());
-        let (labels, pdf) = actions;
-        if labels {
-            self.prepare_cut_report(CutReport::WorkshopLabels);
-        }
-        if pdf {
-            self.export_cut_report(&ctx, CutReport::CuttingPlan, *selection);
-        }
     }
 
     /// Cut list objects that are selected, directly, through an enclosing group, or

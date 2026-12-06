@@ -50,6 +50,8 @@ pub(in super::super) trait DockSection:
     fn key(self) -> &'static str;
     fn title(self) -> &'static str;
     fn default_open(self) -> bool;
+    /// Where the section starts, and where it is added to older saved layouts.
+    fn default_side(self) -> InspectorSide;
     /// The saved scroll position key of a sidebar's first area.
     fn scroll_key(side: InspectorSide) -> &'static str;
     /// Whether the header has a "Section actions" menu, see [`SectionContents::section_menu`].
@@ -90,6 +92,24 @@ pub(super) enum DockLayout<S> {
         first: Box<Self>,
         second: Box<Self>,
     },
+}
+
+/// The saved layout of a stage's two sidebars. Older preferences without it, or
+/// without one side, restore the stage's default layout.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, bound(deserialize = "S: serde::Deserialize<'de>"))]
+pub(in super::super) struct SidebarDocking<S> {
+    left: Option<DockLayout<S>>,
+    right: Option<DockLayout<S>>,
+}
+
+impl<S> Default for SidebarDocking<S> {
+    fn default() -> Self {
+        Self {
+            left: None,
+            right: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -530,6 +550,52 @@ impl InspectorLayout {
 }
 
 impl<S: DockSection> SidebarLayout<S> {
+    /// Restores a stage's saved sidebars. Sections missing from older or partial
+    /// data are appended to their default side; invalid data restores the defaults.
+    pub(in super::super) fn restore_stage(saved: &SidebarDocking<S>) -> Self {
+        let empty = || DockLayout::stack(&[]);
+        let mut left = saved.left.clone().unwrap_or_else(empty);
+        let mut right = saved.right.clone().unwrap_or_else(empty);
+        let mut present = Vec::new();
+        if !left.valid(0, &mut BTreeSet::new(), &mut present)
+            || !right.valid(0, &mut BTreeSet::new(), &mut present)
+        {
+            (left, right, present) = (empty(), empty(), Vec::new());
+        }
+        for (side, dock) in [(InspectorSide::Left, &mut left), (InspectorSide::Right, &mut right)] {
+            let missing: Vec<_> = S::SECTIONS
+                .iter()
+                .copied()
+                .filter(|s| s.default_side() == side && !present.contains(s))
+                .collect();
+            dock.append(&missing);
+        }
+        Self {
+            dock: Some(right),
+            left_dock: Some(left),
+            ..Default::default()
+        }
+    }
+
+    /// Restores the default layout the first time a stage shows its sidebars.
+    pub(in super::super) fn ensure_restored(&mut self) {
+        if self.dock.is_none() || self.left_dock.is_none() {
+            *self = Self::restore_stage(&SidebarDocking::default());
+        }
+    }
+
+    /// The layout to save in the preferences, including the default layout of a
+    /// stage that has not been shown yet.
+    pub(in super::super) fn saved(&self) -> SidebarDocking<S> {
+        match (&self.left_dock, &self.dock) {
+            (Some(left), Some(right)) => SidebarDocking {
+                left: Some(left.clone()),
+                right: Some(right.clone()),
+            },
+            _ => Self::restore_stage(&SidebarDocking::default()).saved(),
+        }
+    }
+
     fn dock_mut(&mut self, side: InspectorSide) -> &mut DockLayout<S> {
         match side {
             InspectorSide::Left => self.left_dock.as_mut(),
@@ -553,6 +619,29 @@ impl<S: DockSection> SidebarLayout<S> {
             dock.sections(&mut order);
         }
         order
+    }
+
+    /// The sections of each area of a sidebar, in reading order.
+    #[cfg(test)]
+    pub(in super::super) fn areas(&self, side: InspectorSide) -> Vec<Vec<S>> {
+        fn visit<S: Copy>(dock: &DockLayout<S>, areas: &mut Vec<Vec<S>>) {
+            match dock {
+                DockLayout::Stack { sections, .. } => areas.push(sections.clone()),
+                DockLayout::Split { first, second, .. } => {
+                    visit(first, areas);
+                    visit(second, areas);
+                }
+            }
+        }
+        let mut areas = Vec::new();
+        let dock = match side {
+            InspectorSide::Left => &self.left_dock,
+            InspectorSide::Right => &self.dock,
+        };
+        if let Some(dock) = dock {
+            visit(dock, &mut areas);
+        }
+        areas
     }
 
     fn height(&self, section: S) -> f32 {
@@ -993,6 +1082,14 @@ impl DockSection for InspectorSection {
 
     fn default_open(self) -> bool {
         InspectorSection::default_open(self)
+    }
+
+    fn default_side(self) -> InspectorSide {
+        if self == Self::Outliner {
+            InspectorSide::Left
+        } else {
+            InspectorSide::Right
+        }
     }
 
     fn scroll_key(side: InspectorSide) -> &'static str {
@@ -1913,4 +2010,178 @@ mod tests {
         assert!(app.dirty_since.is_none());
     }
 
+    mod stage_layouts {
+        use super::*;
+        use crate::app::cut_list_stage::CutListSection::{self, Layout, Parts, Stock, Summary};
+
+        type CutListLayout = SidebarLayout<CutListSection>;
+
+        fn stack(id: u64, sections: &[CutListSection]) -> DockLayout<CutListSection> {
+            DockLayout::Stack {
+                id,
+                sections: sections.to_vec(),
+            }
+        }
+
+        fn areas(layout: &CutListLayout) -> [Vec<Vec<CutListSection>>; 2] {
+            [
+                layout.areas(InspectorSide::Left),
+                layout.areas(InspectorSide::Right),
+            ]
+        }
+
+        fn restored(storage: &Storage) -> BenchUpApp {
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&egui::Context::default(), Some(storage));
+            app
+        }
+
+        #[test]
+        fn cut_list_defaults_and_older_partial_or_invalid_layouts() {
+            let defaults = areas(&CutListLayout::restore_stage(&SidebarDocking::default()));
+            assert_eq!(defaults, [vec![vec![Parts]], vec![vec![Stock, Summary, Layout]]]);
+            // Older preferences have no stage layout at all.
+            let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
+            assert_eq!(old.cut_list_sidebar, SidebarDocking::default());
+            let app = BenchUpApp::with_document(Document::default(), None, true);
+            assert_eq!(areas(&CutListLayout::restore_stage(&app.cut_list_sidebar.saved())), defaults);
+
+            // Sections missing from a saved layout join their default side without
+            // changing the saved areas.
+            let saved = SidebarDocking {
+                left: None,
+                right: Some(DockLayout::Split {
+                    id: 3,
+                    horizontal: false,
+                    ratio: 0.4,
+                    first: Box::new(stack(0, &[Summary])),
+                    second: Box::new(stack(2, &[Stock])),
+                }),
+            };
+            let layout = CutListLayout::restore_stage(&saved);
+            assert_eq!(areas(&layout), [vec![vec![Parts]], vec![vec![Summary], vec![Stock, Layout]]]);
+            let Some(DockLayout::Split { ratio, .. }) = layout.dock else {
+                panic!("the saved split survives");
+            };
+            assert_eq!(ratio, 0.4);
+
+            for invalid in [
+                SidebarDocking {
+                    left: Some(stack(0, &[Parts, Summary])),
+                    right: Some(stack(0, &[Stock, Summary, Layout])),
+                },
+                SidebarDocking {
+                    left: Some(stack(0, &[Parts])),
+                    right: Some(DockLayout::Split {
+                        id: 3,
+                        horizontal: true,
+                        ratio: f32::NAN,
+                        first: Box::new(stack(1, &[Stock])),
+                        second: Box::new(stack(2, &[Summary, Layout])),
+                    }),
+                },
+            ] {
+                assert_eq!(areas(&CutListLayout::restore_stage(&invalid)), defaults);
+            }
+        }
+
+        #[test]
+        fn preferences_saved_before_stage_layouts_keep_design_and_default_the_cut_list() {
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, None);
+            let dock = app.inspector_layout.dock.as_mut().unwrap();
+            dock.dock(InspectorSection::Components, 0, Side::Right, 0);
+            app.inspector_order = app.inspector_layout.order();
+            let mut storage = Storage::default();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), true);
+
+            // Remove the Cut list layout, as versions before it saved the preferences.
+            let raw = storage.values[PREFERENCE_KEY].clone();
+            let start = raw.find("cut_list_sidebar:").expect("saved cut list layout");
+            let open = start + raw[start..].find('(').unwrap();
+            let mut depth = 0;
+            let mut end = open;
+            for (offset, character) in raw[open..].char_indices() {
+                match character {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + offset + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let older = format!("{}{}", &raw[..start], raw[end..].trim_start_matches(','));
+            assert!(!older.contains("cut_list_sidebar"));
+            storage.values.insert(PREFERENCE_KEY.into(), older);
+
+            let restored = restored(&storage);
+            assert_eq!(restored.inspector_layout.dock, app.inspector_layout.dock);
+            assert_eq!(restored.inspector_layout.left_dock, app.inspector_layout.left_dock);
+            assert_eq!(restored.inspector_order, app.inspector_order);
+            assert_eq!(
+                areas(&restored.cut_list_sidebar),
+                [vec![vec![Parts]], vec![vec![Stock, Summary, Layout]]]
+            );
+        }
+
+        #[test]
+        fn design_and_cut_list_layouts_save_and_restore_independently() {
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, None);
+            let model = app.doc.model.clone();
+            let mut storage = Storage::default();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let design = (
+                app.inspector_layout.dock.clone(),
+                app.inspector_layout.left_dock.clone(),
+                app.inspector_order,
+            );
+
+            // Split Summary into its own area and move Layout under Parts.
+            let cut_list = &mut app.cut_list_sidebar;
+            assert!(cut_list.dock.as_mut().unwrap().dock(Summary, 0, Side::Bottom, 0));
+            cut_list.dock_section(
+                Layout,
+                InspectorSide::Left,
+                DropTarget {
+                    pane: 0,
+                    side: Side::Center,
+                    index: 1,
+                    preview: Rect::NOTHING,
+                },
+            );
+            let flushes = storage.flushes;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushes > flushes, "the layout saves without a model edit");
+            assert!(!app.project.modified && app.dirty_since.is_none());
+            assert_eq!(app.doc.model, model);
+            let cut_list = app.cut_list_sidebar.saved();
+
+            let restored_app = restored(&storage);
+            assert_eq!(restored_app.cut_list_sidebar.saved(), cut_list);
+            assert_eq!(
+                areas(&restored_app.cut_list_sidebar),
+                [vec![vec![Parts, Layout]], vec![vec![Stock], vec![Summary]]]
+            );
+            assert_eq!(restored_app.inspector_layout.dock, design.0);
+            assert_eq!(restored_app.inspector_layout.left_dock, design.1);
+            assert_eq!(restored_app.inspector_order, design.2);
+
+            // A Design change leaves the Cut list layout as it was.
+            let dock = app.inspector_layout.dock.as_mut().unwrap();
+            dock.dock(InspectorSection::Components, 0, Side::Right, 0);
+            app.inspector_order = app.inspector_layout.order();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let restored_app = restored(&storage);
+            assert_eq!(restored_app.inspector_layout.dock, app.inspector_layout.dock);
+            assert_ne!(restored_app.inspector_layout.dock, design.0);
+            assert_eq!(restored_app.cut_list_sidebar.saved(), cut_list);
+        }
+    }
 }

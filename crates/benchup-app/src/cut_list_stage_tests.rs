@@ -183,13 +183,18 @@ fn rows_are_highlighted_for_selected_parts_groups_and_faces() {
 
 #[test]
 fn side_panels_keep_room_for_the_cut_table() {
-    assert_eq!(side_widths(1440., 300., 320.), [300., 320.]);
-    let [left, right] = side_widths(1000., 600., 600.);
+    assert_eq!(side_widths(1440., Some(300.), Some(320.)), [300., 320.]);
+    let [left, right] = side_widths(1000., Some(600.), Some(600.));
     assert!(left + right <= 1000. - CENTRE_MIN_WIDTH + 0.5, "{left} {right}");
     assert!(left >= MIN_INSPECTOR_WIDTH && right >= MIN_INSPECTOR_WIDTH);
-    let [left, right] = side_widths(600., 300., 300.);
+    let [left, right] = side_widths(600., Some(300.), Some(300.));
     assert_eq!(left, right);
     assert!(left + right <= 600. - CENTRE_MIN_WIDTH + 0.5);
+    // A side without sections shrinks to a strip, like Design's empty sidebars.
+    assert_eq!(side_widths(1440., None, Some(320.)), [EMPTY_INSPECTOR_WIDTH, 320.]);
+    let [left, right] = side_widths(800., Some(900.), None);
+    assert_eq!(right, EMPTY_INSPECTOR_WIDTH);
+    assert!(left + right <= 800. - CENTRE_MIN_WIDTH + 0.5, "{left} {right}");
 }
 
 #[derive(Default)]
@@ -257,6 +262,33 @@ impl Stage {
             .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
         output.textures_delta.clear();
         output
+    }
+
+    /// The preferences the stage saved at the end of its last frame. The app saves them
+    /// immediately to its storage; test frames have none, so write them here.
+    fn saved_preferences(&mut self) -> Storage {
+        let mut storage = Storage::default();
+        self.app.save_inspector_preferences(&mut storage);
+        let mut current = Storage::default();
+        let ctx = self.ctx.clone();
+        self.app.persist_inspector_changes(&ctx, Some(&mut current), false);
+        assert!(current.0.is_empty(), "the last frame already recorded every change");
+        storage
+    }
+
+    /// Presses at `from`, moves to `to` and releases there, as when dragging a section.
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(from), button(from, true)]);
+        self.frame(vec![egui::Event::PointerMoved(to)]);
+        self.frame(vec![]);
+        self.frame(vec![button(to, false)]);
+        self.frame(vec![]);
     }
 
     fn click(&mut self, pos: Pos2, modifiers: egui::Modifiers) -> egui::FullOutput {
@@ -380,9 +412,7 @@ fn collapsed_stage_sections_are_remembered_without_a_model_edit() {
     let output = stage.frame(vec![]);
     assert!(find_text(&output, pieces).is_none(), "Summary collapses");
 
-    let mut storage = Storage::default();
-    let ctx = stage.ctx.clone();
-    stage.app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+    let storage = stage.saved_preferences();
     assert!(!stage.app.project.modified);
 
     let ctx = egui::Context::default();
@@ -421,7 +451,7 @@ fn a_selection_out_of_view_scrolls_into_the_parts_list_and_the_table() {
         stage.frame(vec![]);
     }
     let output = stage.frame(vec![]);
-    let [left_width, _] = side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width);
+    let [left_width, _] = side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
     let visible = |pos: &Pos2| pos.y > 0. && pos.y < 900.;
     let shown = texts(&output, "Board 9");
     assert!(
@@ -464,7 +494,7 @@ fn the_cut_table_has_one_right_aligned_column_per_dimension() {
     let (app, _) = many_boards(3);
     let mut stage = Stage::new(app);
     let output = stage.frame(vec![]);
-    let [left, right] = side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width);
+    let [left, right] = side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
     let (min_x, max_x) = (left, 1440. - right);
     // Board 1 is 210 × 100 × 20 mm; long lengths stay in millimetres too.
     let columns = [
@@ -486,4 +516,65 @@ fn the_cut_table_has_one_right_aligned_column_per_dimension() {
         assert!(header_edge > previous, "{header} comes after the previous column");
         previous = header_edge;
     }
+}
+
+/// The header of `section` in the left or the right sidebar.
+fn header(stage: &Stage, output: &egui::FullOutput, section: CutListSection, left: bool) -> Pos2 {
+    let [left_width, right_width] =
+        side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
+    texts(output, section.title())
+        .into_iter()
+        .find(|pos| if left { pos.x < left_width } else { pos.x > 1440. - right_width })
+        .unwrap_or_else(|| panic!("{section:?} is not in the {} sidebar", if left { "left" } else { "right" }))
+}
+
+#[test]
+fn cut_list_sections_dock_like_design_and_their_layout_is_remembered() {
+    use CutListSection::{Layout, Parts, Stock, Summary};
+    let (app, _) = app_with_bench();
+    let mut stage = Stage::new(app);
+    let areas = |stage: &Stage| {
+        [InspectorSide::Left, InspectorSide::Right].map(|side| stage.app.cut_list_sidebar.areas(side))
+    };
+    // Parts on the left; Stock to buy, Summary and Layout on the right, in that order.
+    assert_eq!(areas(&stage), [vec![vec![Parts]], vec![vec![Stock, Summary, Layout]]]);
+    let output = stage.frame(vec![]);
+    header(&stage, &output, Parts, true);
+    let [stock, summary, layout] = [Stock, Summary, Layout].map(|section| header(&stage, &output, section, false));
+    assert!(stock.y < summary.y && summary.y < layout.y, "{stock:?} {summary:?} {layout:?}");
+
+    // Drag Summary above Stock to buy.
+    stage.drag(summary, stock);
+    assert_eq!(areas(&stage), [vec![vec![Parts]], vec![vec![Summary, Stock, Layout]]]);
+
+    // Drag Layout to the other sidebar, under Parts.
+    let output = stage.frame(vec![]);
+    let [left_width, right_width] =
+        side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
+    let layout = header(&stage, &output, Layout, false);
+    stage.drag(layout, egui::pos2(left_width / 2., 860.));
+    assert_eq!(areas(&stage), [vec![vec![Parts, Layout]], vec![vec![Summary, Stock]]]);
+
+    // Drop Stock to buy on the bottom edge of the right sidebar to split it into a new area.
+    let output = stage.frame(vec![]);
+    let stock = header(&stage, &output, Stock, false);
+    stage.drag(stock, egui::pos2(1440. - right_width / 2., 895.));
+    assert_eq!(areas(&stage), [vec![vec![Parts, Layout]], vec![vec![Summary], vec![Stock]]]);
+    assert!(!stage.app.project.modified);
+    assert!(stage.app.doc.history.undo_label().is_none());
+
+    // The layout saves without a model edit and comes back after a restart.
+    let storage = stage.saved_preferences();
+    assert!(!stage.app.project.modified);
+    let ctx = egui::Context::default();
+    apply(&ctx);
+    ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
+    let (mut restored, _) = app_with_bench();
+    restored.restore_inspector_preferences(&ctx, Some(&storage));
+    let mut restored = Stage::with_context(ctx, restored);
+    assert_eq!(areas(&restored), [vec![vec![Parts, Layout]], vec![vec![Summary], vec![Stock]]]);
+    let output = restored.frame(vec![]);
+    let parts = header(&restored, &output, Parts, true);
+    assert!(parts.y < header(&restored, &output, Layout, true).y);
+    assert!(header(&restored, &output, Summary, false).y < header(&restored, &output, Stock, false).y);
 }
