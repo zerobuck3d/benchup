@@ -4223,6 +4223,8 @@ mod tests {
         let mut model = Model::default();
         let edge = model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
         let group = model.make_object(&std::collections::BTreeSet::from([edge]), false, "Group").unwrap();
+        // Grouping re-creates the selected geometry inside the new object.
+        let edge = *model.objects[&group].entities.iter().find(|id| model.edges.contains_key(id)).unwrap();
         assert!(model.enter_object(group));
         let mut faces = FaceCache::default(); faces.update(&model);
         let mut entities = EntityCache::default(); entities.update(&model);
@@ -6383,9 +6385,10 @@ mod tests {
 
     #[test]
     fn indexed_strokes_preserve_coverage_with_compact_vertices() {
-        assert_eq!(std::mem::size_of::<Vertex>(), 28);
+        assert_eq!(std::mem::size_of::<Vertex>(), 32);
         assert_eq!(std::mem::offset_of!(Vertex, shadow_color), 20);
         assert_eq!(std::mem::offset_of!(Vertex, dash_phase), 24);
+        assert_eq!(std::mem::offset_of!(Vertex, effect), 28);
         assert_eq!(std::mem::offset_of!(Vertex, color), 12);
         assert_eq!(std::mem::offset_of!(Vertex, lateral), 16);
         let size = DVec2::new(1000., 800.);
