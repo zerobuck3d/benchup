@@ -1619,7 +1619,10 @@ fn middle_mouse_setting_updates_the_shortcut_reference() {
         h.app.general_settings.section = settings::Section::Navigation;
         h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        let output = h.click(text_position(&output, selected));
+        h.click(text_position(&output, selected));
+        // A popup's first frame is an invisible sizing pass; its options are
+        // drawn from the next frame.
+        let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(&output, option));
         assert_eq!(h.app.general_settings.middle_mouse_pan, pan);
         h.app.settings_open = false;
