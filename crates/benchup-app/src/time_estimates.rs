@@ -731,6 +731,21 @@ impl Breakdown {
         self.wood_total() + self.finish_total()
     }
 
+    /// Nothing in scope to estimate: no stock, cutting, joints, routes or treatment.
+    pub(super) fn is_empty(&self) -> bool {
+        self.wood.is_empty()
+            && self.finishes.is_empty()
+            && self.time.cutting.is_empty()
+            && !self.time.has_joints()
+            && !self.time.has_routes()
+            && self.time.finishing.is_empty()
+    }
+
+    /// Stock sheets and boards to buy.
+    pub(super) fn sheets(&self) -> usize {
+        self.wood.iter().map(|wood| wood.quantity).sum()
+    }
+
     /// Whether some materials have no price, so the total leaves them out.
     pub(super) fn partial(&self) -> bool {
         self.stock_issue.is_some()
@@ -1382,7 +1397,7 @@ impl BenchUpApp {
                     }
                     group.rows.push([
                         item,
-                        tr!("common.pieces", count = required.quantity),
+                        tr!("cutting_view.sheet_count", count = required.quantity),
                         price
                             .map(|value| currency::format_value(&catalog.currency, value))
                             .unwrap_or_else(|| tr!("time_estimates.unavailable").into()),

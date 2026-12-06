@@ -212,7 +212,45 @@ fn the_stage_shows_categories_breakdown_and_summary_in_three_panels() {
     }
     // One oak board covers both parts; the joint uses the half-lap allowance.
     assert!(find_text(&output, "Oak board").is_some());
-    assert!(find_text(&output, &tr!("common.pieces", count = 1)).is_some());
+    // Stock is counted in sheets; pieces are the cut parts.
+    assert!(find_text(&output, &tr!("cutting_view.sheet_count", count = 1)).is_some());
+    assert!(find_text(&output, &tr!("common.pieces", count = 1)).is_none());
+    assert!(find_text(&output, &tr!("estimate_pricing.cost_in", currency = "EUR")).is_some());
+    assert!(
+        texts(&output, tr!("estimate_pricing.cost")).iter().all(|pos| {
+            pos.x < centre
+                || pos.x > 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1]
+        }),
+        "cost headers name the currency"
+    );
+    // A compact scope control replaces the long radios and the scope sentence.
+    for label in [tr!("estimate_stage.scope_whole"), tr!("estimate_stage.scope_selection")] {
+        assert!(find_text(&output, label).is_some(), "missing {label}");
+    }
+    for label in [tr!("projects.whole_project_visible_only"), tr!("estimate_stage.scope_all")] {
+        assert!(find_text(&output, label).is_none(), "{label} moved to the hover text");
+    }
+    // The allowances live in Workshop rates on the right, not in the breakdown.
+    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    for label in [
+        tr!("estimate_stage.cutting_setup"),
+        tr!("estimate_stage.minutes_per_cut"),
+        tr!("time_estimates.router_setup"),
+        tr!("time_estimates.router_rate"),
+    ] {
+        let found = texts(&output, label);
+        assert!(!found.is_empty() && found.iter().all(|pos| pos.x > right), "{label} in Workshop rates");
+    }
+    // Categories without work or amounts show a dash in the list.
+    for category in [Category::Router, Category::Sanding, Category::Finishing] {
+        let row = texts(&output, category.label()).into_iter().find(|pos| pos.x < centre).unwrap();
+        assert!(
+            texts(&output, "—").iter().any(|pos| pos.x < centre && (pos.y - row.y).abs() < 20.),
+            "{} shows a dash: {row:?} {:?}",
+            category.label(),
+            texts(&output, "—")
+        );
+    }
     assert!(!texts(&output, "30.00").is_empty(), "the board price");
     assert!(find_text(&output, JointKind::HalfLap.label()).is_some());
     assert!(!texts(&output, "8 min").is_empty(), "the half-lap time");
@@ -319,9 +357,15 @@ fn scope_choice_and_sections_are_remembered_without_a_model_edit() {
     stage.click(find_text(&output, tr!("cutting_view.summary")).unwrap(), egui::Modifiers::NONE);
     let output = stage.frame(vec![]);
     assert!(find_text(&output, hands_on).is_none(), "Summary collapses");
-    let whole = find_text(&output, tr!("projects.whole_project_visible_only")).unwrap();
+    let whole = find_text(&output, tr!("estimate_stage.scope_whole")).unwrap();
     stage.click(whole, egui::Modifiers::NONE);
     assert!(!stage.app.estimate.selection);
+    // Workshop rates is a section of its own, remembered like the others.
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, tr!("estimate_stage.cutting_setup")).is_some());
+    stage.click(find_text(&output, tr!("estimate_stage.workshop_rates")).unwrap(), egui::Modifiers::NONE);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, tr!("estimate_stage.cutting_setup")).is_none(), "Workshop rates collapses");
 
     // Each frame captures the preferences and saves them when they change; the test
     // frame has no storage, so save what the last frame captured.
@@ -338,6 +382,8 @@ fn scope_choice_and_sections_are_remembered_without_a_model_edit() {
     let output = stage.frame(vec![]);
     assert!(find_text(&output, tr!("cutting_view.summary")).is_some());
     assert!(find_text(&output, hands_on).is_none(), "Summary stays collapsed");
+    assert!(find_text(&output, tr!("estimate_stage.workshop_rates")).is_some());
+    assert!(find_text(&output, tr!("estimate_stage.cutting_setup")).is_none(), "Workshop rates stays collapsed");
 }
 
 #[test]
@@ -433,7 +479,13 @@ fn without_a_tax_rate_there_is_no_tax_line() {
     let output = stage.frame(vec![]);
     assert!(find_text(&output, "GST (0 %)").is_none());
     assert!(find_text(&output, tr!("estimate_pricing.rounding")).is_none());
-    assert!(find_text(&output, tr!("estimate_pricing.without_tax")).is_some());
+    // Without tax, the price before tax is the total: three cards, and the
+    // totals keep the line.
+    let centre = centre_left(&stage.app);
+    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    let before_tax = texts(&output, tr!("estimate_pricing.price_before_tax"));
+    assert!(before_tax.iter().all(|pos| pos.x < centre || pos.x > right), "no price before tax card");
+    assert!(before_tax.iter().any(|pos| pos.x > right));
     // 38.00 cost with a 25 % markup.
     assert!(texts(&output, "EUR 47.50").len() >= 2, "price before tax and total");
 }
@@ -486,7 +538,7 @@ fn the_client_quote_prices_items_labour_markup_and_tax_without_workshop_times() 
     app.main_section = MainSection::Estimate;
     let quote = app.client_quote();
     assert_eq!(quote.currency, "EUR");
-    assert_eq!(quote.materials, vec![["Oak board".to_owned(), tr!("common.pieces", count = 1), "30.00".to_owned()]]);
+    assert_eq!(quote.materials, vec![["Oak board".to_owned(), tr!("cutting_view.sheet_count", count = 1), "30.00".to_owned()]]);
     assert_eq!(quote.labour, vec![[tr!("app.main_section.joinery").to_owned(), "8.00".to_owned()]]);
     let totals: Vec<_> = quote.totals.iter().map(|[label, amount]| (label.as_str(), amount.as_str())).collect();
     assert_eq!(
@@ -641,7 +693,12 @@ fn unpriced_materials_show_a_dash_never_negative_zero_and_the_kerf_in_millimetre
     let output = stage.frame(vec![]);
     assert!(find_text(&output, "-0.00").is_none());
     assert!(texts(&output, "—").len() >= 2, "the headline card and the totals");
-    assert!(find_text(&output, tr!("estimate_stage.partial_prices")).is_some());
+    // Nothing is priced, which is not the same as some prices missing.
+    assert!(find_text(&output, tr!("estimate_stage.no_prices")).is_some());
+    assert!(find_text(&output, tr!("estimate_stage.partial_prices")).is_none());
+    let sheets = tr!("cutting_view.sheet_count", count = 1);
+    assert!(find_text(&output, &tr!("estimate_stage.stock_no_price", sheets = sheets.as_str())).is_some());
+    assert!(find_text(&output, &tr!("time_estimates.stock_pieces_without_price", count = 1)).is_some());
     let kerf = tr!("time_estimates.kerf_rotation", "3 mm", tr!("time_estimates.rotation_on"));
     assert!(find_text(&output, &kerf).is_some(), "missing {kerf}");
     assert!(find_text(&output, &format!("—{}", tr!("time_estimates.partial"))).is_none());
@@ -745,4 +802,55 @@ fn totals_and_summary_rows_centre_their_values_and_show_tidy_numbers() {
     assert!(find_text(&output, "25 %").is_some());
     assert!(find_text(&output, "10 %").is_some());
     assert!(shapes.iter().all(|(text, _, _)| !text.starts_with("0 h ")), "no leading zero hours");
+}
+
+#[test]
+fn totals_show_the_labour_amount_on_one_line() {
+    let (mut app, _) = bench();
+    priced(&mut app);
+    app.cutting_rates = time_estimates::CuttingRates::default();
+    for size in [egui::vec2(1280., 860.), egui::vec2(2384., 1540.)] {
+        let mut stage = Stage::new(app_clone(&app));
+        stage.size = size;
+        for _ in 0..3 {
+            stage.frame(vec![]);
+        }
+        let output = stage.frame(vec![]);
+        let right = size.x - stage_panels::side_widths(size.x, stage.app.left_inspector_width, stage.app.inspector_width)[1];
+        let labour = texts(&output, tr!("estimate_pricing.labour")).into_iter().find(|pos| pos.x > right).unwrap();
+        let value = text_shapes(&output)
+            .into_iter()
+            .find(|(_, rect, _)| rect.center().x > right && (rect.center().y - labour.y).abs() < 1. && rect.center().x > labour.x + 20.)
+            .expect("the labour amount");
+        assert_eq!(value.0, "EUR 17.00", "17 minutes at 60 an hour, without the time");
+        assert_eq!(value.1.height().round(), text_shapes(&output).iter().find(|(text, rect, _)| text == tr!("estimate_pricing.labour") && rect.center().x > right).unwrap().1.height().round(), "one line at {size:?}");
+    }
+}
+
+fn app_clone(app: &BenchUpApp) -> BenchUpApp {
+    let mut clone = BenchUpApp::with_document(app.doc.clone(), None, true);
+    clone.general_settings = app.general_settings.clone();
+    clone.estimate = app.estimate.clone();
+    clone.cutting_rates = app.cutting_rates;
+    clone
+}
+
+#[test]
+fn an_empty_project_shows_one_message_and_no_incomplete_warning() {
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    app.general_settings.stock.currency = "EUR".into();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    assert_eq!(texts(&output, tr!("estimate_stage.empty")).len(), 1);
+    assert!(find_text(&output, tr!("time_estimates.estimate_incomplete")).is_none());
+    assert!(find_text(&output, tr!("time_estimates.no_stock_estimate_yet")).is_none());
+    let centre = centre_left(&stage.app);
+    let right = 1440. - stage_panels::side_widths(1440., stage.app.left_inspector_width, stage.app.inspector_width)[1];
+    for category in Category::ALL {
+        assert!(
+            texts(&output, category.label()).iter().all(|pos| pos.x < centre || pos.x > right || pos.y < 120.),
+            "{} is hidden in the centre",
+            category.label()
+        );
+    }
 }
