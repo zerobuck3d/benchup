@@ -3783,7 +3783,7 @@ mod preference_tests {
         assert_eq!(storage.get_string("benchup.startup-language.v1").as_deref(), Some("zh_CN"));
         assert_eq!(restored.general_settings.language, "zh_CN");
         assert_eq!(OrbitOrigin::VisibleModel.label(), "可见模型中心");
-        assert_eq!(OrbitOrigin::Focused.label(), "焦点");
+        assert_eq!(OrbitOrigin::Focused.label(), "聚焦");
         assert_eq!(serde_json::to_string(&OrbitOrigin::Selection).unwrap(), "\"Selection\"");
         benchup_core::i18n::set_language("en");
         assert_eq!(OrbitOrigin::VisibleModel.label(), "Visible model center");
