@@ -516,12 +516,12 @@ pub(crate) fn summary(ui: &mut egui::Ui, totals: &Totals, currency_name: &str, u
     }
     rows.push((
         tr!("cutting_view.material_cost").to_owned(),
-        currency::format_value(currency_name, totals.costs.whole_total),
+        totals.costs.amount(currency_name, totals.costs.whole_total),
     ));
     if used_cost {
         rows.push((
             tr!("cutting_view.used_area_cost").to_owned(),
-            currency::format_value(currency_name, totals.costs.used_total),
+            totals.costs.amount(currency_name, totals.costs.used_total),
         ));
     }
     value_table(ui, &rows);
@@ -563,6 +563,21 @@ struct CostSummary {
     whole_total: f64,
     used_total: f64,
     unpriced: usize,
+}
+
+impl CostSummary {
+    /// A material amount as the Estimate stage shows it: a dash when nothing has a
+    /// price, otherwise the amount, marked as partial when some sheets have none.
+    fn amount(&self, currency_name: &str, amount: f64) -> String {
+        if self.unpriced > 0 && amount <= 0. {
+            return "—".to_owned();
+        }
+        let mut text = currency::format_value(currency_name, amount);
+        if self.unpriced > 0 {
+            text.push_str(tr!("time_estimates.partial"));
+        }
+        text
+    }
 }
 
 /// Unpriced sheets add nothing to the totals and are counted for the note.

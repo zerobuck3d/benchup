@@ -200,3 +200,31 @@ fn table_sizes_stay_in_millimetres_even_when_long() {
     assert_eq!(millimetres(200), tr!("cutting_plan.mm", 20));
     assert_eq!(millimetres(2905), tr!("cutting_plan.mm_2", 290, 5));
 }
+
+#[test]
+fn material_cost_shows_a_dash_without_prices_and_marks_partial_totals() {
+    let catalog = board_catalog(10.);
+    let priced = || section(&catalog, &[piece(10000, 500, 1)]);
+    let unpriced = || {
+        let mut section = priced();
+        section.material_id = None;
+        section
+    };
+    let summary = |sections| {
+        cost_summary(&CutView { sections, skipped: 0, joinery_omitted: false }, &catalog)
+    };
+    let none = summary(vec![unpriced(), unpriced()]);
+    assert_eq!(none.amount("EUR", none.whole_total), "—");
+    assert_eq!(none.amount("EUR", none.used_total), "—");
+    let partial = summary(vec![priced(), unpriced()]);
+    assert_eq!(
+        partial.amount("EUR", partial.whole_total),
+        format!("10.00{}", tr!("time_estimates.partial"))
+    );
+    let all = summary(vec![priced()]);
+    assert_eq!(all.amount("EUR", all.whole_total), "10.00");
+    // A total of zero never reads as a negative zero.
+    assert_eq!(currency::format_value("EUR", -0.), "0.00");
+    assert_eq!(currency::format_value("EUR", -0.001), "0.00");
+    assert_eq!(currency::format_value("EUR", -2.25), "-2.25");
+}
