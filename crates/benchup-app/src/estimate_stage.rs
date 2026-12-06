@@ -810,7 +810,17 @@ impl BenchUpApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let can_select = !self.project.estimate.scope.as_ref().unwrap_or(&self.selected).is_empty()
                             || !self.selected.is_empty();
-                        scope_control(ui, selection, can_select);
+                        let whole = format!(
+                            "{}\n{}",
+                            tr!("projects.whole_project_visible_only"),
+                            tr!("estimate_stage.scope_all")
+                        );
+                        let selected = format!(
+                            "{}\n{}",
+                            tr!("projects.selected_parts_assemblies_visible_only"),
+                            tr!("estimate_stage.scope_selected")
+                        );
+                        sidebar::scope_control(ui, selection, can_select, [&whole, &selected]);
                     });
                 });
                 ui.text_weak(tr!("estimate_stage.lead"));
@@ -1209,42 +1219,6 @@ fn material_table(ui: &egui::Ui) -> InspectorTable<4> {
             Column::fixed(VALUE_WIDTH),
         ],
     )
-}
-
-/// The estimate scope as a compact two-way control: the whole project or the
-/// selection. The hover text explains what each one covers.
-fn scope_control(ui: &mut egui::Ui, selection: &mut bool, can_select: bool) {
-    let colors = Palette::for_ui(ui);
-    egui::Frame::new()
-        .stroke(Stroke::new(1., colors.border))
-        .corner_radius(6)
-        .inner_margin(2)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            // Laid out right to left, so the selection is added first.
-            for (value, label, hover, enabled) in [
-                (
-                    true,
-                    tr!("estimate_stage.scope_selection"),
-                    format!("{}\n{}", tr!("projects.selected_parts_assemblies_visible_only"), tr!("estimate_stage.scope_selected")),
-                    can_select,
-                ),
-                (
-                    false,
-                    tr!("estimate_stage.scope_whole"),
-                    format!("{}\n{}", tr!("projects.whole_project_visible_only"), tr!("estimate_stage.scope_all")),
-                    true,
-                ),
-            ] {
-                let response = ui
-                    .add_enabled(enabled, egui::Button::selectable(*selection == value, label).corner_radius(4))
-                    .on_hover_text(hover.as_str())
-                    .on_disabled_hover_text(hover.as_str());
-                if response.clicked() {
-                    *selection = value;
-                }
-            }
-        });
 }
 
 /// A percentage input shown like the totals, such as "21 %" or "7.5 %".
