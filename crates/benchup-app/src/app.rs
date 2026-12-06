@@ -5245,10 +5245,14 @@ impl BenchUpApp {
                 self.orbit_key_down = *pressed;
                 if *pressed {
                     self.orbit_key_moved = false;
-                } else if was_down && !self.orbit_key_moved
-                    && let Some(tool) = self.general_settings.tool_for_key(Key::V)
-                {
-                    self.set_tool(tool);
+                } else if was_down && !self.orbit_key_moved {
+                    // A tap keeps V's own shortcut, with the same precedence as
+                    // ordinary keys: a tool first, then the volume toggle.
+                    if let Some(tool) = self.general_settings.tool_for_key(Key::V) {
+                        self.set_tool(tool);
+                    } else if self.general_settings.volume.hotkey() == Some(Key::V) {
+                        self.toggle_printer_volume(ctx);
+                    }
                 }
                 refresh_pointer = true;
                 self.update_drawing_orbit(*modifiers);

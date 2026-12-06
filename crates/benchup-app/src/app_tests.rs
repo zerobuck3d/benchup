@@ -8451,28 +8451,32 @@ fn volume_warning_is_gated_on_visibility_and_geometry() {
 
 #[test]
 fn shortcut_toggles_the_printer_volume_through_the_keyboard() {
-    let mut h = Harness::new();
-    h.app.general_settings.volume = printer_volume::Settings {
-        visible: false,
-        hotkey: Some("V".into()),
-        ..Default::default()
-    };
-    let event = |pressed| egui::Event::Key {
-        key: Key::V,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    let press = |h: &mut Harness| {
-        h.frame(vec![event(true)], egui::Modifiers::NONE);
-        h.frame(vec![event(false)], egui::Modifiers::NONE);
-    };
+    // V is also the hold-to-orbit key; a tap must still reach its shortcut.
+    for hold_v_to_orbit in [true, false] {
+        let mut h = Harness::new();
+        h.app.general_settings.hold_v_to_orbit = hold_v_to_orbit;
+        h.app.general_settings.volume = printer_volume::Settings {
+            visible: false,
+            hotkey: Some("V".into()),
+            ..Default::default()
+        };
+        let event = |pressed| egui::Event::Key {
+            key: Key::V,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let press = |h: &mut Harness| {
+            h.frame(vec![event(true)], egui::Modifiers::NONE);
+            h.frame(vec![event(false)], egui::Modifiers::NONE);
+        };
 
-    press(&mut h);
-    assert!(h.app.general_settings.volume.visible, "V shows the volume");
-    press(&mut h);
-    assert!(!h.app.general_settings.volume.visible, "V hides it again");
+        press(&mut h);
+        assert!(h.app.general_settings.volume.visible, "V shows the volume ({hold_v_to_orbit})");
+        press(&mut h);
+        assert!(!h.app.general_settings.volume.visible, "V hides it again ({hold_v_to_orbit})");
+    }
 }
 
 /// The volume is a viewport reference, never document content. These tests pin the
