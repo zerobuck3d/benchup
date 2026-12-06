@@ -6943,6 +6943,15 @@ fn material_removal_warns_about_other_projects_and_requires_confirmation() {
     h.app.replace_project(cabinet, None, &h.ctx);
     assert_eq!(h.app.doc.model.objects[&object].stock_material_id, Some(id));
     assert_eq!(h.app.doc.model.stock_materials[&id], stock.definition());
+
+    // Settings can be opened from every section, so the confirmation must too.
+    h.app.general_settings.stock.wood.push(stock);
+    h.app.main_section = MainSection::CutList;
+    h.app.material_removal = Some(id);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Cancel"));
+    assert!(h.app.material_removal.is_none());
+    assert_eq!(h.app.general_settings.stock.wood.len(), 1);
 }
 
 #[test]

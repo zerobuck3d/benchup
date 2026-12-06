@@ -7549,7 +7549,6 @@ impl eframe::App for BenchUpApp {
                 self.rename_object_window(&ctx);
                 self.connection_sidebar_selection(&ctx);
                 self.text_editor_window(&ctx);
-                self.material_removal_window(&ctx);
             }
             section => {
                 self.viewport = Rect::NOTHING;
@@ -7585,6 +7584,9 @@ impl eframe::App for BenchUpApp {
         self.share_dialog(&ctx);
         self.agent_access_window(&ctx);
         self.agent_refresh_window(&ctx);
+        // Opened from Settings in any section; show it after Settings so the
+        // confirmation is the topmost modal and receives input.
+        self.material_removal_window(&ctx);
         if self.about {
             self.about_window(&ctx);
         }
