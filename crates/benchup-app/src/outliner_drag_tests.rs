@@ -236,7 +236,14 @@ fn outliner_drop_before_hover_delay_moves_objects_without_expanding_the_group() 
     );
     h.pointer(target, egui::PointerButton::Primary, false, false);
     assert_eq!(h.app.doc.model.parent(source), Some(destination));
-    assert!(!has_label(&frame(&mut h), "Source"));
+    // The moved object stays selected, so the viewport's floating selection
+    // toolbar shows its name; only the Outliner must keep the group collapsed.
+    let output = frame(&mut h);
+    assert!(!output.shapes.iter().any(|shape| matches!(
+        &shape.shape,
+        egui::Shape::Text(text)
+            if text.galley.job.text == "Source" && text.pos.x > h.app.viewport.right()
+    )));
 }
 
 #[test]
