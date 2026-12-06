@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Medidas finales: verifica antes de cortar",
   "cutting_plan.group": "GRUPO",
   "cutting_plan.mark": "MARCA",
-  "cutting_plan.material_x_x": "Material: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Material: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Área neta de corte: {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Área neta de corte: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "No se encontraron piezas tridimensionales visibles con materiales de stock asignados. Asigna un material desde la tabla de precios de stock en Información de la entidad. Modela cada tabla como un grupo o componente independiente, o como un sólido desconectado. Selecciona una tabla o un ensamblaje, o usa todo el proyecto.",
   "cutting_plan.omitted_items": {
     "one": "Omitido: {count} elemento sin material de stock asignado ni grosor utilizable.",
     "other": "Omitidos: {count} elementos sin material de stock asignado ni grosor utilizable."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} pieza, {width} x {length} - elige un stock más grande",
-    "other": "{mark}: {count} piezas, {width} x {length} - elige un stock más grande"
+    "one": "{mark}: {count} pieza, {width} × {length} - elige un stock más grande",
+    "other": "{mark}: {count} piezas, {width} × {length} - elige un stock más grande"
   },
   "cutting_plan.page_number": "Página {page} / {count}",
   "cutting_plan.qty": "CANT.",
   "cutting_plan.rotation_used": " (con rotación)",
-  "cutting_plan.section_t_x_w": "SECCIÓN (G x A)",
+  "cutting_plan.section_t_x_w": "SECCIÓN (G × A)",
   "cutting_plan.selected_parts_visible_only": "Piezas seleccionadas (solo visibles)",
   "cutting_plan.sizes": {
     "one": "{count} tamaño",
@@ -824,7 +824,7 @@
     "one": "Stock necesario: {count} placa | Ancho de corte: {kerf}",
     "other": "Stock necesario: {count} placas | Ancho de corte: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} x {} | Ancho de corte: {} | Gris: sobrante / corte",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} × {} | Ancho de corte: {} | Gris: sobrante / corte",
   "cutting_plan.the_project_name_is_too_long_to_fit": "El nombre del proyecto es demasiado largo para caber sobre las etiquetas de taller.",
   "cutting_plan.unnamed_part": "Pieza sin nombre",
   "cutting_plan.workshop_labels": "Etiquetas de taller",
@@ -839,6 +839,7 @@
   "cutting_view.material": "Material",
   "cutting_view.material_cost": "Costo de material",
   "cutting_view.net_area": "Área neta de corte",
+  "cutting_view.net_area_total": "Área neta de corte total",
   "cutting_view.parts": "Piezas",
   "cutting_view.percent": "{value} %",
   "cutting_view.pieces": "Piezas",

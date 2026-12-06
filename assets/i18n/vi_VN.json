@@ -795,7 +795,7 @@
   "cutting_plan.footer_note": "Kích thước hoàn thiện - xác minh trước khi cắt",
   "cutting_plan.group": "NHÓM",
   "cutting_plan.mark": "KÝ HIỆU",
-  "cutting_plan.material_x_x": "Vật liệu: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Vật liệu: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
   "cutting_plan.net_cut_area_m2": "{pieces} | Diện tích cắt thực: {area:.2} m²",
@@ -805,13 +805,13 @@
     "other": "Bỏ qua {count} mục vì chưa gán vật liệu phôi hoặc độ dày không phù hợp."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} chi tiết, {width} x {length} · Chọn phôi lớn hơn",
-    "other": "{mark}: {count} chi tiết, {width} x {length} · Chọn phôi lớn hơn"
+    "one": "{mark}: {count} chi tiết, {width} × {length} · Chọn phôi lớn hơn",
+    "other": "{mark}: {count} chi tiết, {width} × {length} · Chọn phôi lớn hơn"
   },
   "cutting_plan.page_number": "Trang {page} / {count}",
   "cutting_plan.qty": "SL",
   "cutting_plan.rotation_used": " (đã xoay)",
-  "cutting_plan.section_t_x_w": "TIẾT DIỆN (DÀY x RỘNG)",
+  "cutting_plan.section_t_x_w": "TIẾT DIỆN (DÀY × RỘNG)",
   "cutting_plan.selected_parts_visible_only": "Các bộ phận được chọn (chỉ hiển thị)",
   "cutting_plan.sizes": {
     "one": "{count} kích thước",
@@ -824,7 +824,7 @@
     "one": "Vật liệu phôi cần dùng: {count} tấm | Mạch cưa: {kerf}",
     "other": "Vật liệu phôi cần dùng: {count} tấm | Mạch cưa: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Phôi: {} x {} | Mạch cưa: {} | Màu xám: phần thừa / mạch cưa",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Phôi: {} × {} | Mạch cưa: {} | Màu xám: phần thừa / mạch cưa",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Tên dự án quá dài để vừa với nhãn xưởng.",
   "cutting_plan.unnamed_part": "Chi tiết chưa đặt tên",
   "cutting_plan.workshop_labels": "Nhãn xưởng",
@@ -839,6 +839,7 @@
   "cutting_view.material": "Vật liệu",
   "cutting_view.material_cost": "Chi phí vật liệu",
   "cutting_view.net_area": "Diện tích cắt thực",
+  "cutting_view.net_area_total": "Tổng diện tích cắt thực",
   "cutting_view.parts": "Chi tiết",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Chi tiết",

@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Finished sizes - verify before cutting",
   "cutting_plan.group": "GROUP",
   "cutting_plan.mark": "MARK",
-  "cutting_plan.material_x_x": "Material: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Material: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Net cut area: {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Net cut area: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "No visible three-dimensional parts with assigned stock materials found. Assign a material from the stock pricing table in Entity Info. Model each board as a separate group/component or disconnected solid. Select a board or assembly, or use the whole project.",
   "cutting_plan.omitted_items": {
     "one": "Omitted: {count} item without assigned stock material or usable thickness.",
     "other": "Omitted: {count} items without assigned stock material or usable thickness."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} piece, {width} x {length} - choose larger stock",
-    "other": "{mark}: {count} pieces, {width} x {length} - choose larger stock"
+    "one": "{mark}: {count} piece, {width} × {length} - choose larger stock",
+    "other": "{mark}: {count} pieces, {width} × {length} - choose larger stock"
   },
   "cutting_plan.page_number": "Page {page} / {count}",
   "cutting_plan.qty": "QTY",
   "cutting_plan.rotation_used": " (rotation used)",
-  "cutting_plan.section_t_x_w": "SECTION (T x W)",
+  "cutting_plan.section_t_x_w": "SECTION (T × W)",
   "cutting_plan.selected_parts_visible_only": "Selected parts (visible only)",
   "cutting_plan.sizes": {
     "one": "{count} size",
@@ -824,7 +824,7 @@
     "one": "Stock required: {count} sheet | Saw kerf: {kerf}",
     "other": "Stock required: {count} sheets | Saw kerf: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} x {} | Kerf: {} | Gray: offcut / kerf",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} × {} | Kerf: {} | Gray: offcut / kerf",
   "cutting_plan.the_project_name_is_too_long_to_fit": "The project name is too long to fit above the workshop labels.",
   "cutting_plan.unnamed_part": "Unnamed part",
   "cutting_plan.workshop_labels": "Workshop Labels",
@@ -839,6 +839,7 @@
   "cutting_view.material": "Material",
   "cutting_view.material_cost": "Material cost",
   "cutting_view.net_area": "Net cut area",
+  "cutting_view.net_area_total": "Total net cut area",
   "cutting_view.parts": "Parts",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Pieces",

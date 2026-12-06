@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Dimensioni finite - verifica prima di tagliare",
   "cutting_plan.group": "GRUPPO",
   "cutting_plan.mark": "SIGLA",
-  "cutting_plan.material_x_x": "Materiale: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Materiale: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Area di taglio netta: {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Area di taglio netta: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Nessun pezzo tridimensionale visibile con materiali grezzi assegnati. Assegna un materiale dalla tabella dei prezzi del grezzo in Info entità. Modella ogni tavola come gruppo/componente separato o come solido scollegato. Seleziona una tavola o un assieme, oppure usa l'intero progetto.",
   "cutting_plan.omitted_items": {
     "one": "Omesso: {count} elemento senza materiale grezzo assegnato o spessore utilizzabile.",
     "other": "Omessi: {count} elementi senza materiale grezzo assegnato o spessore utilizzabile."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} pezzo, {width} x {length} - scegli un grezzo più grande",
-    "other": "{mark}: {count} pezzi, {width} x {length} - scegli un grezzo più grande"
+    "one": "{mark}: {count} pezzo, {width} × {length} - scegli un grezzo più grande",
+    "other": "{mark}: {count} pezzi, {width} × {length} - scegli un grezzo più grande"
   },
   "cutting_plan.page_number": "Pagina {page} / {count}",
   "cutting_plan.qty": "Q.TÀ",
   "cutting_plan.rotation_used": " (rotazione usata)",
-  "cutting_plan.section_t_x_w": "SEZIONE (S x L)",
+  "cutting_plan.section_t_x_w": "SEZIONE (S × L)",
   "cutting_plan.selected_parts_visible_only": "Pezzi selezionati (solo visibili)",
   "cutting_plan.sizes": {
     "one": "{count} misura",
@@ -824,7 +824,7 @@
     "one": "Grezzo necessario: {count} pannello | Spessore lama: {kerf}",
     "other": "Grezzo necessario: {count} pannelli | Spessore lama: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Grezzo: {} x {} | Spessore lama: {} | Grigio: sfrido / spessore lama",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Grezzo: {} × {} | Spessore lama: {} | Grigio: sfrido / spessore lama",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Il nome del progetto è troppo lungo per stare sopra le etichette del laboratorio.",
   "cutting_plan.unnamed_part": "Pezzo senza nome",
   "cutting_plan.workshop_labels": "Etichette per il laboratorio",
@@ -839,6 +839,7 @@
   "cutting_view.material": "Materiale",
   "cutting_view.material_cost": "Costo del materiale",
   "cutting_view.net_area": "Area netta di taglio",
+  "cutting_view.net_area_total": "Area netta di taglio totale",
   "cutting_view.parts": "Pezzi",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Pezzi",

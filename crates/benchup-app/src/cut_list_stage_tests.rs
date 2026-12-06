@@ -583,3 +583,30 @@ fn cut_list_sections_dock_like_design_and_their_layout_is_remembered() {
     assert!(parts.y < header(&restored, &output, Layout, true).y);
     assert!(header(&restored, &output, Summary, false).y < header(&restored, &output, Stock, false).y);
 }
+
+#[test]
+fn areas_use_square_metres_and_the_summary_names_the_total_of_several_materials() {
+    let (mut app, _) = app_with_bench();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    // One material: the Summary's net area is the one under its heading.
+    let area = tr!("cutting_view.area_m2", area = 0.508);
+    assert!(find_text(&output, &area).is_some(), "{area}");
+    assert!(find_text(&output, tr!("cutting_view.net_area")).is_some());
+    let line = tr!("cutting_plan.net_cut_area_m2", pieces = tr!("common.pieces", count = 4), area = 0.508);
+    assert!(line.ends_with("m²") && find_text(&output, &line).is_some(), "{line}");
+    let heading = tr!("cutting_plan.material_x_x", "Oak", "20 mm", "122 cm", "244 cm");
+    assert!(heading.contains('×') && find_text(&output, &heading).is_some(), "{heading}");
+
+    // A second material gets its own net area, and the Summary labels the sum as a total.
+    (app, _) = app_with_bench();
+    let pine = add_board(&mut app.doc.model, DVec3::new(0.5, 0.2, 0.02), DVec3::new(2., 0., 0.), "Rail");
+    app.doc.model.objects.get_mut(&pine).unwrap().stock_material = Some(benchup_core::StockMaterial {
+        name: "Pine".into(),
+        dimensions: [200, 12200, 24400],
+    });
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    assert!(find_text(&output, tr!("cutting_view.net_area_total")).is_some());
+    assert!(find_text(&output, &tr!("cutting_view.area_m2", area = 0.608)).is_some());
+}

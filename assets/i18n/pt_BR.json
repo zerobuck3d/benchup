@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Medidas finais - confira antes de cortar",
   "cutting_plan.group": "GRUPO",
   "cutting_plan.mark": "MARCA",
-  "cutting_plan.material_x_x": "Material: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Material: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Área líquida de corte: {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Área líquida de corte: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Nenhuma peça tridimensional visível com material de matéria-prima atribuído foi encontrada. Atribua um material da tabela de preços de matéria-prima em Informações da entidade. Modele cada tábua como um grupo/componente separado ou um sólido desconectado. Selecione uma tábua ou montagem, ou use o projeto inteiro.",
   "cutting_plan.omitted_items": {
     "one": "Omitido: {count} item sem material de matéria-prima atribuído ou espessura utilizável.",
     "other": "Omitidos: {count} itens sem material de matéria-prima atribuído ou espessura utilizável."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} peça, {width} x {length} - escolha uma matéria-prima maior",
-    "other": "{mark}: {count} peças, {width} x {length} - escolha uma matéria-prima maior"
+    "one": "{mark}: {count} peça, {width} × {length} - escolha uma matéria-prima maior",
+    "other": "{mark}: {count} peças, {width} × {length} - escolha uma matéria-prima maior"
   },
   "cutting_plan.page_number": "Página {page} / {count}",
   "cutting_plan.qty": "QTD",
   "cutting_plan.rotation_used": " (com rotação)",
-  "cutting_plan.section_t_x_w": "SEÇÃO (E x L)",
+  "cutting_plan.section_t_x_w": "SEÇÃO (E × L)",
   "cutting_plan.selected_parts_visible_only": "Peças selecionadas (somente visíveis)",
   "cutting_plan.sizes": {
     "one": "{count} medida",
@@ -824,7 +824,7 @@
     "one": "Matéria-prima necessária: {count} chapa | Espessura da serra: {kerf}",
     "other": "Matéria-prima necessária: {count} chapas | Espessura da serra: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Matéria-prima: {} x {} | Espessura do corte: {} | Cinza: sobra / espessura do corte",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Matéria-prima: {} × {} | Espessura do corte: {} | Cinza: sobra / espessura do corte",
   "cutting_plan.the_project_name_is_too_long_to_fit": "O nome do projeto é longo demais para caber acima das etiquetas de oficina.",
   "cutting_plan.unnamed_part": "Peça sem nome",
   "cutting_plan.workshop_labels": "Etiquetas de oficina",
@@ -839,6 +839,7 @@
   "cutting_view.material": "Material",
   "cutting_view.material_cost": "Custo de material",
   "cutting_view.net_area": "Área líquida de corte",
+  "cutting_view.net_area_total": "Área líquida de corte total",
   "cutting_view.parts": "Peças",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "Peças",

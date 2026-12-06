@@ -426,6 +426,8 @@ pub(crate) fn parts_list(
 /// Whole-sheet totals for the stock to buy and the summary.
 pub(crate) struct Totals {
     pub pieces: usize,
+    /// Stock materials in the cut list. The centre gives each one its own net area.
+    pub materials: usize,
     pub area: f64,
     /// Share of the bought stock left over, from 0 to 100, when any stock is needed.
     pub waste: Option<f64>,
@@ -448,6 +450,7 @@ pub(crate) fn totals(view: &CutView, catalog: &stock_settings::Settings) -> Tota
     let used: f64 = view.sections.iter().map(MaterialSection::used_area).sum();
     Totals {
         pieces,
+        materials: view.sections.len(),
         area,
         waste: (bought > 0.).then(|| ((1. - used / bought) * 100.).clamp(0., 100.)),
         costs: cost_summary(view, catalog),
@@ -504,7 +507,9 @@ pub(crate) fn summary(ui: &mut egui::Ui, totals: &Totals, currency_name: &str, u
     let mut rows = vec![
         (tr!("cutting_view.pieces").to_owned(), totals.pieces.to_string()),
         (
-            tr!("cutting_view.net_area").to_owned(),
+            // Each material in the centre shows its own net area; this is their sum.
+            if totals.materials > 1 { tr!("cutting_view.net_area_total") } else { tr!("cutting_view.net_area") }
+                .to_owned(),
             tr!("cutting_view.area_m2", area = totals.area),
         ),
     ];

@@ -795,18 +795,18 @@
   "cutting_plan.footer_note": "成品尺寸 - 下料前请核对",
   "cutting_plan.group": "组",
   "cutting_plan.mark": "编号",
-  "cutting_plan.material_x_x": "材质：{}（{} x {} x {}）",
+  "cutting_plan.material_x_x": "材质：{}（{} × {} × {}）",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | 净下料面积：{area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | 净下料面积：{area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "未找到已指定原料材质的可见三维部件。请在“图元信息”的原料价格表中指定材质。请将每块板材建模为独立的组/组件或不连通的实体。可选择一块板材或装配组，也可使用整个项目。",
   "cutting_plan.omitted_items": {
     "one": "已省略：{count} 个项目未指定原料材质或没有可用厚度。",
     "other": "已省略：{count} 个项目未指定原料材质或没有可用厚度。"
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}：{count} 个部件，{width} x {length} - 请选择更大的原料",
-    "other": "{mark}：{count} 个部件，{width} x {length} - 请选择更大的原料"
+    "one": "{mark}：{count} 个部件，{width} × {length} - 请选择更大的原料",
+    "other": "{mark}：{count} 个部件，{width} × {length} - 请选择更大的原料"
   },
   "cutting_plan.page_number": "第 {page} 页 / 共 {count} 页",
   "cutting_plan.qty": "数量",
@@ -824,7 +824,7 @@
     "one": "所需原料：{count} 张板材 | 锯缝：{kerf}",
     "other": "所需原料：{count} 张板材 | 锯缝：{kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "原料：{} x {} | 锯缝：{} | 灰色：余料 / 锯缝",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "原料：{} × {} | 锯缝：{} | 灰色：余料 / 锯缝",
   "cutting_plan.the_project_name_is_too_long_to_fit": "项目名称过长，无法放在车间标签上方。",
   "cutting_plan.unnamed_part": "未命名部件",
   "cutting_plan.workshop_labels": "车间标签",
@@ -839,6 +839,7 @@
   "cutting_view.material": "材料",
   "cutting_view.material_cost": "材料成本",
   "cutting_view.net_area": "净切割面积",
+  "cutting_view.net_area_total": "总净切割面积",
   "cutting_view.parts": "部件",
   "cutting_view.percent": "{value}%",
   "cutting_view.pieces": "部件",
