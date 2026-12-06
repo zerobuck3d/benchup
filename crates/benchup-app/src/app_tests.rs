@@ -529,6 +529,10 @@ mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
         let ctx = egui::Context::default();
+        // egui reports the host platform by default, which makes Ctrl/Option
+        // modifiers and shortcut labels differ between macOS and Linux runs.
+        // Tests that cover macOS behaviour select it explicitly.
+        ctx.set_os(egui::os::OperatingSystem::Nix);
         apply(&ctx);
         // Keep UI interaction fixtures settled and all picker choices visible.
         ctx.style_mut_of(ctx.theme(), |style| {
