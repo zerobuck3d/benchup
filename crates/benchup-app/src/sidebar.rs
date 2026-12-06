@@ -4918,10 +4918,12 @@ mod preference_tests {
     #[test]
     fn properties_and_outliner_default_first_and_units_append_to_existing_layouts() {
         let defaults = restore_order(None);
+        // Appearance sits with Properties so the selected entity's controls stay together.
         assert_eq!(
-            &defaults[..3],
+            &defaults[..4],
             &[
                 InspectorSection::EntityInfo,
+                InspectorSection::Appearance,
                 InspectorSection::Outliner,
                 InspectorSection::Units,
             ]
