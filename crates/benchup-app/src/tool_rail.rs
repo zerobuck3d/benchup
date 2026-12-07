@@ -7,15 +7,42 @@ const EDGE_GAP: f32 = 18.;
 const FRAME_INSET: f32 = 7.;
 const SCROLLBAR_HEIGHT: f32 = 6.;
 
-// Tool accents sit on the shared sidebar surface.
-struct RailColors;
+struct RailColors {
+    border: Color32,
+    muted: Color32,
+    hovered: Color32,
+    ink: Color32,
+    selected: Color32,
+    accent: Color32,
+    shadow: Color32,
+}
+
 impl RailColors {
-    const BORDER: Color32 = Color32::from_rgb(57, 54, 47);
-    const MUTED: Color32 = Color32::from_rgb(170, 164, 151);
-    const HOVER: Color32 = Color32::from_rgb(48, 46, 40);
-    const INK: Color32 = Color32::from_rgb(236, 231, 220);
-    const SELECTED: Color32 = Color32::from_rgb(61, 42, 36);
-    const ACCENT: Color32 = Color32::from_rgb(255, 125, 97);
+    fn for_ui(ui: &egui::Ui) -> Self {
+        if ui.visuals().dark_mode {
+            Self {
+                border: Color32::from_rgb(57, 54, 47),
+                muted: Color32::from_rgb(170, 164, 151),
+                hovered: Color32::from_rgb(48, 46, 40),
+                ink: Color32::from_rgb(236, 231, 220),
+                selected: Color32::from_rgb(61, 42, 36),
+                accent: Color32::from_rgb(255, 125, 97),
+                shadow: Color32::from_black_alpha(80),
+            }
+        } else {
+            let palette = Palette::for_ui(ui);
+            Self {
+                border: palette.border,
+                // Small labels need stronger contrast against the light surface and selection.
+                muted: Color32::from_rgb(93, 104, 95),
+                hovered: palette.hovered,
+                ink: palette.ink,
+                selected: palette.selected,
+                accent: Color32::from_rgb(161, 56, 41),
+                shadow: Color32::from_black_alpha(40),
+            }
+        }
+    }
 }
 
 // Separate creation and navigation from modeling, then separate the utility tools.
@@ -67,16 +94,17 @@ impl BenchUpApp {
                 let context_id = ui.make_persistent_id("tool_rail_context_menu");
                 let context_open = egui::Popup::is_id_open(ui.ctx(), context_id);
                 let secondary_down = ui.input(|input| input.pointer.secondary_down());
+                let colors = RailColors::for_ui(ui);
                 let response = egui::Frame::new()
                     .fill(Palette::sidebar_fill(ui))
-                    .stroke(Stroke::new(1., RailColors::BORDER))
+                    .stroke(Stroke::new(1., colors.border))
                     .inner_margin(6)
                     .corner_radius(14)
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 4],
                         blur: 18,
                         spread: 0,
-                        color: Color32::from_black_alpha(80),
+                        color: colors.shadow,
                     })
                     .show(ui, |ui| {
                         let width = rect.width() - FRAME_INSET * 2.;
@@ -193,15 +221,21 @@ impl BenchUpApp {
         let width = (viewport.width() - compass_column * 2. - 24.)
             .min(760.)
             .max(160.);
-        let mut job = egui::text::LayoutJob::simple(
-            message.into_owned(),
-            FontId::proportional(12.),
-            Color32::from_rgb(245, 245, 245),
-            width,
-        );
+        let (fill, ink, border) = if ui.visuals().dark_mode {
+            (
+                Color32::from_rgb(59, 63, 65),
+                Color32::from_rgb(245, 245, 245),
+                Stroke::NONE,
+            )
+        } else {
+            let palette = Palette::for_ui(ui);
+            (palette.paper, palette.ink, Stroke::new(1., palette.border))
+        };
+        let mut job =
+            egui::text::LayoutJob::simple(message.into_owned(), FontId::proportional(12.), ink, width);
         job.wrap.max_rows = 3;
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-        let size = galley.size() + egui::vec2(24., 10.);
+        let size = galley.size() + egui::vec2(24., 10.) + Vec2::splat(2. * border.width);
         let corner = egui::pos2(rail.center().x - size.x * 0.5, rail.top() - 8. - size.y);
         if corner.y < viewport.top() {
             return;
@@ -216,7 +250,8 @@ impl BenchUpApp {
             .fade_in(false)
             .show(ui.ctx(), |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(59, 63, 65))
+                    .fill(fill)
+                    .stroke(border)
                     .inner_margin(egui::Margin::symmetric(12, 5))
                     .corner_radius(16)
                     .show(ui, |ui| {
@@ -232,6 +267,7 @@ impl BenchUpApp {
         overflow: bool,
         suppress_flyouts: bool,
     ) -> (Vec<Rect>, Vec<(usize, Rect)>) {
+        let colors = RailColors::for_ui(ui);
         let selection_shape = ui.painter().add(egui::Shape::Noop);
         let content_left = ui.cursor().left();
         let dragged = egui::DragAndDrop::payload::<Tool>(ui.ctx());
@@ -318,7 +354,7 @@ impl BenchUpApp {
                     egui::Popup::close_all(ui.ctx());
                 }
                 if placeholder {
-                    ui.painter().rect_filled(rect, 5, RailColors::HOVER);
+                    ui.painter().rect_filled(rect, 5, colors.hovered);
                 } else if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
@@ -328,7 +364,7 @@ impl BenchUpApp {
                     Stroke::new(
                         if placeholder { 2. } else { 1. },
                         if placeholder {
-                            RailColors::ACCENT
+                            colors.accent
                         } else {
                             Palette::for_ui(ui).border
                         },
@@ -357,7 +393,7 @@ impl BenchUpApp {
             let rect = slide(ui, tools[index], content_left, "tool_rail_selection");
             ui.painter().set(
                 selection_shape,
-                egui::Shape::rect_filled(rect, 10, RailColors::SELECTED),
+                egui::Shape::rect_filled(rect, 10, colors.selected),
             );
         }
         (tools, separators)
@@ -414,25 +450,24 @@ impl BenchUpApp {
             )
         });
         let highlighted = response.hovered() || response.has_focus();
+        let colors = RailColors::for_ui(ui);
         if placeholder || !active && highlighted {
-            ui.painter().rect_filled(rect, 10, RailColors::HOVER);
+            ui.painter().rect_filled(rect, 10, colors.hovered);
         }
         if placeholder {
             ui.painter().rect_stroke(
                 rect,
                 10,
-                Stroke::new(1., RailColors::ACCENT),
+                Stroke::new(1., colors.accent),
                 egui::StrokeKind::Inside,
             );
         }
         let color = if active {
-            RailColors::ACCENT
+            colors.accent
         } else if highlighted {
-            RailColors::INK
-        } else if ui.visuals().dark_mode {
-            RailColors::MUTED
+            colors.ink
         } else {
-            Palette::for_ui(ui).muted
+            colors.muted
         };
         let mut job = tool_label_layout(
             label,
