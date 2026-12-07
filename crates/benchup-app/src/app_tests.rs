@@ -540,11 +540,11 @@ impl Harness {
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
         let order = [Outliner, EntityInfo, Units, Components, Tags, Display, View,
-            TimeCostEstimates, Materials, History, Appearance, Router];
+            Materials, History, Appearance, Router];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
         for key in ["outliner", "entity_info", "units", "components", "tags",
-            "display", "view", "time_cost_estimates", "materials", "history"] {
+            "display", "view", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
         }
         harness.frame(vec![], egui::Modifiers::NONE);
@@ -842,7 +842,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                     (bounds.y1 <= 64. && node.label() == Some(label)).then_some((node, bounds))
                 })
                 .unwrap_or_else(|| panic!("Missing section {label} at width {width}"));
-            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Cut list"), "{label}");
+            assert_eq!(!node.is_disabled(), matches!(label, "Design" | "Cut list" | "Estimate"), "{label}");
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
@@ -880,6 +880,15 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
                 }
                 assert_eq!(h.app.main_section, MainSection::Design);
                 assert!(h.app.viewport.is_positive());
+                continue;
+            }
+            if label == "Estimate" {
+                assert_eq!(h.app.main_section, MainSection::Estimate);
+                assert_eq!(h.app.viewport, Rect::NOTHING);
+                let content = h.frame(vec![], egui::Modifiers::NONE);
+                text_position(&content, tr!("estimate_stage.lead"));
+                h.app.main_section = MainSection::Design;
+                h.frame(vec![], egui::Modifiers::NONE);
                 continue;
             }
             assert!(window_commands(&h.click(center)).is_empty(), "{label}");
@@ -6315,7 +6324,6 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
             InspectorSection::Components,
             InspectorSection::Display,
             InspectorSection::View,
-            InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
             InspectorSection::Appearance,

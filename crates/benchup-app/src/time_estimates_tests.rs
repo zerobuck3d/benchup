@@ -63,7 +63,7 @@ fn pocket_joints_are_counted_and_use_their_saved_workshop_allowances() {
     let report = app.time_estimate_report();
     assert_eq!(report.joinery.len(), kinds.len());
     for (row, kind) in report.joinery.iter().zip(kinds) {
-        assert_eq!(row, &[kind.label().to_owned(), "1".to_owned(), "7".to_owned(), "0 h 7 min".to_owned()]);
+        assert_eq!(row, &[kind.label().to_owned(), "1".to_owned(), "7".to_owned(), "7 min".to_owned()]);
     }
 }
 
@@ -122,17 +122,17 @@ fn whole_project_joinery_counts_records_and_adds_only_active_work_to_the_report(
     assert_eq!(
         whole_project.joinery,
         [
-            ["Half lap", "2", "10", "0 h 20 min"].map(str::to_owned),
-            ["Dovetail", "1", "25", "0 h 25 min"].map(str::to_owned),
+            ["Half lap", "2", "10", "20 min"].map(str::to_owned),
+            ["Dovetail", "1", "25", "25 min"].map(str::to_owned),
         ]
     );
     assert_eq!(
         whole_project.tasks[0],
-        ["Joinery (whole project)", "0 h 45 min", "0 h 0 min"].map(str::to_owned)
+        ["Joinery (whole project)", "45 min", "0 min"].map(str::to_owned)
     );
     assert_eq!(
         whole_project.totals,
-        ["1 h 57 min", "0 h 57 min", "1 h 0 min"].map(str::to_owned)
+        ["1 h 57 min", "57 min", "1 h 0 min"].map(str::to_owned)
     );
     assert_eq!(&whole_project.summary[1..], &whole_project.totals[1..]);
 
@@ -144,7 +144,7 @@ fn whole_project_joinery_counts_records_and_adds_only_active_work_to_the_report(
     assert_eq!(joinery_only.tasks.as_slice(), &whole_project.tasks[..1]);
     assert_eq!(
         joinery_only.totals,
-        ["0 h 45 min", "0 h 45 min", "0 h 0 min"].map(str::to_owned)
+        ["45 min", "45 min", "0 min"].map(str::to_owned)
     );
     assert!(
         crate::estimate_pdf::render(&joinery_only)
@@ -159,7 +159,7 @@ fn whole_project_joinery_counts_records_and_adds_only_active_work_to_the_report(
     let no_joints = app.time_estimate_report();
     assert!(no_joints.joinery.is_empty());
     assert!(no_joints.tasks.is_empty());
-    assert_eq!(no_joints.totals, ["0 h 0 min"; 3].map(str::to_owned));
+    assert_eq!(no_joints.totals, ["0 min"; 3].map(str::to_owned));
 }
 
 #[test]
@@ -356,8 +356,12 @@ fn settings_defaults_partial_data_and_invalid_values_restore_safely() {
 
 #[test]
 fn duration_formatting_handles_rounding_small_work_and_overflow() {
-    assert_eq!(format_minutes(0.), "0 h 0 min");
+    assert_eq!(format_minutes(0.), "0 min");
     assert_eq!(format_minutes(0.1), "<1 min");
+    assert_eq!(format_minutes(17.2), "17 min");
+    assert_eq!(glue_area_value(0.), "—");
+    assert_eq!(glue_area_value(0.001), "<0.01 m²");
+    assert_eq!(glue_area_value(1.23456), "1.23 m²");
     assert_eq!(format_minutes(59.9), "1 h 0 min");
     assert_eq!(format_minutes(1501.), "25 h 1 min");
     assert_eq!(format_minutes(f64::INFINITY), "Exceeds estimate range");
@@ -623,31 +627,6 @@ fn every_finish_coat_is_separate_with_final_wait_only_on_its_last_coat() {
 
 #[test]
 fn material_estimate_prices_purchased_stock_and_flags_missing_prices() {
-    fn labels(app: &mut BenchUpApp) -> String {
-        fn collect(shape: &egui::Shape, text: &mut String) {
-            match shape {
-                egui::Shape::Text(label) => {
-                    text.push_str(&label.galley.job.text);
-                    text.push('\n');
-                }
-                egui::Shape::Vec(shapes) => {
-                    for shape in shapes {
-                        collect(shape, text);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let ctx = egui::Context::default();
-        let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            app.material_cost_estimate_contents(ui);
-        });
-        let mut text = String::new();
-        for shape in output.shapes {
-            collect(&shape.shape, &mut text);
-        }
-        text
-    }
     let mut doc = Document::default();
     let face = rectangle(&mut doc.model, DVec3::ZERO);
     doc.model.push_pull(face, 0.019).unwrap();
@@ -676,20 +655,16 @@ fn material_estimate_prices_purchased_stock_and_flags_missing_prices() {
     rectangle(&mut app.doc.model, DVec3::X * 20.);
     app.project.modified = false; // Treat the supplied document as already saved.
     let before = app.doc.model.clone();
-    let text = labels(&mut app);
+    let scope = BTreeSet::new();
+    let breakdown = app.estimate_breakdown(&scope);
     assert_eq!(app.estimate_cache.material_recomputations, 1);
-    assert_eq!(labels(&mut app), text);
+    app.estimate_breakdown(&scope);
     assert_eq!(app.estimate_cache.material_recomputations, 1);
-    for label in ["Quantity", "Unit price (CAD)", "Amount (CAD)"] {
-        assert!(text.contains(label), "Missing {label}: {text}");
-    }
-    assert!(!text.contains("Estimate incomplete"), "{text}");
-    assert!(!text.contains("Material total"), "{text}");
-    assert_eq!(
-        text.matches("CAD").count(),
-        2,
-        "Currency belongs in table headers: {text}"
-    );
+    // Unassigned solids and loose faces do not make the estimate incomplete.
+    assert!(!breakdown.partial());
+    assert_eq!(breakdown.wood.len(), 1);
+    assert_eq!(breakdown.wood[0].quantity, 1);
+    assert_eq!(breakdown.wood[0].price, Some(42.5));
     for (currency, price, expected) in [
         ("EUR", 42.5, "42.50"),
         ("JPY", 1234.6, "1235"),
@@ -697,41 +672,18 @@ fn material_estimate_prices_purchased_stock_and_flags_missing_prices() {
     ] {
         app.general_settings.stock.currency = currency.into();
         app.general_settings.stock.wood[0].price = price;
-        let text = labels(&mut app);
-        assert!(text.contains(&format!("Unit price ({currency})")), "{text}");
-        assert!(text.contains(&format!("Amount ({currency})")), "{text}");
-        assert_eq!(
-            text.matches(currency).count(),
-            2,
-            "Currency belongs in table headers: {text}"
-        );
-        assert_eq!(
-            text.lines()
-                .filter(|line| *line == format!("{currency} {expected}"))
-                .count(),
-            0,
-            "The detail must not repeat the KPI total: {text}"
-        );
-        assert_eq!(
-            text.lines().filter(|line| *line == expected).count(),
-            2,
-            "Unit price and amount must stay numeric and use the selected currency's precision: {text}"
-        );
-        assert!(!text.contains("CAD"), "{text}");
+        let breakdown = app.estimate_breakdown(&scope);
+        // Prices use the selected currency's precision, without repacking the stock.
+        assert_eq!(currency::format_value(currency, breakdown.wood[0].price.unwrap()), expected);
+        assert_eq!(currency::format_value(currency, breakdown.materials_total()), expected);
         assert_eq!(app.estimate_cache.material_recomputations, 1);
     }
     app.general_settings.stock.wood.clear();
-    let text = labels(&mut app);
+    let breakdown = app.estimate_breakdown(&scope);
     assert_eq!(app.estimate_cache.material_recomputations, 1);
-    assert!(text.contains("Price unavailable"), "{text}");
-    assert!(!text.contains("Priced subtotal"), "{text}");
-    assert!(!text.lines().any(|line| line == "GBP 0.00"), "{text}");
-    assert_eq!(
-        text.matches("GBP").count(),
-        2,
-        "Currency belongs in table headers: {text}"
-    );
-    assert!(text.contains("Estimate incomplete"), "{text}");
+    assert_eq!(breakdown.wood[0].price, None);
+    assert_eq!(breakdown.materials_total(), 0.);
+    assert!(breakdown.partial());
     assert_eq!(app.doc.model, before);
     assert!(!app.project.modified);
 }
@@ -1342,18 +1294,7 @@ fn finishing_costs_report_unknown_products_coverage_and_prices() {
 }
 
 #[test]
-fn unified_cost_table_groups_stock_and_finishes_with_one_header() {
-    fn collect(shape: &egui::Shape, labels: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(text) => labels.push(text.galley.job.text.clone()),
-            egui::Shape::Vec(shapes) => {
-                for shape in shapes {
-                    collect(shape, labels);
-                }
-            }
-            _ => {}
-        }
-    }
+fn stock_and_finishes_are_priced_together_in_the_breakdown_and_report() {
     let mut doc = Document::default();
     let face = rectangle(&mut doc.model, DVec3::ZERO);
     doc.model.push_pull(face, 0.019).unwrap();
@@ -1389,38 +1330,14 @@ fn unified_cost_table_groups_stock_and_finishes_with_one_header() {
     app.time_estimates.stain.enabled = true;
     app.time_estimates.stain.product_id = Some(paint.id);
     app.general_settings.stock.finishes = vec![paint];
-    let ctx = egui::Context::default();
-    let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-        ui.set_width(600.);
-        app.material_cost_estimate_contents(ui);
-    });
-    let mut labels = Vec::new();
-    for shape in output.shapes {
-        collect(&shape.shape, &mut labels);
-    }
-    for label in ["Cost estimate", "Item", "Quantity", "Wood stock", "Paint"] {
-        assert_eq!(
-            labels.iter().filter(|text| text.as_str() == label).count(),
-            1,
-            "{labels:?}"
-        );
-    }
-    let wood = labels.iter().position(|text| text == "Wood stock").unwrap();
-    let paint = labels.iter().position(|text| text == "Paint").unwrap();
-    assert!(wood < paint);
-    assert!(labels.iter().any(|text| text == "White paint"));
-    assert_eq!(labels.iter().filter(|text| text.as_str() == "1").count(), 2);
-    assert!(
-        !labels
-            .iter()
-            .any(|text| text.contains("1 container") || text.contains("1 piece"))
-    );
-
-    assert!(
-        !labels
-            .iter()
-            .any(|text| text == "Finishing products" || text == "Material total")
-    );
+    let breakdown = app.estimate_breakdown(&BTreeSet::new());
+    assert_eq!(breakdown.wood.len(), 1);
+    assert_eq!(breakdown.wood[0].name, "Panel stock");
+    assert_eq!(breakdown.finishes.len(), 1);
+    assert_eq!(breakdown.finishes[0].name, "White paint");
+    assert_eq!(breakdown.finishes[0].containers, Some(1.));
+    assert_eq!(breakdown.finishes[0].amount, Some(25.));
+    assert_eq!(breakdown.materials_total(), 67.5);
     let report = app.time_estimate_report();
     assert_eq!(report.summary[0], "USD 67.50");
     assert_eq!(report.costs.len(), 2);
@@ -1555,7 +1472,7 @@ fn wood_glue_area_appears_in_the_estimate_report_independent_of_selection() {
     );
     app.selected = BTreeSet::from([second]);
     let report = app.time_estimate_report();
-    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 6.0000 m²"));
+    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 6.00 m²"));
 }
 
 
@@ -1612,11 +1529,11 @@ fn router_time_counts_saved_source_lengths_and_adds_work_without_waiting() {
     let report = app.time_estimate_report();
     assert_eq!(
         report.tasks,
-        vec![["Router (whole project)", "0 h 18 min", "0 h 0 min"].map(str::to_owned)]
+        vec![["Router (whole project)", "18 min", "0 min"].map(str::to_owned)]
     );
     assert_eq!(
         report.totals,
-        ["0 h 18 min", "0 h 18 min", "0 h 0 min"].map(str::to_owned)
+        ["18 min", "18 min", "0 min"].map(str::to_owned)
     );
     app.selected.insert(none);
     app.doc.model.hidden.insert(second);
@@ -1626,12 +1543,12 @@ fn router_time_counts_saved_source_lengths_and_adds_work_without_waiting() {
     assert_eq!(selected.totals, report.totals);
     // Removing the last route with a profile also removes that setup allowance.
     app.doc.model.routes.remove(&third);
-    assert_eq!(app.time_estimate_report().totals[1], "0 h 13 min");
+    assert_eq!(app.time_estimate_report().totals[1], "13 min");
     app.doc.model.routes.clear();
     assert!(app.time_estimate_report().tasks.is_empty());
     assert_eq!(
         app.time_estimate_report().totals,
-        ["0 h 0 min"; 3].map(str::to_owned)
+        ["0 min"; 3].map(str::to_owned)
     );
 }
 
@@ -1665,54 +1582,6 @@ fn routing_rates_default_for_older_data_and_sanitize_independently() {
 }
 
 #[test]
-fn router_section_shows_profile_length_and_work_with_zero_finishing_area() {
-    let mut model = Model::default();
-    let edge = model.add_edge(DVec3::ZERO, DVec3::X * 2.).unwrap();
-    model
-        .routes
-        .insert(edge, benchup_core::router::Settings::default());
-    let mut app = BenchUpApp::with_document(
-        Document {
-            model,
-            ..Default::default()
-        },
-        None,
-        true,
-    );
-    let ctx = egui::Context::default();
-    sidebar::set_section_open(&ctx, ROUTER_SECTION_KEY, true);
-    let input = || egui::RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640., 1800.))),
-        ..Default::default()
-    };
-    let _ = ctx.run_test_ui(input(), |ui| app.time_estimates_contents(ui));
-    let output = ctx.run_test_ui(input(), |ui| app.time_estimates_contents(ui));
-    fn contains(shape: &egui::Shape, label: &str) -> bool {
-        match shape {
-            egui::Shape::Text(text) => text.galley.job.text == label,
-            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| contains(shape, label)),
-            _ => false,
-        }
-    }
-    for label in [
-        tr!("time_estimates.router_whole_project"),
-        tr!("time_estimates.router_task"),
-        Profile::Chamfer.label(),
-        "0 h 7 min",
-    ] {
-        assert!(
-            output
-                .shapes
-                .iter()
-                .any(|shape| contains(&shape.shape, label)),
-            "missing {label}"
-        );
-    }
-    assert!(app.doc.history.is_empty());
-    assert_eq!(crate::icons::section_icon(ROUTER_SECTION_KEY), "router");
-}
-
-#[test]
 fn wood_glue_estimate_counts_touching_coated_faces_once() {
     let mut stock = Model::default();
     let face = rectangle(&mut stock, DVec3::ZERO);
@@ -1725,5 +1594,5 @@ fn wood_glue_estimate_counts_touching_coated_faces_once() {
     );
     // Each face is 6 m², with a 3 m² matching patch between them.
     let report = app.time_estimate_report();
-    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 9.0000 m²"));
+    assert!(report.notes.iter().any(|note| note == "Wood glue coverage (whole project): 9.00 m²"));
 }

@@ -84,6 +84,10 @@ mod construction_guides;
 mod dimension_overlay;
 #[path = "drawing_inference.rs"]
 mod drawing_inference;
+#[path = "estimate_pricing.rs"]
+mod estimate_pricing;
+#[path = "estimate_stage.rs"]
+mod estimate_stage;
 #[path = "entity_gizmo.rs"]
 mod entity_gizmo;
 #[path = "section_gizmo.rs"]
@@ -165,6 +169,8 @@ mod selection_toolbar;
 mod solid_tools;
 #[path = "space_mouse.rs"]
 mod space_mouse;
+#[path = "stage_panels.rs"]
+mod stage_panels;
 #[path = "stock_settings.rs"]
 mod stock_settings;
 #[path = "image_tools.rs"]
@@ -215,7 +221,7 @@ impl MainSection {
     }
 
     fn enabled(self) -> bool {
-        matches!(self, Self::Design | Self::CutList)
+        matches!(self, Self::Design | Self::CutList | Self::Estimate)
     }
 
     fn has_modeling_tools(self) -> bool {
@@ -540,6 +546,8 @@ pub struct BenchUpApp {
     time_estimates: time_estimates::Settings,
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
+    cutting_rates: time_estimates::CuttingRates,
+    estimate: estimate_stage::Preferences,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     sketch_stock_id: Option<benchup_core::MaterialId>,
@@ -549,6 +557,8 @@ pub struct BenchUpApp {
     inspector_layout: sidebar::InspectorLayout,
     /// The Cut list stage's sidebars, docked like Design's but laid out separately.
     cut_list_sidebar: sidebar::SidebarLayout<cut_list_stage::CutListSection>,
+    /// The Estimate stage's sidebars, docked like Design's but laid out separately.
+    estimate_sidebar: sidebar::SidebarLayout<estimate_stage::EstimateSection>,
     component_filter: String,
     new_tag_name: String,
     tag_rename: Option<(u64, String)>,
@@ -750,6 +760,8 @@ impl BenchUpApp {
             time_estimates: Default::default(),
             joinery_rates: Default::default(),
             router_rates: Default::default(),
+            cutting_rates: Default::default(),
+            estimate: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             sketch_stock_id: None,
@@ -758,6 +770,7 @@ impl BenchUpApp {
             inspector_order: sidebar::InspectorSection::ALL,
             inspector_layout: sidebar::InspectorLayout::default(),
             cut_list_sidebar: Default::default(),
+            estimate_sidebar: Default::default(),
             component_filter: String::new(),
             new_tag_name: String::new(),
             tag_rename: None,
@@ -3272,6 +3285,12 @@ impl BenchUpApp {
                 self.export_time_estimates(ctx);
                 ui.close();
             }
+            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("client_quote.generate"), Some("export_pdf")))
+                .on_hover_text(tr!("client_quote.generate_hint"))
+                .menu_activated() {
+                self.export_client_quote(ctx);
+                ui.close();
+            }
             if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.print_workshop_labels"), Some("export_pdf")))
                 .on_hover_text(tr!("app.create_a_printable_label_for_each_piece_in"))
                 .menu_activated() {
@@ -4071,7 +4090,7 @@ impl BenchUpApp {
             self.finish_edit(tr!("app.assign_stock_material"), before, ui.ctx());
         }
         ui.add_space(12.);
-        self.surface_treatment_info(ui);
+        self.surface_treatment_info(ui, time_estimates::TreatmentKeys::Entity);
     }
 
     fn entity_info_contents(&mut self, ui: &mut egui::Ui) {
@@ -7544,6 +7563,9 @@ impl eframe::App for BenchUpApp {
             self.project.cut_scope = None;
             self.project.cut_list = Default::default();
         }
+        if self.main_section != MainSection::Estimate {
+            self.project.estimate = Default::default();
+        }
         match self.main_section {
             MainSection::Design => {
                 self.prepare_image_adjustment(&ctx);
@@ -7557,6 +7579,7 @@ impl eframe::App for BenchUpApp {
                 self.material_removal_window(&ctx);
             }
             MainSection::CutList => self.cut_list_stage(ui),
+            MainSection::Estimate => self.estimate_stage(ui),
             section => {
                 self.viewport = Rect::NOTHING;
                 let colors = Palette::for_ui(ui);

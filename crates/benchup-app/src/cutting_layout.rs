@@ -120,6 +120,9 @@ pub(crate) struct Stock {
     pub length: u64,
     pub width: u64,
     pub placements: Vec<Placement>,
+    /// Straight saw cuts this layout needs: the edge trims, and for each piece the
+    /// cuts that free it from its part of the sheet.
+    pub cuts: usize,
     usable: Rect,
     free: Vec<Free>,
 }
@@ -131,10 +134,13 @@ impl Stock {
             length: length.saturating_sub(2 * trim),
             width: width.saturating_sub(2 * trim),
         };
+        // Trimming takes one cut along each side of the sheet.
+        let cuts = if trim > 0 { 4 } else { 0 };
         Self {
             length,
             width,
             placements: Vec::new(),
+            cuts,
             usable,
             free: vec![Free { rect: usable, strip: false }],
         }
@@ -259,6 +265,9 @@ fn pack(pieces: &[Piece], settings: Settings, order: Order, split: Split) -> Lay
             };
             let stock = &mut layout.stock[stock_index];
             let free = stock.free.remove(free_index);
+            // One cut across the free rectangle and one along it, unless the piece
+            // already spans that side.
+            stock.cuts += usize::from(free.rect.length > l) + usize::from(free.rect.width > w);
             stock.placements.push(Placement {
                 mark: piece.mark,
                 rect: Rect {

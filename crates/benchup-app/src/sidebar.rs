@@ -23,7 +23,7 @@ pub(super) use docking::stage_side_widths;
 
 const ORDER_PREFERENCE_KEY: &str = "benchup.inspector-order.v1";
 
-const PREFERENCE_KEY: &str = "benchup.inspector.v1";
+pub(super) const PREFERENCE_KEY: &str = "benchup.inspector.v1";
 const OUTLINER_SEARCH_ID: &str = "outliner_search";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -69,6 +69,8 @@ pub(super) struct InspectorPreferences {
     left_docking: Option<docking::DockLayout<InspectorSection>>,
     /// The Cut list stage's own sidebar layout, separate from Design's.
     cut_list_sidebar: SidebarDocking<cut_list_stage::CutListSection>,
+    /// The Estimate stage's own sidebar layout, separate from Design's.
+    estimate_sidebar: SidebarDocking<estimate_stage::EstimateSection>,
     component_filter: String,
     outliner_filter: String,
     shortcut_filter: String,
@@ -90,6 +92,8 @@ pub(super) struct InspectorPreferences {
     time_estimates: time_estimates::Settings,
     joinery_rates: time_estimates::JoineryRates,
     router_rates: time_estimates::RouterRates,
+    cutting_rates: time_estimates::CuttingRates,
+    estimate: estimate_stage::Preferences,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
     sketch_stock_id: Option<benchup_core::MaterialId>,
@@ -143,6 +147,7 @@ impl Default for InspectorPreferences {
             left_width: 300.,
             left_docking: None,
             cut_list_sidebar: Default::default(),
+            estimate_sidebar: Default::default(),
             component_filter: String::new(),
             outliner_filter: String::new(),
             shortcut_filter: String::new(),
@@ -159,6 +164,8 @@ impl Default for InspectorPreferences {
             time_estimates: Default::default(),
             joinery_rates: Default::default(),
             router_rates: Default::default(),
+            cutting_rates: Default::default(),
+            estimate: Default::default(),
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
             sketch_stock_id: None,
@@ -1201,6 +1208,7 @@ impl BenchUpApp {
         );
         self.inspector_order = self.inspector_layout.order();
         self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
+        self.estimate_sidebar = SidebarLayout::restore_stage(&preferences.estimate_sidebar);
         for position in preferences.scroll_positions.values_mut() {
             *position = valid_scroll_position(*position);
         }
@@ -1298,6 +1306,10 @@ impl BenchUpApp {
         self.joinery_rates.sanitize();
         self.router_rates = preferences.router_rates;
         self.router_rates.sanitize();
+        self.cutting_rates = preferences.cutting_rates;
+        self.cutting_rates.sanitize();
+        self.estimate = preferences.estimate.clone();
+        self.estimate.pricing.sanitize();
         self.finish_product_filters = preferences.finish_product_filters.clone();
         self.stock_material_filter = preferences.stock_material_filter.clone();
         self.wood_type_filters = preferences.wood_type_filters.clone();
@@ -1406,6 +1418,7 @@ impl BenchUpApp {
             left_width: self.left_inspector_width,
             left_docking: layout.left_dock.clone(),
             cut_list_sidebar: self.cut_list_sidebar.saved(),
+            estimate_sidebar: self.estimate_sidebar.saved(),
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shortcut_filter: self.shortcut_filter.clone(),
@@ -1435,6 +1448,8 @@ impl BenchUpApp {
             time_estimates: self.time_estimates.clone(),
             joinery_rates: self.joinery_rates.clone(),
             router_rates: self.router_rates,
+            cutting_rates: self.cutting_rates,
+            estimate: self.estimate.clone(),
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
             sketch_stock_id: self.sketch_stock_id,
@@ -1522,13 +1537,22 @@ pub(super) enum InspectorSection {
     Display,
     View,
     Units,
-    TimeCostEstimates,
     Materials,
     History,
     Appearance,
     Router,
-    // Legacy serialized section retained only to migrate saved layouts.
+    // Legacy serialized sections retained only to migrate saved layouts. They come
+    // last because shown sections index per-section arrays of length COUNT. Time
+    // and cost estimates moved to the Estimate stage.
+    TimeCostEstimates,
     Fasteners,
+}
+
+impl InspectorSection {
+    /// Sections that are no longer shown, kept so older saved layouts still load.
+    pub(super) fn retired(self) -> bool {
+        matches!(self, Self::TimeCostEstimates | Self::Fasteners)
+    }
 }
 
 pub(super) fn restore_order(
@@ -1546,7 +1570,7 @@ pub(super) fn restore_order(
     };
     let mut order = Vec::new();
     for section in saved {
-        if section==InspectorSection::Fasteners {continue;}
+        if section.retired() {continue;}
         if order.contains(&section) {
             return InspectorSection::ALL;
         }
@@ -1561,7 +1585,6 @@ pub(super) fn restore_order(
         InspectorSection::Display,
         InspectorSection::View,
         InspectorSection::Units,
-        InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
         InspectorSection::Appearance,
@@ -1592,6 +1615,15 @@ mod preference_tests {
         let mut old=InspectorSection::ALL.to_vec();old.insert(2,InspectorSection::Fasteners);
         eframe::set_value(&mut storage,ORDER_PREFERENCE_KEY,&old);
         assert_eq!(restore_order(Some(&storage)),InspectorSection::ALL);
+    }
+
+    #[test]
+    fn retired_estimates_section_is_removed_without_resetting_saved_order() {
+        let mut storage=SavedPreferences::default();
+        let mut old: Vec<_> = InspectorSection::ALL.to_vec();
+        old.insert(4, InspectorSection::TimeCostEstimates);
+        eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &old);
+        assert_eq!(restore_order(Some(&storage)), InspectorSection::ALL);
     }
 
     #[test]
@@ -4651,8 +4683,6 @@ mod preference_tests {
             ("time_estimates_stain", true),
             ("time_estimates_varnish", false),
             ("time_estimates_material_cost", true),
-            (time_estimates::JOINERY_SECTION_KEY, false),
-            (time_estimates::ROUTER_SECTION_KEY, true),
         ];
         for (key, open) in subsections {
             set_section_open(&ctx, key, open);
@@ -4785,7 +4815,7 @@ mod preference_tests {
                     time_estimates::treatment_controls(
                         ui,
                         &mut app.time_estimates,
-                        true,
+                        time_estimates::TreatmentKeys::Settings,
                         &app.general_settings.stock.finishes,
                         &mut app.finish_product_filters,
                     );
@@ -4810,7 +4840,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn estimator_appends_to_previously_complete_orders() {
+    fn missing_sections_append_to_previously_complete_orders() {
         let previous = vec![
             InspectorSection::View,
             InspectorSection::Units,
@@ -4825,7 +4855,6 @@ mod preference_tests {
         let restored = restore_order(Some(&storage));
         assert_eq!(&restored[..previous.len()], previous.as_slice());
         assert_eq!(&restored[previous.len()..], &[
-            InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
             InspectorSection::Appearance,
@@ -4850,7 +4879,6 @@ mod preference_tests {
             InspectorSection::Components,
             InspectorSection::View,
             InspectorSection::Units,
-            InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
             InspectorSection::Appearance,
@@ -4950,7 +4978,6 @@ mod preference_tests {
         assert_eq!(&restored[..previous.len()], previous.as_slice());
         assert_eq!(&restored[previous.len()..], &[
             InspectorSection::Units,
-            InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
             InspectorSection::Appearance,
@@ -5199,7 +5226,6 @@ mod preference_tests {
                 InspectorSection::Components,
                 InspectorSection::View,
                 InspectorSection::Units,
-                InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
                 InspectorSection::Appearance,
@@ -5226,7 +5252,8 @@ mod preference_tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
         let mut expected = previous;
-        expected.retain(|s| *s != InspectorSection::Outliner);
+        // The retired estimates section is dropped; the Estimate stage replaced it.
+        expected.retain(|s| !matches!(s, InspectorSection::Outliner | InspectorSection::TimeCostEstimates));
         expected.extend([
             InspectorSection::Materials,
             InspectorSection::History,
@@ -5433,7 +5460,7 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 12;
+    pub(super) const COUNT: usize = 11;
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
@@ -5444,7 +5471,6 @@ impl InspectorSection {
         Self::Tags,
         Self::Display,
         Self::View,
-        Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
         Self::Router,
@@ -5780,7 +5806,7 @@ fn inspector_section_sized<R>(
             .into_iter()
             .find(|section| section.id() == key)
             .map_or(primary, InspectorSection::default_open),
-        has_action: matches!(key, "materials" | "time_cost_estimates"),
+        has_action: key == "materials",
         flush: key == "outliner",
     };
     inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)
@@ -5883,10 +5909,16 @@ pub(super) fn scope_control(ui: &mut egui::Ui, selection: &mut bool, can_select:
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
-                for (value, label, hover, enabled) in [
+                let mut segments = [
                     (false, tr!("estimate_stage.scope_whole"), hover[0], true),
                     (true, tr!("estimate_stage.scope_selection"), hover[1], can_select),
-                ] {
+                ];
+                // Inside a right-to-left layout the row is laid out from the right, so
+                // the segments are added in reverse to keep Whole project first.
+                if ui.layout().prefer_right_to_left() {
+                    segments.reverse();
+                }
+                for (value, label, hover, enabled) in segments {
                     let response = ui
                         .add_enabled(enabled, egui::Button::selectable(*selection == value, label).corner_radius(4))
                         .on_hover_text(hover)
@@ -5897,6 +5929,88 @@ pub(super) fn scope_control(ui: &mut egui::Ui, selection: &mut bool, can_select:
                 }
             });
         });
+}
+
+/// The segments of [`scope_control`] in accessibility updates, from left to right,
+/// with whether each one is active.
+#[cfg(test)]
+pub(super) fn scope_segments(outputs: &[&egui::FullOutput]) -> Vec<(String, bool)> {
+    let mut nodes = std::collections::BTreeMap::new();
+    for output in outputs {
+        if let Some(update) = &output.platform_output.accesskit_update {
+            nodes.extend(update.nodes.iter().cloned());
+        }
+    }
+    let labels = [tr!("estimate_stage.scope_whole"), tr!("estimate_stage.scope_selection")];
+    let mut segments: Vec<_> = nodes
+        .values()
+        .filter(|node| node.label().is_some_and(|label| labels.contains(&label)))
+        .map(|node| {
+            let left = node.bounds().map_or(0., |bounds| bounds.x0);
+            let active = node.toggled() == Some(egui::accesskit::Toggled::True);
+            (left, node.label().unwrap_or_default().to_owned(), active)
+        })
+        .collect();
+    segments.sort_by(|a, b| a.0.total_cmp(&b.0));
+    segments.into_iter().map(|(_, label, active)| (label, active)).collect()
+}
+
+#[cfg(test)]
+mod scope_control_tests {
+    use super::*;
+
+    /// The centre of the first text shape reading `label`.
+    fn text_at(output: &egui::FullOutput, label: &str) -> Option<egui::Pos2> {
+        fn visit(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.pos + text.galley.rect.center().to_vec2())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| visit(shape, label)),
+                _ => None,
+            }
+        }
+        output.shapes.iter().find_map(|shape| visit(&shape.shape, label))
+    }
+
+    #[test]
+    fn whole_project_comes_first_and_the_saved_choice_is_active_in_any_layout() {
+        let [whole, selection] = [tr!("estimate_stage.scope_whole"), tr!("estimate_stage.scope_selection")];
+        for layout in [egui::Layout::left_to_right(egui::Align::Center), egui::Layout::right_to_left(egui::Align::Center)] {
+            for selected in [false, true] {
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.);
+                let mut choice = selected;
+                let mut time = 0.;
+                let mut frame = |events: Vec<egui::Event>| {
+                    time += 1.;
+                    let input = egui::RawInput { events, time: Some(time), ..Default::default() };
+                    ctx.run_test_ui(input, |ui| {
+                        ui.with_layout(layout, |ui| {
+                            scope_control(ui, &mut choice, true, ["whole hover", "selection hover"]);
+                        });
+                    })
+                };
+                let output = frame(vec![]);
+                assert_eq!(
+                    scope_segments(&[&output]),
+                    [(whole.to_owned(), !selected), (selection.to_owned(), selected)],
+                    "{layout:?}"
+                );
+                // Each segment explains its own scope on hover.
+                for (label, hover) in [(whole, "whole hover"), (selection, "selection hover")] {
+                    let pos = text_at(&output, label).unwrap();
+                    let mut shown = false;
+                    for _ in 0..3 {
+                        let hovered = frame(vec![egui::Event::PointerMoved(pos)]);
+                        shown |= text_at(&hovered, hover).is_some();
+                    }
+                    assert!(shown, "{label} shows {hover} in {layout:?}");
+                }
+            }
+        }
+    }
 }
 
 fn inspector_search<'a>(ui: &egui::Ui, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {

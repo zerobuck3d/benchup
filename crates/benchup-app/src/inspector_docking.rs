@@ -496,6 +496,7 @@ impl InspectorLayout {
     ) -> Self {
         let mut right = right.cloned().unwrap_or_else(|| DockLayout::stack(order));
         right.remove(InspectorSection::Fasteners);
+        right.remove(InspectorSection::TimeCostEstimates);
         let mut left = match left {
             Some(saved) => saved.clone(),
             None => {
@@ -506,6 +507,7 @@ impl InspectorLayout {
             }
         };
         left.remove(InspectorSection::Fasteners);
+        left.remove(InspectorSection::TimeCostEstimates);
         let mut present = Vec::new();
         if !right.valid(0, &mut BTreeSet::new(), &mut present)
             || !left.valid(0, &mut BTreeSet::new(), &mut present)
@@ -1204,7 +1206,7 @@ impl DockSection for InspectorSection {
     }
 
     fn has_header_action(self) -> bool {
-        matches!(self, Self::Materials | Self::TimeCostEstimates)
+        self == Self::Materials
     }
 
     fn flush_body(self) -> bool {
@@ -1222,12 +1224,11 @@ impl SectionContents<InspectorSection> for BenchUpApp {
             InspectorSection::Display => self.display_contents(ui),
             InspectorSection::View => self.view_contents(ui),
             InspectorSection::Units => self.units_contents(ui),
-            InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
             InspectorSection::Materials => self.materials_contents(ui),
             InspectorSection::History => self.history_contents(ui),
             InspectorSection::Appearance => self.appearance_contents(ui),
             InspectorSection::Router => self.router_contents(ui),
-            InspectorSection::Fasteners => {}
+            InspectorSection::TimeCostEstimates | InspectorSection::Fasteners => {}
         }
     }
 
@@ -1244,16 +1245,6 @@ impl SectionContents<InspectorSection> for BenchUpApp {
                 self.settings_open = true;
                 ui.close();
             }
-        } else if ui
-            .add_enabled(
-                !self.project.blocked(),
-                egui::Button::new(tr!("inspector_docking.generate_pdf")),
-            )
-            .on_hover_text(tr!("inspector_docking.export_time_and_cost_estimates_as_pdf"))
-            .clicked()
-        {
-            self.export_time_estimates(ui.ctx());
-            ui.close();
         }
     }
 
@@ -1291,6 +1282,30 @@ mod tests {
             restored.left_dock,
             Some(DockLayout::stack(&[InspectorSection::Outliner]))
         );
+    }
+    #[test]
+    fn retired_estimates_pane_is_removed_from_both_sidebars() {
+        let right = DockLayout::Split {
+            id: 90,
+            horizontal: true,
+            ratio: 0.5,
+            first: Box::new(DockLayout::Stack {
+                id: 91,
+                sections: vec![InspectorSection::TimeCostEstimates],
+            }),
+            second: Box::new(DockLayout::Stack {
+                id: 92,
+                sections: InspectorSection::ALL
+                    .into_iter()
+                    .filter(|section| *section != InspectorSection::Outliner)
+                    .collect(),
+            }),
+        };
+        let left = DockLayout::stack(&[InspectorSection::Outliner, InspectorSection::TimeCostEstimates]);
+        let restored = InspectorLayout::restore(Some(&right), Some(&left), &InspectorSection::ALL);
+        assert!(matches!(restored.dock, Some(DockLayout::Stack { id: 92, .. })));
+        assert_eq!(restored.left_dock, Some(DockLayout::stack(&[InspectorSection::Outliner])));
+        assert!(!restored.order().contains(&InspectorSection::TimeCostEstimates));
     }
     #[test]
     fn reordering_waits_for_the_hovered_sections_midpoint_in_both_directions() {
@@ -2286,6 +2301,75 @@ mod tests {
             assert_eq!(restored_app.inspector_layout.dock, app.inspector_layout.dock);
             assert_ne!(restored_app.inspector_layout.dock, design.0);
             assert_eq!(restored_app.cut_list_sidebar.saved(), cut_list);
+        }
+
+        #[test]
+        fn the_estimate_layout_defaults_and_saves_apart_from_design_and_the_cut_list() {
+            use crate::app::estimate_stage::EstimateSection::{
+                self, Categories, Pricing, SandingFinishing, Summary as Recap, Totals, WorkshopRates,
+            };
+            type EstimateLayout = SidebarLayout<EstimateSection>;
+            let estimate_areas =
+                |layout: &EstimateLayout| [layout.areas(InspectorSide::Left), layout.areas(InspectorSide::Right)];
+            let defaults = [
+                vec![vec![Categories]],
+                vec![vec![Pricing, WorkshopRates, Totals, Recap, SandingFinishing]],
+            ];
+            assert_eq!(estimate_areas(&EstimateLayout::restore_stage(&SidebarDocking::default())), defaults);
+            // Older preferences have no Estimate layout and get the default one.
+            let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
+            assert_eq!(old.estimate_sidebar, SidebarDocking::default());
+            let mut older = Storage::default();
+            eframe::set_value(&mut older, PREFERENCE_KEY, &old);
+            assert_eq!(estimate_areas(&restored(&older).estimate_sidebar), defaults);
+
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_inspector_preferences(&ctx, None);
+            let model = app.doc.model.clone();
+            let mut storage = Storage::default();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let design = app.inspector_layout.saved();
+            let cut_list = app.cut_list_sidebar.saved();
+
+            // Split Totals into its own area and move Pricing under the categories.
+            let estimate = &mut app.estimate_sidebar;
+            assert!(estimate.dock.as_mut().unwrap().dock(Totals, 0, Side::Bottom, 0));
+            estimate.dock_section(
+                Pricing,
+                InspectorSide::Left,
+                DropTarget {
+                    pane: 0,
+                    side: Side::Center,
+                    index: 1,
+                    preview: Rect::NOTHING,
+                },
+            );
+            let moved = [
+                vec![vec![Categories, Pricing]],
+                vec![vec![WorkshopRates, Recap, SandingFinishing], vec![Totals]],
+            ];
+            assert_eq!(estimate_areas(&app.estimate_sidebar), moved);
+            let flushes = storage.flushes;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushes > flushes, "the layout saves without a model edit");
+            assert!(!app.project.modified && app.dirty_since.is_none());
+            assert_eq!(app.doc.model, model);
+            let estimate = app.estimate_sidebar.saved();
+            let restored_app = restored(&storage);
+            assert_eq!(estimate_areas(&restored_app.estimate_sidebar), moved);
+            assert_eq!(restored_app.inspector_layout.saved(), design);
+            assert_eq!(restored_app.cut_list_sidebar.saved(), cut_list);
+
+            // Design and Cut list changes leave the Estimate layout as it was.
+            app.inspector_layout.dock.as_mut().unwrap().dock(InspectorSection::Components, 0, Side::Right, 0);
+            app.inspector_order = app.inspector_layout.order();
+            app.cut_list_sidebar.dock.as_mut().unwrap().dock(Summary, 0, Side::Bottom, 0);
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            let restored_app = restored(&storage);
+            assert_ne!(restored_app.inspector_layout.saved(), design);
+            assert_ne!(restored_app.cut_list_sidebar.saved(), cut_list);
+            assert_eq!(restored_app.estimate_sidebar.saved(), estimate);
         }
     }
 }

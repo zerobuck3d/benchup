@@ -87,7 +87,7 @@ impl Cache {
     }
 }
 
-fn compute(model: &Model, selected: &BTreeSet<u64>, settings: LayoutSettings) -> CutResult {
+pub(crate) fn compute(model: &Model, selected: &BTreeSet<u64>, settings: LayoutSettings) -> CutResult {
     settings
         .validate()
         .and_then(|()| cutting_plan::CuttingPlan::collect_with_layout(model, selected, settings))
@@ -477,14 +477,17 @@ pub(crate) fn totals(view: &CutView, catalog: &stock_settings::Settings) -> Tota
 
 const VALUE_WIDTH: f32 = 110.;
 
-fn value_table(ui: &mut egui::Ui, rows: &[(String, String)]) {
+/// Labels with right-aligned values. `id_salt` keeps each table's measured row
+/// heights apart, so rows stay centred when several tables share a panel.
+pub(crate) fn value_table(ui: &mut egui::Ui, id_salt: &str, rows: &[(String, String)]) {
     // A fixed value column leaves the rest of the width to the labels.
     let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::fixed(VALUE_WIDTH)]);
     for (index, (label, value)) in rows.iter().enumerate() {
-        table.row(ui, ("cut_value", index), |column, cell| {
+        table.row(ui, ("cut_value", id_salt, index), |column, cell| {
             if column == 0 {
                 cell.text_label(label.as_str());
             } else {
+                // The table centres the value on the row once it has been measured.
                 cell.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                     ui.text_strong(value.as_str());
                 });
@@ -546,7 +549,7 @@ pub(crate) fn summary(ui: &mut egui::Ui, totals: &Totals, currency_name: &str, u
             totals.costs.amount(currency_name, totals.costs.used_total),
         ));
     }
-    value_table(ui, &rows);
+    value_table(ui, "cut_totals", &rows);
     if used_cost {
         ui.text_weak(tr!("cutting_view.used_area_note"));
     }

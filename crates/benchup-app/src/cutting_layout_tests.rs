@@ -436,3 +436,20 @@ fn invalid_stock_settings_are_rejected() {
     }
     assert!(Settings::default().validate().is_ok());
 }
+
+#[test]
+fn layouts_count_the_straight_cuts_that_free_each_piece() {
+    let cuts = |layout: &Layout| layout.stock.iter().map(|stock| stock.cuts).sum::<usize>();
+    // Two half-length pieces from one board: a single crosscut.
+    assert_eq!(cuts(&sheets(&[piece(0, 5000, 1000, 2)], settings(1000., 100., 0.))), 1);
+    // With kerf they no longer fit on one board; each board takes one cut.
+    let layout = sheets(&[piece(0, 5000, 1000, 2)], settings(1000., 100., 3.));
+    assert_eq!((layout.stock.len(), cuts(&layout)), (2, 2));
+    // Quarters of a sheet: one rip, then a crosscut in each strip.
+    assert_eq!(cuts(&sheets(&[piece(0, 5000, 5000, 4)], settings(1000., 1000., 0.))), 3);
+    // A piece the size of the stock needs no cut at all.
+    assert_eq!(cuts(&sheets(&[piece(0, 10000, 1000, 1)], settings(1000., 100., 3.))), 0);
+    // Edge trim on sheet goods takes one cut along each side.
+    let trimmed = Settings { edge_trim_mm: 10., ..settings(2440., 1220., 3.) };
+    assert_eq!(cuts(&sheets(&[piece(0, 24200, 12000, 1)], trimmed)), 4);
+}

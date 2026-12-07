@@ -7,12 +7,14 @@ use crate::project_files::Outcome;
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Estimates,
+    Quote,
     CutReport(CutReport, bool),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum Request {
     Estimates(time_estimates::PdfInput),
+    Quote(crate::estimate_pdf::ClientQuote),
     CutReport {
         report: CutReport,
         name: String,
@@ -25,6 +27,7 @@ impl Request {
     fn render(self) -> Result<Vec<u8>, String> {
         match self {
             Self::Estimates(input) => input.render(),
+            Self::Quote(quote) => crate::estimate_pdf::render_quote(&quote),
             Self::CutReport { report, name, model, selected, layout } =>
                 project_files::render_cut_report(report, &name, &model, &selected, layout),
         }
@@ -33,13 +36,17 @@ impl Request {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn start(ctx: &egui::Context, name: String, request: Request, _viewer: PdfViewer) -> Pending {
-    let report = match &request { Request::CutReport { report, .. } => Some(*report), _ => None };
+    let names = match &request {
+        Request::CutReport { report, .. } => project_files::pdf_save_names(&name, Some(*report)),
+        Request::Estimates(_) => project_files::pdf_save_names(&name, None),
+        Request::Quote(_) => (tr!("client_quote.export"), tr!("client_quote.file_name", name = name.as_str())),
+    };
     project_files::run(ctx, move || {
         // Give the click's loading frame time to reach the screen even when
         // validation immediately produces a warning.
         std::thread::sleep(Duration::from_millis(50));
         let bytes = request.render()?;
-        project_files::save_pdf_contents(&name, report, &bytes)
+        project_files::save_pdf_contents(names, &bytes)
     })
 }
 

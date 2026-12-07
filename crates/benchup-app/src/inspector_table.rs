@@ -99,7 +99,6 @@ pub(crate) struct InspectorTable<const N: usize> {
     row: usize,
     striped: bool,
     column_spacing: f32,
-    cell_padding: f32,
     centered: bool,
 }
 
@@ -128,14 +127,8 @@ impl<const N: usize> InspectorTable<N> {
             row: 0,
             striped: false,
             column_spacing,
-            cell_padding: 0.,
             centered: true,
         }
-    }
-
-    pub(crate) fn cell_padding(mut self, horizontal: f32) -> Self {
-        self.cell_padding = horizontal.max(0.);
-        self
     }
 
     pub(crate) fn striped(mut self) -> Self {
@@ -212,11 +205,10 @@ impl<const N: usize> InspectorTable<N> {
             } else {
                 0.
             };
-            let padding = self.cell_padding.min(width * 0.5);
-            let content_width = (width - padding * 2.).max(0.);
+            let content_width = width.max(0.);
             let rect = Rect::from_min_max(
-                egui::pos2(x + padding, origin.y + offset),
-                egui::pos2(x + width - padding, ui.max_rect().bottom()),
+                egui::pos2(x, origin.y + offset),
+                egui::pos2(x + width, ui.max_rect().bottom()),
             );
             let mut cell = ui.new_child(
                 egui::UiBuilder::new()

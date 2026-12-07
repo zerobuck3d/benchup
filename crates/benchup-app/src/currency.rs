@@ -118,6 +118,8 @@ pub(super) fn price_input<'a>(currency: &str, value: &'a mut f64) -> egui::DragV
 
 pub(super) fn selector(
     ui: &mut egui::Ui,
+    id_salt: &'static str,
+    width: f32,
     currency: &mut String,
     filter: &mut String,
 ) -> egui::Response {
@@ -132,11 +134,11 @@ pub(super) fn selector(
             .map(|(code, name)| Choice::new((*code).to_owned(), tr!("currency.code_and_name", code = code, name = name))),
     );
     SearchableSelector {
-        id_salt: egui::IdSalt::new("settings_material_currency"),
+        id_salt: egui::IdSalt::new(id_salt),
         scroll_key: RESULTS_SCROLL_KEY,
         selected_label: &label(currency),
-        width: 220.,
-        popup_width: 220.,
+        width,
+        popup_width: width.max(220.),
         hint: tr!("currency.search_code_or_name"),
         empty_text: tr!("currency.no_currencies_match_your_search"),
     }
@@ -178,7 +180,7 @@ mod tests {
                 events,
                 ..Default::default()
             },
-            |ui| center = selector(ui, currency, filter).rect.center(),
+            |ui| center = selector(ui, "settings_material_currency", 220., currency, filter).rect.center(),
         );
         let mut labels = Vec::new();
         for shape in &output.shapes {
