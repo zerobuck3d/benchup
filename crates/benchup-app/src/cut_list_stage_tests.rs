@@ -595,7 +595,7 @@ fn areas_use_square_metres_and_the_summary_names_the_total_of_several_materials(
     assert!(find_text(&output, tr!("cutting_view.net_area")).is_some());
     let line = tr!("cutting_plan.net_cut_area_m2", pieces = tr!("common.pieces", count = 4), area = 0.508);
     assert!(line.ends_with("m²") && find_text(&output, &line).is_some(), "{line}");
-    let heading = tr!("cutting_plan.material_x_x", "Oak", "20 mm", "122 cm", "244 cm");
+    let heading = tr!("cutting_view.material_heading", "Oak", tr!("cutting_view.dimensions_mm", 2440, 1220, 20));
     assert!(heading.contains('×') && find_text(&output, &heading).is_some(), "{heading}");
 
     // A second material gets its own net area, and the Summary labels the sum as a total.
@@ -642,8 +642,8 @@ fn part_names_get_the_free_width_and_sizes_line_up_in_millimetres() {
             .unwrap_or_else(|| panic!("{label} is not in the parts list"))
     };
     let sizes = [
-        tr!("cutting_view.dimensions_mm", 15, 363, "591.3"),
-        tr!("cutting_view.dimensions_mm", 15, 400, 700),
+        tr!("cutting_view.dimensions_mm", "591.3", 363, 15),
+        tr!("cutting_view.dimensions_mm", 700, 400, 15),
     ];
     let mut names = Vec::new();
     for (name, size) in ["Costado izquierdo", "Puerta izquierda"].into_iter().zip(&sizes) {
@@ -657,6 +657,45 @@ fn part_names_get_the_free_width_and_sizes_line_up_in_millimetres() {
     // Names start at one x and the sizes end at one x, whatever their length.
     assert!((names[0].0 - names[1].0).abs() < 0.5, "{names:?}");
     assert!((names[0].1 - names[1].1).abs() < 0.5, "{names:?}");
+}
+
+#[test]
+fn sizes_read_length_width_thickness_in_millimetres_like_the_cut_table() {
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    add_board(&mut app.doc.model, DVec3::new(0.5913, 0.363, 0.015), DVec3::ZERO, "Costado izquierdo");
+    add_board(&mut app.doc.model, DVec3::new(3., 0.1, 0.02), DVec3::new(0., 1., 0.), "Larguero");
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let [left, right] = side_widths(1440., Some(stage.app.left_inspector_width), Some(stage.app.inspector_width));
+    let (min_x, max_x) = (left, 1440. - right);
+    // The table's columns run length, width, thickness from left to right.
+    let column = |header: String| {
+        right_edges(&output, &header, min_x, max_x).first().copied().unwrap_or_else(|| panic!("missing {header}"))
+    };
+    let columns = [tr!("app.length"), tr!("app.width"), tr!("stock_settings.thickness")].map(|h| column(h.to_owned()));
+    assert!(columns[0] < columns[1] && columns[1] < columns[2], "{columns:?}");
+
+    // The parts list writes each piece in that order, and the stock follows it,
+    // in millimetres, both under the material heading and in Stock to buy.
+    let piece = tr!("cutting_view.dimensions_mm", "591.3", 363, 15);
+    assert!(texts(&output, &piece).iter().any(|pos| pos.x < left), "{piece} in the parts list");
+    let stock = tr!("cutting_view.dimensions_mm", 2440, 1220, 20);
+    let heading = tr!("cutting_view.material_heading", "Oak", stock.as_str());
+    assert!(texts(&output, &heading).iter().any(|pos| pos.x > min_x && pos.x < max_x), "{heading} in the centre");
+    assert!(texts(&output, &stock).iter().any(|pos| pos.x > max_x), "{stock} in Stock to buy");
+    // A piece longer than the stock is reported with the same size text.
+    let too_long = tr!("cutting_view.dimensions_mm", 3000, 100, 20);
+    let reported = (0..2).any(|index| {
+        let line = tr!(
+            "cutting_view.oversized_piece",
+            count = 1,
+            mark = crate::cutting_plan::piece_mark(index),
+            size = too_long.as_str()
+        );
+        find_text(&output, &line).is_some()
+    });
+    assert!(reported, "the oversized piece reads {too_long}");
+    assert!(texts(&output, &tr!("cutting_plan.cm", 244)).is_empty(), "no centimetres in the stage");
 }
 
 #[test]

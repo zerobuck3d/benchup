@@ -151,13 +151,10 @@ pub(crate) fn show(
     let kerf = metric_length(cutting_layout::tenths(kerf_mm));
     for (index, section) in view.sections.iter().enumerate() {
         ui.add_space(8.);
-        let [t, w, l] = section.material.dimensions.map(metric_length);
         ui.text_heading(tr!(
-            "cutting_plan.material_x_x",
+            "cutting_view.material_heading",
             section.material.name.as_str(),
-            t.as_str(),
-            w.as_str(),
-            l.as_str()
+            dimensions_mm(section.material.dimensions)
         ));
         let sheets = section.sheets();
         let pieces: usize = section.rows.iter().map(|row| row.quantity).sum();
@@ -273,11 +270,10 @@ pub(crate) fn show(
             ui.text_heading(tr!("cutting_plan.does_not_fit_selected_stock"));
             for piece in &section.layout.oversized {
                 ui.text_label(tr!(
-                    "cutting_plan.oversized_cut",
+                    "cutting_view.oversized_piece",
                     count = piece.quantity,
                     mark = piece_mark(piece.mark),
-                    width = metric_length(piece.width),
-                    length = metric_length(piece.length)
+                    size = row_for(&section.rows, piece.mark).map(size_text).unwrap_or_default()
                 ));
             }
         }
@@ -504,8 +500,7 @@ pub(crate) fn stock_to_buy(ui: &mut egui::Ui, view: &CutView, totals: &Totals, c
         table.row(ui, ("cut_stock", index), |column, cell| {
             if column == 0 {
                 cell.text_label(section.material.name.as_str());
-                let [t, w, l] = section.material.dimensions.map(metric_length);
-                cell.text_weak(tr!("cutting_view.dimensions", t, w, l));
+                cell.text_weak(dimensions_mm(section.material.dimensions));
             } else {
                 cell.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                     ui.text_strong(tr!("cutting_view.sheet_count", count = cost.sheets));
@@ -573,17 +568,24 @@ fn millimetres(tenths: u64) -> String {
     }
 }
 
-/// Thickness × width × length in millimetres, with the precision of the cut table's
-/// columns and the unit written once, such as "15 × 363 × 591.3 mm".
+/// A piece's size as the stage writes it everywhere: length × width × thickness,
+/// the order of the cut table's columns, in millimetres with the unit written once.
 fn size_text(row: &CutRow) -> String {
-    let [t, w, l] = row.dimensions.map(|tenths| {
+    dimensions_mm(row.dimensions)
+}
+
+/// Thickness, width and length in tenths of a millimetre, written as length ×
+/// width × thickness in millimetres, such as "591.3 × 363 × 15 mm". Pieces and
+/// stock share this order and unit so they read like the cut table's columns.
+fn dimensions_mm(dimensions: [u64; 3]) -> String {
+    let [t, w, l] = dimensions.map(|tenths| {
         if tenths.is_multiple_of(10) {
             (tenths / 10).to_string()
         } else {
             format!("{}.{}", tenths / 10, tenths % 10)
         }
     });
-    tr!("cutting_view.dimensions_mm", t, w, l)
+    tr!("cutting_view.dimensions_mm", l, w, t)
 }
 
 
