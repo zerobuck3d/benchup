@@ -273,6 +273,20 @@ fn the_stage_shows_categories_breakdown_and_summary_in_three_panels() {
         let found = texts(&output, label);
         assert!(!found.is_empty() && found.iter().all(|pos| pos.x > right), "{label} in Workshop rates");
     }
+    // They are grouped under Cutting and Router headings, which name the work they time.
+    let in_right = |label: &str| {
+        texts(&output, label).into_iter().find(|pos| pos.x > right).unwrap_or_else(|| panic!("{label} on the right")).y
+    };
+    let rows = [
+        Category::Cutting.label(),
+        tr!("estimate_stage.cutting_setup"),
+        tr!("estimate_stage.minutes_per_cut"),
+        Category::Router.label(),
+        tr!("time_estimates.router_setup"),
+        tr!("time_estimates.router_rate"),
+    ]
+    .map(in_right);
+    assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{rows:?}");
     // Categories without work or amounts show a dash in the list.
     for category in [Category::Router, Category::Sanding, Category::Finishing] {
         let row = texts(&output, category.label()).into_iter().find(|pos| pos.x < centre).unwrap();
@@ -510,6 +524,25 @@ fn estimate_sections_dock_like_design_and_their_layout_is_remembered() {
     let output = restored.frame(vec![]);
     assert!(header(&restored, &output, Categories, true).y < header(&restored, &output, Totals, true).y);
     assert!(header(&restored, &output, SandingFinishing, false).y < header(&restored, &output, Pricing, false).y);
+}
+
+#[test]
+fn the_scope_control_puts_whole_project_first_and_marks_the_saved_choice() {
+    let [whole, selection] = [tr!("estimate_stage.scope_whole"), tr!("estimate_stage.scope_selection")];
+    for selected in [false, true] {
+        let (mut app, bench) = bench();
+        app.selected = BTreeSet::from([bench.top]);
+        app.estimate.selection = selected;
+        let mut stage = Stage::new(app);
+        stage.ctx.enable_accesskit();
+        let first = stage.frame(vec![]);
+        let output = stage.frame(vec![]);
+        // The same order and state as the Cut list, which shares the control.
+        assert_eq!(
+            sidebar::scope_segments(&[&first, &output]),
+            [(whole.to_owned(), !selected), (selection.to_owned(), selected)]
+        );
+    }
 }
 
 #[test]

@@ -5909,10 +5909,16 @@ pub(super) fn scope_control(ui: &mut egui::Ui, selection: &mut bool, can_select:
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
-                for (value, label, hover, enabled) in [
+                let mut segments = [
                     (false, tr!("estimate_stage.scope_whole"), hover[0], true),
                     (true, tr!("estimate_stage.scope_selection"), hover[1], can_select),
-                ] {
+                ];
+                // Inside a right-to-left layout the row is laid out from the right, so
+                // the segments are added in reverse to keep Whole project first.
+                if ui.layout().prefer_right_to_left() {
+                    segments.reverse();
+                }
+                for (value, label, hover, enabled) in segments {
                     let response = ui
                         .add_enabled(enabled, egui::Button::selectable(*selection == value, label).corner_radius(4))
                         .on_hover_text(hover)
@@ -5923,6 +5929,88 @@ pub(super) fn scope_control(ui: &mut egui::Ui, selection: &mut bool, can_select:
                 }
             });
         });
+}
+
+/// The segments of [`scope_control`] in accessibility updates, from left to right,
+/// with whether each one is active.
+#[cfg(test)]
+pub(super) fn scope_segments(outputs: &[&egui::FullOutput]) -> Vec<(String, bool)> {
+    let mut nodes = std::collections::BTreeMap::new();
+    for output in outputs {
+        if let Some(update) = &output.platform_output.accesskit_update {
+            nodes.extend(update.nodes.iter().cloned());
+        }
+    }
+    let labels = [tr!("estimate_stage.scope_whole"), tr!("estimate_stage.scope_selection")];
+    let mut segments: Vec<_> = nodes
+        .values()
+        .filter(|node| node.label().is_some_and(|label| labels.contains(&label)))
+        .map(|node| {
+            let left = node.bounds().map_or(0., |bounds| bounds.x0);
+            let active = node.toggled() == Some(egui::accesskit::Toggled::True);
+            (left, node.label().unwrap_or_default().to_owned(), active)
+        })
+        .collect();
+    segments.sort_by(|a, b| a.0.total_cmp(&b.0));
+    segments.into_iter().map(|(_, label, active)| (label, active)).collect()
+}
+
+#[cfg(test)]
+mod scope_control_tests {
+    use super::*;
+
+    /// The centre of the first text shape reading `label`.
+    fn text_at(output: &egui::FullOutput, label: &str) -> Option<egui::Pos2> {
+        fn visit(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.pos + text.galley.rect.center().to_vec2())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| visit(shape, label)),
+                _ => None,
+            }
+        }
+        output.shapes.iter().find_map(|shape| visit(&shape.shape, label))
+    }
+
+    #[test]
+    fn whole_project_comes_first_and_the_saved_choice_is_active_in_any_layout() {
+        let [whole, selection] = [tr!("estimate_stage.scope_whole"), tr!("estimate_stage.scope_selection")];
+        for layout in [egui::Layout::left_to_right(egui::Align::Center), egui::Layout::right_to_left(egui::Align::Center)] {
+            for selected in [false, true] {
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                ctx.all_styles_mut(|style| style.interaction.tooltip_delay = 0.);
+                let mut choice = selected;
+                let mut time = 0.;
+                let mut frame = |events: Vec<egui::Event>| {
+                    time += 1.;
+                    let input = egui::RawInput { events, time: Some(time), ..Default::default() };
+                    ctx.run_test_ui(input, |ui| {
+                        ui.with_layout(layout, |ui| {
+                            scope_control(ui, &mut choice, true, ["whole hover", "selection hover"]);
+                        });
+                    })
+                };
+                let output = frame(vec![]);
+                assert_eq!(
+                    scope_segments(&[&output]),
+                    [(whole.to_owned(), !selected), (selection.to_owned(), selected)],
+                    "{layout:?}"
+                );
+                // Each segment explains its own scope on hover.
+                for (label, hover) in [(whole, "whole hover"), (selection, "selection hover")] {
+                    let pos = text_at(&output, label).unwrap();
+                    let mut shown = false;
+                    for _ in 0..3 {
+                        let hovered = frame(vec![egui::Event::PointerMoved(pos)]);
+                        shown |= text_at(&hovered, hover).is_some();
+                    }
+                    assert!(shown, "{label} shows {hover} in {layout:?}");
+                }
+            }
+        }
+    }
 }
 
 fn inspector_search<'a>(ui: &egui::Ui, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {

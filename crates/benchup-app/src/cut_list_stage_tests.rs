@@ -707,6 +707,25 @@ fn layout_options_use_the_shared_scope_control_and_one_value_column() {
 }
 
 #[test]
+fn the_scope_control_puts_whole_project_first_and_marks_the_saved_choice() {
+    let [whole, selection] = [tr!("estimate_stage.scope_whole"), tr!("estimate_stage.scope_selection")];
+    for selected in [false, true] {
+        let (mut app, bench) = app_with_bench();
+        app.selected = BTreeSet::from([bench.top]);
+        app.project.cutting_plan_selection_preference = Some(selected);
+        let mut stage = Stage::new(app);
+        stage.ctx.enable_accesskit();
+        let first = stage.frame(vec![]);
+        let output = stage.frame(vec![]);
+        // The same order and state as the Estimate, which shares the control.
+        assert_eq!(
+            sidebar::scope_segments(&[&first, &output]),
+            [(whole.to_owned(), !selected), (selection.to_owned(), selected)]
+        );
+    }
+}
+
+#[test]
 fn the_selection_scope_is_disabled_without_a_selection() {
     let (app, _) = app_with_bench();
     let mut stage = Stage::new(app);

@@ -674,20 +674,42 @@ impl BenchUpApp {
     }
 
     /// The cutting and router allowances, in minutes.
+    /// The cutting and router allowances, each under a small heading that names the
+    /// work they time.
     fn estimate_workshop_rates(&mut self, ui: &mut egui::Ui) {
-        let fields = [
-            ("estimate_cutting_setup", tr!("estimate_stage.cutting_setup"), &mut self.cutting_rates.setup_minutes),
-            ("estimate_cutting_rate", tr!("estimate_stage.minutes_per_cut"), &mut self.cutting_rates.minutes_per_cut),
-            ("estimate_router_setup", tr!("time_estimates.router_setup"), &mut self.router_rates.setup_minutes),
-            ("estimate_router_rate", tr!("time_estimates.router_rate"), &mut self.router_rates.minutes_per_meter),
+        let colors = Palette::for_ui(ui);
+        let groups = [
+            (
+                Category::Cutting,
+                [
+                    ("estimate_cutting_setup", tr!("estimate_stage.cutting_setup"), &mut self.cutting_rates.setup_minutes),
+                    ("estimate_cutting_rate", tr!("estimate_stage.minutes_per_cut"), &mut self.cutting_rates.minutes_per_cut),
+                ],
+            ),
+            (
+                Category::Router,
+                [
+                    ("estimate_router_setup", tr!("time_estimates.router_setup"), &mut self.router_rates.setup_minutes),
+                    ("estimate_router_rate", tr!("time_estimates.router_rate"), &mut self.router_rates.minutes_per_meter),
+                ],
+            ),
         ];
-        for (id, label, minutes) in fields {
-            crate::inspector_table::inspector_field(ui, id, label, |ui| {
-                ui.add_sized(
-                    [ui.available_width(), ui.spacing().interact_size.y],
-                    egui::DragValue::new(minutes).range(0. ..=f64::MAX).speed(0.1),
-                )
-            });
+        for (index, (category, fields)) in groups.into_iter().enumerate() {
+            if index > 0 {
+                ui.add_space(6.);
+            }
+            ui.add(
+                crate::natural_text::Label::new(RichText::new(category.label()).small().strong().color(colors.muted))
+                    .truncate(),
+            );
+            for (id, label, minutes) in fields {
+                crate::inspector_table::inspector_field(ui, id, label, |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), ui.spacing().interact_size.y],
+                        egui::DragValue::new(minutes).range(0. ..=f64::MAX).speed(0.1),
+                    )
+                });
+            }
         }
     }
 
