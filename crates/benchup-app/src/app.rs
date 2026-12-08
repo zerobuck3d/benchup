@@ -534,6 +534,7 @@ pub struct BenchUpApp {
     view_transition: Option<viewports::ViewTransition>,
     display_menu_open: bool,
     display_menu_tab: sidebar::DisplayMenuTab,
+    units_menu_open: bool,
     tags_menu_open: bool,
     inspector: bool,
     inspector_width: f32,
@@ -746,6 +747,7 @@ impl BenchUpApp {
             view_transition: None,
             display_menu_open: false,
             display_menu_tab: Default::default(),
+            units_menu_open: false,
             tags_menu_open: false,
             inspector: true,
             inspector_width: 300.,
@@ -7571,6 +7573,7 @@ impl BenchUpApp {
                                     ui.separator();
                                     self.snapping_menu(ui);
                                     self.paint_menu(ui);
+                                    self.units_menu(ui);
                                     self.display_menu(ui);
                                     self.tags_menu(ui);
                                     ui.separator();

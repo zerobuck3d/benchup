@@ -1004,20 +1004,23 @@ color!(color_ground_picker, "ground_color");
 color!(color_horizon_picker, "horizon_color");
 
 #[test]
-fn icon_only_paint_menu_precedes_snapping() {
+fn viewport_toolbar_controls_use_icons_without_visible_labels() {
     let mut h = Harness::new();
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let color = accessible_control_position(&mut h, "Color");
     let snapping = accessible_control_position(&mut h, "Snapping");
     assert!(color.x < snapping.x);
-    fn has_color_label(shape: &egui::Shape) -> bool {
+    fn has_menu_label(shape: &egui::Shape) -> bool {
         match shape {
-            egui::Shape::Text(text) => text.galley.job.text == "Color",
-            egui::Shape::Vec(shapes) => shapes.iter().any(has_color_label),
+            egui::Shape::Text(text) => matches!(
+                text.galley.job.text.as_str(),
+                "Walk" | "Tags" | "Display" | "Units" | "Color" | "Snapping"
+            ),
+            egui::Shape::Vec(shapes) => shapes.iter().any(has_menu_label),
             _ => false,
         }
     }
-    assert!(!output.shapes.iter().any(|shape| has_color_label(&shape.shape)));
+    assert!(!output.shapes.iter().any(|shape| has_menu_label(&shape.shape)));
     h.click(color);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&output, "Face");

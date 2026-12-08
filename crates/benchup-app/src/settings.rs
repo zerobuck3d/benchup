@@ -794,7 +794,7 @@ impl BenchUpApp {
             }
             Section::Units => {
                 ui.text_weak(tr!("settings.used_for_new_projects_change_the_current_project"));
-                Self::unit_settings_contents(ui, &mut self.general_settings.default_units);
+                Self::unit_settings_contents(ui, &mut self.general_settings.default_units, true);
             }
             Section::Grid => {
                 inspector_field(ui, "settings/grid/show", tr!("settings.show_grid"), |ui| {

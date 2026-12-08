@@ -16,7 +16,6 @@ struct ToolPalette {
     face: Color32,
     metal: Color32,
     warm_face: Color32,
-    paint_fill: Option<Color32>,
 }
 
 impl ToolPalette {
@@ -33,7 +32,6 @@ impl ToolPalette {
                 face: Color32::from_rgb(65, 82, 95),
                 metal: Color32::from_rgb(90, 106, 113),
                 warm_face: Color32::from_rgb(98, 76, 44),
-                paint_fill: None,
             }
         } else {
             Self {
@@ -47,7 +45,6 @@ impl ToolPalette {
                 face: Color32::from_rgb(211, 225, 238),
                 metal: Color32::from_rgb(226, 231, 233),
                 warm_face: Color32::from_rgb(249, 219, 166),
-                paint_fill: None,
             }
         }
     }
@@ -134,7 +131,6 @@ struct IconMeshCache {
 enum IconKind {
     Tool(Tool),
     RailTool(Tool, Color32),
-    PaintBucket(Color32),
     Line(String, Color32),
     Logo,
     Face(Color32, Color32),
@@ -177,7 +173,6 @@ pub fn rail_tool(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32) {
             face: fill,
             metal: fill,
             warm_face: fill,
-            paint_fill: None,
         };
         paint_tool(p, rect, tool, colors);
     });
@@ -243,14 +238,6 @@ fn paint_workshop_glyph(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32)
         _ => return false,
     }
     true
-}
-
-pub fn paint_bucket(p: &egui::Painter, rect: Rect, color: Color32) {
-    cached_icon(p, rect, IconKind::PaintBucket(color), |p, rect| {
-        let mut colors = ToolPalette::for_painter(p);
-        colors.paint_fill = Some(color);
-        paint_tool(p, rect, Tool::Paint, colors);
-    });
 }
 
 fn cached_icon(
@@ -334,7 +321,6 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
         face,
         metal,
         warm_face,
-        paint_fill,
     } = colors;
     let c = rect.center();
     let r = rect.width().min(rect.height()) * 0.36;
@@ -637,7 +623,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                     bucket(0.48, 0.65),
                     bucket(-0.48, 0.65),
                 ],
-                paint_fill.unwrap_or(metal),
+                metal,
                 stroke,
             ));
             p.add(egui::Shape::convex_polygon(
@@ -647,7 +633,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                         bucket(0.64 * angle.cos(), -0.48 + 0.16 * angle.sin())
                     })
                     .collect(),
-                paint_fill.unwrap_or(blue),
+                blue,
                 Stroke::new(1.1, blue),
             ));
             p.add(egui::Shape::line(
@@ -665,7 +651,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                     xy(0.78, 0.79),
                     xy(0.84, 0.63),
                 ],
-                paint_fill.unwrap_or(blue),
+                blue,
                 Stroke::NONE,
             ));
         }
@@ -930,11 +916,6 @@ pub(super) fn sized_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Col
             }
         },
     );
-}
-
-#[cfg(test)]
-pub(crate) fn line_icon_vectors(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
-    paint_line_icon(p, c, section_icon(kind), color);
 }
 
 fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
@@ -1281,7 +1262,7 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             }));
             points.push(at(-3., -3.));
             p.add(egui::Shape::closed_line(points, s));
-            let tip_stroke = Stroke::new(1.5, Color32::from_rgb(217, 72, 54));
+            let tip_stroke = Stroke::new(1.5, color);
             for sign in [-1., 1.] {
                 p.add(egui::Shape::convex_polygon(
                     vec![
@@ -1511,7 +1492,19 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             p.line_segment([c + egui::vec2(0., -6.), c + egui::vec2(0., 6.)], s);
             p.line_segment([c + egui::vec2(-3., 6.), c + egui::vec2(3., 6.)], s);
         }
-        "dimension" | "units" => {
+        "units" => {
+            let at = |x: f32, y: f32| c + egui::vec2(x, y);
+            p.rect_stroke(
+                Rect::from_min_max(at(-8., -4.5), at(8., 4.5)),
+                1.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            for (x, end) in [(-4., 0.), (0., 2.), (4., 0.)] {
+                p.line_segment([at(x, -4.), at(x, end)], s);
+            }
+        }
+        "dimension" => {
             let at = |x: f32, y: f32| c + egui::vec2(x, y);
             p.line_segment([at(-6., 0.), at(6., 0.)], s);
             for x in [-6., 6.] {

@@ -1,6 +1,9 @@
 use super::*;
 use crate::inspector_table::{Column, InspectorTable, inspector_field};
-use benchup_core::{FaceStyle, tr};
+use benchup_core::{
+    AngleUnit, AreaUnit, FaceStyle, LengthFormat, LengthUnit, UnitSettings, VolumeUnit, tr,
+    units::MAX_DECIMAL_PLACES,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +109,7 @@ impl BenchUpApp {
         let mut open = self.display_menu_open ^ response.clicked();
         if response.clicked() && open {
             self.tags_menu_open = false;
+            self.units_menu_open = false;
         }
         viewport_settings_popup(
             ui,
@@ -124,6 +128,7 @@ impl BenchUpApp {
         let mut open = self.tags_menu_open ^ response.clicked();
         if response.clicked() && open {
             self.display_menu_open = false;
+            self.units_menu_open = false;
         }
         viewport_settings_popup(
             ui,
@@ -141,6 +146,64 @@ impl BenchUpApp {
             self.tag_rename = None;
             self.tag_color_edit = None;
         }
+    }
+
+    pub(in crate::app) fn units_menu(&mut self, ui: &mut egui::Ui) {
+        let response =
+            viewport_settings_button(ui, tr!("sidebar.units"), "units", self.units_menu_open);
+        self.units_menu_open ^= response.clicked();
+        if response.clicked() && self.units_menu_open {
+            self.display_menu_open = false;
+            self.tags_menu_open = false;
+        }
+        let units = &mut self.doc.display.units;
+        viewport_settings_popup(
+            ui,
+            &response,
+            &mut self.units_menu_open,
+            440.,
+            1.,
+            |ui, width, max_height| {
+                const SCROLL: &str = "viewport/units";
+                ui.set_width(width);
+                let scroll = restored_scroll_area(
+                    ui,
+                    SCROLL,
+                    egui::ScrollArea::vertical()
+                        .id_salt(SCROLL)
+                        .max_height(max_height)
+                        .auto_shrink([false, true]),
+                )
+                .show(ui, |ui| Self::unit_settings_contents(ui, units, false));
+                remember_scroll(ui.ctx(), SCROLL, scroll.state.clamped_offset());
+            },
+        );
+    }
+
+    pub(in crate::app) fn unit_settings_contents(
+        ui: &mut egui::Ui,
+        units: &mut UnitSettings,
+        framed: bool,
+    ) {
+        let colors = Palette::for_ui(ui);
+        if framed {
+            egui::Frame::new()
+                .stroke(Stroke::new(1., colors.border))
+                .corner_radius(8)
+                .inner_margin(6)
+                .show(ui, |ui| unit_settings_table(ui, units));
+        } else {
+            unit_settings_table(ui, units);
+        }
+
+        ui.add_space(4.);
+        ui.text_label(
+            RichText::new(tr!(
+                "sidebar.precision_controls_displayed_decimal_places_lengths_entered_without"
+            ))
+            .small()
+            .color(colors.muted),
+        );
     }
 
     fn display_menu_contents(&mut self, ui: &mut egui::Ui, width: f32, max_height: f32) {
@@ -309,6 +372,184 @@ impl BenchUpApp {
         if before != self.doc.camera {
             self.camera_changed(ui.ctx());
         }
+    }
+}
+
+fn unit_settings_table(ui: &mut egui::Ui, units: &mut UnitSettings) {
+    let mut table = InspectorTable::new(
+        ui.available_width(),
+        [Column::flex(1.2), Column::flex(2.), Column::flex(1.)],
+    )
+    .striped()
+    .cell_padding(4.);
+    table.header(
+        ui,
+        [
+            tr!("units_menu.measurement"),
+            tr!("finish_settings.unit"),
+            tr!("units_menu.precision"),
+        ],
+    );
+    let length_example = units.format_length(0.47625);
+    table.row(ui, "length", |column, ui| match column {
+        0 => unit_example(ui, tr!("sidebar.length"), &length_example),
+        1 => {
+            unit_picker(
+                ui,
+                "length_unit",
+                tr!("sidebar.length"),
+                &mut units.length,
+                LengthUnit::ALL,
+                LengthUnit::label,
+            );
+            if matches!(units.length, LengthUnit::Inches | LengthUnit::Feet) {
+                ui.text_small(tr!("sidebar.length_format"));
+                unit_picker(
+                    ui,
+                    "length_format",
+                    tr!("sidebar.length_format"),
+                    &mut units.length_format,
+                    LengthFormat::ALL,
+                    LengthFormat::label,
+                );
+            }
+        }
+        _ => {
+            let label = tr!("sidebar.length_precision");
+            if units.length_format == LengthFormat::Fractional
+                && matches!(units.length, LengthUnit::Inches | LengthUnit::Feet)
+            {
+                let mut denominator = units.fraction_denominator();
+                if unit_picker(
+                    ui,
+                    "fraction_precision",
+                    label,
+                    &mut denominator,
+                    &[1, 2, 4, 8, 16, 32, 64],
+                    |denominator| {
+                        if denominator == 1 {
+                            "1 in".to_owned()
+                        } else {
+                            format!("1/{denominator} in")
+                        }
+                    },
+                ) {
+                    units.fraction_denominator = denominator;
+                }
+            } else {
+                decimal_precision(ui, label, &mut units.precision.length, 3);
+            }
+        }
+    });
+
+    let area_example = units.format_area(0.57321);
+    table.row(ui, "area", |column, ui| match column {
+        0 => unit_example(ui, tr!("sidebar.area"), &area_example),
+        1 => {
+            unit_picker(
+                ui,
+                "area_unit",
+                tr!("sidebar.area"),
+                &mut units.area,
+                AreaUnit::ALL,
+                AreaUnit::label,
+            );
+        }
+        _ => decimal_precision(
+            ui,
+            tr!("sidebar.area_precision"),
+            &mut units.precision.area,
+            3,
+        ),
+    });
+    let volume_example = units.format_volume(0.023456);
+    table.row(ui, "volume", |column, ui| match column {
+        0 => unit_example(ui, tr!("sidebar.volume"), &volume_example),
+        1 => {
+            unit_picker(
+                ui,
+                "volume_unit",
+                tr!("sidebar.volume"),
+                &mut units.volume,
+                VolumeUnit::ALL,
+                VolumeUnit::label,
+            );
+        }
+        _ => decimal_precision(
+            ui,
+            tr!("sidebar.volume_precision"),
+            &mut units.precision.volume,
+            3,
+        ),
+    });
+    let angle_example = units.format_angle(37.56789);
+    table.row(ui, "angle", |column, ui| match column {
+        0 => unit_example(ui, tr!("sidebar.angle"), &angle_example),
+        1 => {
+            unit_picker(
+                ui,
+                "angle_unit",
+                tr!("sidebar.angle"),
+                &mut units.angle,
+                AngleUnit::ALL,
+                AngleUnit::label,
+            );
+        }
+        _ => decimal_precision(
+            ui,
+            tr!("sidebar.angle_precision"),
+            &mut units.precision.angle,
+            units.angle.default_precision(),
+        ),
+    });
+}
+
+fn unit_example(ui: &mut egui::Ui, measurement: &str, example: &str) {
+    ui.spacing_mut().item_spacing.y = 2.;
+    ui.text_strong(measurement);
+    ui.text_small(RichText::new(example).color(Palette::for_ui(ui).muted));
+}
+
+// Also report clicks on the current value so users can replace an automatic precision.
+fn unit_picker<T: Copy + PartialEq, Text: Into<egui::WidgetText>>(
+    ui: &mut egui::Ui,
+    id: &str,
+    label: &str,
+    value: &mut T,
+    options: &[T],
+    name: impl Fn(T) -> Text,
+) -> bool {
+    let picker = crate::theme::select_box(id)
+        .selected_text(name(*value))
+        .width(ui.available_width())
+        .truncate()
+        .show_ui(ui, |ui| {
+            options.iter().copied().find(|&option| {
+                ui.selectable_label(*value == option, name(option))
+                    .clicked()
+            })
+        });
+    picker.response.accessible_name(label);
+    if let Some(option) = picker.inner.flatten() {
+        *value = option;
+        true
+    } else {
+        false
+    }
+}
+
+fn decimal_precision(ui: &mut egui::Ui, label: &str, precision: &mut Option<u8>, default: u8) {
+    let mut digits = precision.unwrap_or(default).min(MAX_DECIMAL_PLACES);
+    let options: Vec<_> = (0..=MAX_DECIMAL_PLACES).collect();
+    if unit_picker(
+        ui,
+        "decimal_precision",
+        label,
+        &mut digits,
+        &options,
+        |digits| format!("{:.*}", usize::from(digits), 0.),
+    ) {
+        *precision = Some(digits);
     }
 }
 
@@ -510,13 +751,8 @@ fn face_style_preview(
 impl BenchUpApp {
     pub(in crate::app) fn paint_menu(&mut self, ui: &mut egui::Ui) {
         let colors = Palette::for_ui(ui);
-        let color = Color32::from_rgb(
-            self.paint_color[0],
-            self.paint_color[1],
-            self.paint_color[2],
-        );
-        let icon = egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
-            icons::paint_bucket(ui.painter(), args.rect, color);
+        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
+            icons::rail_tool(ui.painter(), args.rect, Tool::Paint, colors.muted);
         });
         let response = ui
             .add(

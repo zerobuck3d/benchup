@@ -848,12 +848,16 @@ impl BenchUpApp {
                 InspectorSection::Outliner => self.outliner_contents(ui, fill_height.is_some()),
                 InspectorSection::EntityInfo => self.entity_info_contents(ui),
                 InspectorSection::Components => self.components_contents(ui),
-                InspectorSection::Units => self.units_contents(ui),
                 InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                 InspectorSection::Materials => self.materials_contents(ui),
                 InspectorSection::History => self.history_contents(ui),
                 InspectorSection::Router => self.router_contents(ui),
-                InspectorSection::Fasteners | InspectorSection::Display | InspectorSection::View | InspectorSection::Appearance | InspectorSection::Tags => {}
+                InspectorSection::Units
+                | InspectorSection::Tags
+                | InspectorSection::Display
+                | InspectorSection::View
+                | InspectorSection::Fasteners
+                | InspectorSection::Appearance => {}
             },
         );
         if !floating
@@ -974,21 +978,33 @@ mod tests {
     }
 
     #[test]
-    fn retired_fastener_pane_is_removed_while_other_docking_survives() {
+    fn retired_panes_are_removed_while_other_docking_survives() {
         let saved = DockLayout::Split {
             id: 90,
             horizontal: true,
             ratio: 0.5,
             first: Box::new(DockLayout::Stack {
                 id: 91,
-                sections: vec![InspectorSection::Fasteners],
+                sections: vec![
+                    InspectorSection::Fasteners,
+                    InspectorSection::View,
+                    InspectorSection::Units,
+                ],
             }),
             second: Box::new(DockLayout::Stack {
                 id: 92,
-                sections: InspectorSection::ALL.to_vec(),
+                sections: InspectorSection::ALL
+                    .into_iter()
+                    .filter(|section| *section != InspectorSection::Outliner)
+                    .collect(),
             }),
         };
-        let restored = InspectorLayout::restore(Some(&saved), None, &InspectorSection::ALL);
+        let saved_left = DockLayout::stack(&[InspectorSection::Display, InspectorSection::Outliner]);
+        let restored = InspectorLayout::restore(
+            Some(&saved),
+            Some(&saved_left),
+            &InspectorSection::ALL,
+        );
         assert_eq!(restored.order().last(), Some(&InspectorSection::Outliner));
         assert!(matches!(
             restored.dock,
@@ -1001,7 +1017,7 @@ mod tests {
     }
     #[test]
     fn reordering_waits_for_the_hovered_sections_midpoint_in_both_directions() {
-        use InspectorSection::{Components, Outliner, Tags};
+        use InspectorSection::{Components, Outliner, Materials};
 
         let mut layout = InspectorLayout::default();
         // Full panels are 200, 100, and 200 points tall, plus a 10-point gap.
@@ -1039,7 +1055,7 @@ mod tests {
 
     #[test]
     fn joining_another_stack_uses_each_full_sections_midpoint() {
-        use InspectorSection::{Components, Outliner, Tags};
+        use InspectorSection::{Components, Outliner, Materials};
 
         let mut layout = InspectorLayout::default();
         layout.heights[Outliner.index()] = 210.;
@@ -1195,15 +1211,6 @@ mod tests {
     }
 
     #[test]
-    fn default_right_sidebar_places_appearance_under_properties() {
-        let layout = InspectorLayout::restore(None, None, &InspectorSection::ALL);
-        let Some(DockLayout::Stack { sections, .. }) = layout.dock else {
-            panic!("expected the default right sidebar stack");
-        };
-        assert!(sections.starts_with(&[InspectorSection::EntityInfo]));
-    }
-
-    #[test]
     fn legacy_orders_and_new_sections_restore_without_reordering_existing_areas() {
         let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert!(old.docking.is_none());
@@ -1230,7 +1237,11 @@ mod tests {
             }),
             second: Box::new(DockLayout::Stack {
                 id: 7,
-                sections: vec![InspectorSection::Outliner, InspectorSection::Components],
+                sections: vec![
+                    InspectorSection::Outliner,
+                    InspectorSection::Appearance,
+                    InspectorSection::Components,
+                ],
             }),
         };
         let restored = InspectorLayout::restore(Some(&saved), None, &InspectorSection::ALL);
@@ -1260,7 +1271,7 @@ mod tests {
             },
             DockLayout::Stack {
                 id: u64::MAX,
-                sections: vec![InspectorSection::Tags],
+                sections: vec![InspectorSection::Materials],
             },
             DockLayout::Split {
                 id: 1,

@@ -204,8 +204,8 @@ fn walk_button_places_eye_on_a_face_and_movement_keys_do_not_edit() {
     h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
     h.app.fit(&h.ctx);
     let original_camera = h.app.doc.camera.clone();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Walk"));
+    let walk_button = accessible_control_position(&mut h, "Walk");
+    h.click(walk_button);
     assert_eq!(h.app.tool, Tool::Walk);
     assert!(h.app.walk.person.is_none());
     h.click(h.at(DVec3::ZERO));
@@ -240,19 +240,19 @@ fn walk_toggle_restores_original_camera_for_each_session() {
         h.app.doc.camera.fov = 60_f64.to_radians();
         h.app.fit(&h.ctx);
         let original = h.app.doc.camera.clone();
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Walk"));
+        let walk_button = accessible_control_position(&mut h, "Walk");
+        h.click(walk_button);
         h.click(h.at(DVec3::ZERO));
         h.key(Key::W);
         assert_ne!(h.app.doc.camera, original);
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Walk"));
+        let walk_button = accessible_control_position(&mut h, "Walk");
+        h.click(walk_button);
         assert_eq!(h.app.tool, Tool::Select);
         assert!(h.app.walk.person.is_none());
         assert_eq!(h.app.doc.camera, original);
         // Canceling placement also leaves the original view intact.
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Walk"));
+        let walk_button = accessible_control_position(&mut h, "Walk");
+        h.click(walk_button);
         h.key(Key::Escape);
         assert_eq!(h.app.doc.camera, original);
     }
@@ -539,11 +539,11 @@ impl Harness {
         // control access and cached row positions do not depend on defaults.
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
-        let order = [Outliner, EntityInfo, Units, Components, View,
+        let order = [Outliner, EntityInfo, Components,
             TimeCostEstimates, Materials, History, Router];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
-        for key in ["outliner", "entity_info", "units", "components",
+        for key in ["outliner", "entity_info", "components",
             "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
         }
@@ -559,6 +559,14 @@ impl Harness {
         }
         let output = self.frame(vec![], egui::Modifiers::NONE);
         assert!(self.app.display_menu_open);
+        output
+    }
+
+    fn open_viewport_units_menu(&mut self) -> egui::FullOutput {
+        let button = accessible_control_position(self, "Units");
+        self.click(button);
+        let output = self.frame(vec![], egui::Modifiers::NONE);
+        assert!(self.app.units_menu_open);
         output
     }
 
@@ -6203,7 +6211,7 @@ fn fractional_unit_controls_update_tape_measurements_without_model_edits() {
 
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
-    h.size.y = 2000.;
+    h.open_viewport_units_menu();
     let model = h.app.doc.model.clone();
     for (current, choice) in [
         ("Meters (m)", "Inches (in)"),
@@ -6217,6 +6225,8 @@ fn fractional_unit_controls_update_tape_measurements_without_model_edits() {
     }
     assert_eq!(h.app.doc.display.units.length_format, LengthFormat::Fractional);
     assert_eq!(h.app.doc.display.units.fraction_denominator, 32);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&output, "18 3/4 in");
     h.app.set_tool(Tool::TapeMeasure);
     h.app.measurement = Some(measurement_tools::Measurement {
         points: vec![DVec3::ZERO, DVec3::X * (5.5 * 0.0254)],
@@ -6231,15 +6241,17 @@ fn fractional_unit_controls_update_tape_measurements_without_model_edits() {
 }
 
 #[test]
-fn units_section_controls_change_measurements_without_editing_geometry() {
+fn units_menu_controls_change_measurements_without_editing_geometry() {
     use benchup_core::{AngleUnit, AreaUnit, LengthUnit, UnitSettings, VolumeUnit};
 
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
-    h.size.y = 2000.;
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "Properties").y < text_position(&output, "Units").y);
-    assert!(text_position(&output, "Units").y < text_position(&output, "Components").y);
+    h.open_viewport_display_menu();
+    let display = accessible_control_position(&mut h, "Display");
+    let units = accessible_control_position(&mut h, "Units");
+    assert!(units.x > display.x && (units.y - display.y).abs() < 4.);
+    h.open_viewport_units_menu();
+    assert!(!h.app.display_menu_open);
     let model = h.app.doc.model.clone();
     for (current, choice) in [
         ("Meters (m)", "Feet (ft)"),
@@ -6264,6 +6276,9 @@ fn units_section_controls_change_measurements_without_editing_geometry() {
     );
     assert_eq!(h.app.doc.model, model);
     assert!(!h.app.project.modified);
+    h.open_viewport_display_menu();
+    assert!(!h.app.units_menu_open);
+    h.key(Key::Escape);
 
     let solid = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
     h.app.selected = BTreeSet::from([solid]);
@@ -6304,13 +6319,13 @@ fn precision_controls_independently_update_measurement_displays() {
 
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
-    h.size.y = 2000.;
+    h.open_viewport_units_menu();
     let model = h.app.doc.model.clone();
     for (label, choice) in [
-        ("Length precision", "0"),
-        ("Area precision", "0.0"),
-        ("Volume precision", "0.0000"),
-        ("Angle precision", "0.000000"),
+        ("Meters (m)", "0"),
+        ("Square meters (m²)", "0.0"),
+        ("Cubic meters (m³)", "0.0000"),
+        ("Degrees (°)", "0.000000"),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let y = text_position(&output, label).y;
@@ -6334,6 +6349,7 @@ fn precision_controls_independently_update_measurement_displays() {
     );
     assert_eq!(h.app.doc.model, model);
     assert!(!h.app.project.modified);
+    h.key(Key::Escape);
 
     let solid = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
     h.app.selected = BTreeSet::from([solid]);

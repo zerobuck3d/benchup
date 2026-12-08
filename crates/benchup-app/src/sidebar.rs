@@ -2,9 +2,9 @@ use benchup_core::tr;
 #[cfg(test)]
 use crate::test_ui::ContextExt as _;
 use super::*;
-use benchup_core::{AngleUnit, AreaUnit, DisplaySettings, LengthUnit, Projection, VolumeUnit};
+use benchup_core::{DisplaySettings, Projection};
 #[cfg(test)]
-use benchup_core::FaceStyle;
+use benchup_core::{AngleUnit, AreaUnit, FaceStyle, LengthUnit, VolumeUnit};
 
 #[path = "view_controls.rs"]
 mod view_controls;
@@ -93,6 +93,7 @@ pub(super) struct InspectorPreferences {
     display: Option<DisplaySettings>,
     display_menu_open: bool,
     display_menu_tab: DisplayMenuTab,
+    units_menu_open: bool,
     tags_menu_open: bool,
     camera: Option<CameraPreferences>,
     screenshot: crate::screenshots::Settings,
@@ -136,6 +137,7 @@ impl Default for InspectorPreferences {
             account_menu_open: false,
             display_menu_open: false,
             display_menu_tab: DisplayMenuTab::default(),
+            units_menu_open: false,
             tags_menu_open: false,
             general: Default::default(),
             visible: true,
@@ -1208,6 +1210,7 @@ impl BenchUpApp {
         self.account.menu_open = preferences.account_menu_open;
         self.display_menu_open = preferences.display_menu_open;
         self.display_menu_tab = preferences.display_menu_tab;
+        self.units_menu_open = preferences.units_menu_open;
         self.tags_menu_open = preferences.tags_menu_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
@@ -1404,6 +1407,7 @@ impl BenchUpApp {
             account_menu_open: self.account.menu_open,
             display_menu_open: self.display_menu_open,
             display_menu_tab: self.display_menu_tab,
+            units_menu_open: self.units_menu_open,
             tags_menu_open: self.tags_menu_open,
             general: self.general_settings.clone(),
             visible: self.inspector,
@@ -1523,17 +1527,17 @@ pub(super) enum InspectorSection {
     Outliner,
     EntityInfo,
     Components,
-    Tags,
-    Display,
-    View,
-    Units,
     TimeCostEstimates,
     Materials,
     History,
-    Appearance,
     Router,
-    // Legacy serialized section retained only to migrate saved layouts.
+    // Legacy serialized sections retained only to migrate saved layouts.
+    Units,
+    Tags,
+    Display,
+    View,
     Fasteners,
+    Appearance,
 }
 
 pub(super) fn restore_order(
@@ -1551,7 +1555,9 @@ pub(super) fn restore_order(
     };
     let mut order = Vec::new();
     for section in saved {
-        if InspectorSection::LEGACY.contains(&section) {continue;}
+        if InspectorSection::LEGACY.contains(&section) {
+            continue;
+        }
         if order.contains(&section) {
             return InspectorSection::ALL;
         }
@@ -1562,7 +1568,6 @@ pub(super) fn restore_order(
         InspectorSection::Outliner,
         InspectorSection::EntityInfo,
         InspectorSection::Components,
-        InspectorSection::Units,
         InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
@@ -1920,7 +1925,7 @@ mod preference_tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
         let mut expected = previous;
-        expected.retain(|s| *s != InspectorSection::Outliner && !InspectorSection::LEGACY.contains(s));
+        expected.retain(|s| *s != InspectorSection::Outliner);
         expected.extend([InspectorSection::History, InspectorSection::Outliner]);
         assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
@@ -4938,7 +4943,10 @@ mod preference_tests {
     #[test]
     fn estimator_appends_to_previously_complete_orders() {
         let previous = vec![
+            InspectorSection::View,
             InspectorSection::Units,
+            InspectorSection::Display,
+            InspectorSection::Tags,
             InspectorSection::Components,
             InspectorSection::EntityInfo,
             InspectorSection::Outliner,
@@ -4946,9 +4954,10 @@ mod preference_tests {
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
-        let previous: Vec<_> = previous.into_iter().filter(|s| !InspectorSection::LEGACY.contains(s)).collect();
-        assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(&restored[previous.len()..], &[
+        assert_eq!(restored, [
+            InspectorSection::Components,
+            InspectorSection::EntityInfo,
+            InspectorSection::Outliner,
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
@@ -4969,7 +4978,6 @@ mod preference_tests {
             InspectorSection::Outliner,
             InspectorSection::EntityInfo,
             InspectorSection::Components,
-            InspectorSection::Units,
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
@@ -5045,32 +5053,33 @@ mod preference_tests {
     }
 
     #[test]
-    fn properties_and_outliner_default_first_and_units_append_to_existing_layouts() {
+    fn properties_and_outliner_default_first_and_legacy_sections_are_removed() {
         let defaults = restore_order(None);
         assert_eq!(
-            &defaults[..3],
+            &defaults[..2],
             &[
                 InspectorSection::EntityInfo,
                 InspectorSection::Outliner,
-                InspectorSection::Units,
             ]
         );
 
         let previous = vec![
             InspectorSection::View,
             InspectorSection::Tags,
+            InspectorSection::Units,
             InspectorSection::Display,
             InspectorSection::Outliner,
             InspectorSection::EntityInfo,
+            InspectorSection::Appearance,
             InspectorSection::Components,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
-        let previous: Vec<_> = previous.into_iter().filter(|s| !InspectorSection::LEGACY.contains(s)).collect();
-        assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(&restored[previous.len()..], &[
-            InspectorSection::Units,
+        assert_eq!(restored, [
+            InspectorSection::Outliner,
+            InspectorSection::EntityInfo,
+            InspectorSection::Components,
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
@@ -5209,7 +5218,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn unit_choices_and_disclosure_save_immediately_without_a_model_edit() {
+    fn unit_choices_and_menu_state_save_immediately_without_a_model_edit() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let model = app.doc.model.clone();
@@ -5223,7 +5232,8 @@ mod preference_tests {
             ..Default::default()
         };
         app.doc.display.units = units;
-        set_section_open(&ctx, "units", false);
+        app.units_menu_open = true;
+        remember_scroll(&ctx, "viewport/units", egui::vec2(0., 40.));
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -5234,26 +5244,23 @@ mod preference_tests {
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
         restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
         assert_eq!(restored.doc.display.units, units);
-        let id = egui::Id::unique("restored_units");
-        restore_section(&restored_ctx, id, "units", true);
-        assert!(
-            !egui::collapsing_header::CollapsingState::load(&restored_ctx, id)
-                .unwrap()
-                .is_open()
+        assert!(restored.units_menu_open);
+        assert_eq!(
+            restored.current_inspector_preferences(&restored_ctx).scroll_positions["viewport/units"],
+            [0., 40.]
         );
-        set_section_open(&restored_ctx, "units", true);
+        restored.units_menu_open = false;
+        storage.flushed = false;
         restored.persist_inspector_changes(&restored_ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
         let reloaded_ctx = egui::Context::default();
         restored.restore_inspector_preferences(&reloaded_ctx, Some(&storage));
-        restore_section(&reloaded_ctx, id, "units", false);
-        assert!(
-            egui::collapsing_header::CollapsingState::load(&reloaded_ctx, id)
-                .unwrap()
-                .is_open()
-        );
+        assert!(!restored.units_menu_open);
+        assert_eq!(restored.doc.display.units, units);
 
         let older: InspectorPreferences =
             serde_json::from_str(r#"{"display":{"axes":false}}"#).unwrap();
+        assert!(!older.units_menu_open);
         assert_eq!(
             older.display.unwrap().units,
             benchup_core::UnitSettings::default()
@@ -5315,7 +5322,6 @@ mod preference_tests {
                 InspectorSection::Outliner,
                 InspectorSection::EntityInfo,
                 InspectorSection::Components,
-                InspectorSection::Units,
                 InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
@@ -5582,18 +5588,20 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 8;
-    const LEGACY: [Self; 5] = [Self::Fasteners, Self::Display, Self::View, Self::Appearance, Self::Tags];
-
-    pub(super) const ALL: [Self; Self::COUNT] = [
-        Self::EntityInfo,
-        Self::Appearance,
-        Self::Outliner,
+    pub(super) const COUNT: usize = 7;
+    const LEGACY: [Self; 6] = [
         Self::Units,
-        Self::Components,
         Self::Tags,
         Self::Display,
         Self::View,
+        Self::Fasteners,
+        Self::Appearance,
+    ];
+
+    pub(super) const ALL: [Self; Self::COUNT] = [
+        Self::EntityInfo,
+        Self::Outliner,
+        Self::Components,
         Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
@@ -5606,7 +5614,14 @@ impl InspectorSection {
 
     fn visible(self, show_router: bool) -> bool {
         match self {
-            Self::History | Self::TimeCostEstimates | Self::Fasteners | Self::Display | Self::View | Self::Appearance | Self::Tags => false,
+            Self::History
+            | Self::TimeCostEstimates
+            | Self::Units
+            | Self::Tags
+            | Self::Display
+            | Self::View
+            | Self::Fasteners
+            | Self::Appearance => false,
             Self::Router => show_router,
             _ => true,
         }
@@ -6087,176 +6102,6 @@ impl BenchUpApp {
         {
             self.context_action(ui.ctx(), ContextAction::Component);
         }
-    }
-
-    fn units_contents(&mut self, ui: &mut egui::Ui) {
-        Self::unit_settings_contents(ui, &mut self.doc.display.units);
-    }
-
-    pub(super) fn unit_settings_contents(
-        ui: &mut egui::Ui,
-        units: &mut benchup_core::UnitSettings,
-    ) {
-        fn precision_picker(
-            ui: &mut egui::Ui,
-            id: &'static str,
-            label: &str,
-            precision: &mut Option<u8>,
-            default: u8,
-        ) {
-            let name = |digits: u8| format!("{:.*}", digits as usize, 0.);
-            let current = precision
-                .unwrap_or(default)
-                .min(benchup_core::units::MAX_DECIMAL_PLACES);
-            crate::inspector_table::inspector_field(ui, id, label, |ui| {
-                crate::theme::select_box(id)
-                    .selected_text(name(current))
-                    .width(ui.available_width())
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        for digits in 0..=benchup_core::units::MAX_DECIMAL_PLACES {
-                            if ui
-                                .selectable_label(current == digits, name(digits))
-                                .clicked()
-                            {
-                                *precision = Some(digits);
-                            }
-                        }
-                    })
-                    .response
-            });
-        }
-
-        fn picker<T: Copy + PartialEq>(
-            ui: &mut egui::Ui,
-            id: &'static str,
-            label: &str,
-            selected: &mut T,
-            choices: &[T],
-            name: impl Fn(T) -> &'static str,
-        ) {
-            let label = ui.text_label(label);
-            crate::theme::select_box(id)
-                .selected_text(name(*selected))
-                .width(ui.available_width())
-                .truncate()
-                .show_ui(ui, |ui| {
-                    for &choice in choices {
-                        ui.selectable_value(selected, choice, name(choice));
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-        }
-
-        picker(
-            ui,
-            "units_length",
-            tr!("sidebar.length"),
-            &mut units.length,
-            LengthUnit::ALL,
-            LengthUnit::label,
-        );
-        if matches!(units.length, LengthUnit::Inches | LengthUnit::Feet) {
-            picker(
-                ui,
-                "units_length_format",
-                tr!("sidebar.length_format"),
-                &mut units.length_format,
-                benchup_core::LengthFormat::ALL,
-                benchup_core::LengthFormat::label,
-            );
-        }
-        if units.length_format == benchup_core::LengthFormat::Fractional
-            && matches!(units.length, LengthUnit::Inches | LengthUnit::Feet)
-        {
-            let current = units.fraction_denominator();
-            crate::inspector_table::inspector_field(
-                ui,
-                "units_fraction_precision",
-                tr!("sidebar.length_precision"),
-                |ui| {
-                    let name = |denominator| {
-                        if denominator == 1 { "1 in".to_owned() }
-                        else { format!("1/{denominator} in") }
-                    };
-                    crate::theme::select_box("units_fraction_precision")
-                        .selected_text(name(current))
-                        .width(ui.available_width())
-                        .truncate()
-                        .show_ui(ui, |ui| {
-                            for denominator in [1, 2, 4, 8, 16, 32, 64] {
-                                if ui
-                                    .selectable_label(current == denominator, name(denominator))
-                                    .clicked()
-                                {
-                                    units.fraction_denominator = denominator;
-                                }
-                            }
-                        })
-                        .response
-                },
-            );
-        } else {
-            precision_picker(
-                ui,
-                "units_length_precision",
-                tr!("sidebar.length_precision"),
-                &mut units.precision.length,
-                3,
-            );
-        }
-        picker(
-            ui,
-            "units_area",
-            tr!("sidebar.area"),
-            &mut units.area,
-            AreaUnit::ALL,
-            AreaUnit::label,
-        );
-        precision_picker(
-            ui,
-            "units_area_precision",
-            tr!("sidebar.area_precision"),
-            &mut units.precision.area,
-            3,
-        );
-        picker(
-            ui,
-            "units_volume",
-            tr!("sidebar.volume"),
-            &mut units.volume,
-            VolumeUnit::ALL,
-            VolumeUnit::label,
-        );
-        precision_picker(
-            ui,
-            "units_volume_precision",
-            tr!("sidebar.volume_precision"),
-            &mut units.precision.volume,
-            3,
-        );
-        picker(
-            ui,
-            "units_angle",
-            tr!("sidebar.angle"),
-            &mut units.angle,
-            AngleUnit::ALL,
-            AngleUnit::label,
-        );
-        precision_picker(
-            ui,
-            "units_angle_precision",
-            tr!("sidebar.angle_precision"),
-            &mut units.precision.angle,
-            units.angle.default_precision(),
-        );
-        ui.add_space(4.);
-        ui.text_label(
-            RichText::new(tr!("sidebar.precision_controls_displayed_decimal_places_lengths_entered_without"))
-                .small()
-                .color(Palette::for_ui(ui).muted),
-        );
     }
 
     pub(super) fn view_menu(&mut self, ui: &mut egui::Ui) {

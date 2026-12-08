@@ -51,21 +51,27 @@ impl Walk {
 
 impl BenchUpApp {
     pub(super) fn walk_button(&mut self, ui: &mut egui::Ui) {
-        let icon = egui::Atom::paint(egui::vec2(20., 20.), |ui, args| {
-            icons::tool(ui.painter(), args.rect, Tool::Walk)
+        let ink = Palette::for_ui(ui).muted;
+        let active = self.tool == Tool::Walk;
+        let icon = egui::Atom::paint(egui::vec2(20., 20.), move |ui, args| {
+            icons::rail_tool(ui.painter(), args.rect, Tool::Walk, ink);
         });
         let response = ui
             .add(
-                egui::Button::new((icon, tr!("walk.walk")))
-                    .min_size(egui::vec2(0., 32.))
-                    .selected(self.tool == Tool::Walk),
+                egui::Button::new(icon)
+                    .min_size(egui::vec2(32., 32.))
+                    .frame_when_inactive(active)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(5)
+                    .selected(active),
             )
+            .accessible_name(tr!("walk.walk"))
             .on_hover_text(
                 tr!("walk.walk_through_the_model_click_a_floor_face_to_place_yourself_at_eye_level"),
             );
         if response.clicked() {
             response.surrender_focus();
-            if self.tool == Tool::Walk {
+            if active {
                 self.exit_walk(ui.ctx());
             } else {
                 self.set_tool(Tool::Walk);
