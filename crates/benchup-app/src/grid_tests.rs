@@ -1,7 +1,78 @@
 use super::*;
 
 fn projected_grid(camera: &Camera, size: DVec2) -> Vec<grid::GridLine> {
-    grid::visible_lines(camera, &benchup_core::DisplaySettings::default(), size)
+    grid::visible_lines(
+        camera,
+        &benchup_core::DisplaySettings::default(),
+        size,
+        None,
+    )
+}
+
+#[test]
+fn grid_fade_tracks_the_visible_footprint_and_ends_at_twice_its_size() {
+    let size = DVec2::new(1200., 900.);
+    let center = DVec3::new(11., -7., 0.);
+    let half_extent = DVec3::new(3., 2., 1.);
+    let bounds = Some((center - half_extent, center + half_extent));
+    let display = benchup_core::DisplaySettings {
+        grid_auto_size: false,
+        grid_spacing: 0.5,
+        ..Default::default()
+    };
+    for projection in [
+        benchup_core::Projection::Parallel,
+        benchup_core::Projection::Perspective,
+    ] {
+        for pitch in [std::f64::consts::FRAC_PI_2, 0.62] {
+            let camera = Camera {
+                projection,
+                pitch,
+                distance: 35.,
+                yaw: 0.3,
+                target: center,
+                ..Default::default()
+            };
+            let mut saw_opaque = false;
+            let mut saw_fade = false;
+            let mut saw_outer_boundary = false;
+            for line in grid::visible_lines(&camera, &display, size, bounds) {
+                for (pixel, alpha) in line.points.into_iter().zip(line.opacity) {
+                    let p = camera.ray(pixel, size).plane_z(0.).unwrap();
+                    let distance = ((p - center) / half_extent).truncate().abs().max_element();
+                    assert!(distance <= 2. + 1e-7);
+                    let expected = (2. - distance).clamp(0., 1.) as f32;
+                    assert!((alpha - expected).abs() < 1e-5);
+                    saw_opaque |= distance <= 1. + 1e-7;
+                    saw_fade |= (0.1..0.9).contains(&alpha);
+                    saw_outer_boundary |= (distance - 2.).abs() < 1e-7;
+                }
+            }
+            assert!(saw_opaque && saw_fade && saw_outer_boundary);
+        }
+    }
+}
+
+#[test]
+fn grid_bounds_are_invalidated_when_a_part_is_hidden() {
+    let mut model = benchup_core::Model::default();
+    model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    let outer = model
+        .add_edge(DVec3::splat(10.), DVec3::splat(20.))
+        .unwrap();
+    let group = model
+        .make_object(&BTreeSet::from([outer]), false, "Outer")
+        .unwrap();
+    let mut snapshot = renderer::ModelSnapshot::default();
+    snapshot.update(&model);
+    assert_eq!(
+        snapshot.visible_bounds(),
+        Some((DVec3::ZERO, DVec3::splat(20.)))
+    );
+
+    model.hidden.insert(group);
+    snapshot.update(&model);
+    assert_eq!(snapshot.visible_bounds(), Some((DVec3::ZERO, DVec3::X)));
 }
 
 #[test]
@@ -27,7 +98,7 @@ fn finite_grid_bounds_remain_centered_on_world_origin_during_navigation() {
                     target: DVec3::new(1., -1., 0.),
                     ..Default::default()
                 };
-                let lines = grid::visible_lines(&camera, &display, size);
+                let lines = grid::visible_lines(&camera, &display, size, None);
                 assert!(!lines.is_empty());
                 let mut lo = DVec2::splat(f64::INFINITY);
                 let mut hi = DVec2::splat(f64::NEG_INFINITY);
@@ -267,7 +338,7 @@ fn fixed_subpixel_grid_is_culled_without_changing_snap_spacing() {
         ..Default::default()
     };
     assert_eq!(grid::configured_spacing(&camera, &display), 0.000001);
-    assert!(grid::visible_lines(&camera, &display, DVec2::new(1200., 900.)).is_empty());
+    assert!(grid::visible_lines(&camera, &display, DVec2::new(1200., 900.), None).is_empty());
     assert!(projected_grid(&camera, DVec2::ZERO).is_empty());
 }
 

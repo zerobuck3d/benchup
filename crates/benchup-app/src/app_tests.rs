@@ -3545,6 +3545,26 @@ fn open_context_menu(h: &mut Harness, point: Pos2) -> egui::FullOutput {
 }
 
 #[test]
+fn hovering_the_logo_opens_the_main_menu_and_escape_dismisses_it() {
+    let mut h = Harness::new();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let hover_logo = vec![egui::Event::PointerMoved(Harness::MAIN_MENU_BUTTON)];
+    h.frame(hover_logo.clone(), egui::Modifiers::NONE);
+    assert!(egui::Popup::is_any_open(&h.ctx));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&menu, tr!("app.file"));
+
+    h.key(Key::Escape);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    h.frame(
+        vec![egui::Event::PointerMoved(h.app.viewport.center())],
+        egui::Modifiers::NONE,
+    );
+    h.frame(hover_logo, egui::Modifiers::NONE);
+    assert!(egui::Popup::is_any_open(&h.ctx));
+}
+
+#[test]
 fn main_menu_chevron_opens_all_sections_at_wide_and_minimum_widths() {
     for width in [1440., 800.] {
         let mut h = Harness::new();
@@ -3850,9 +3870,6 @@ fn context_menu_lock_protects_delete_and_hide_can_be_reversed_from_outliner() {
     h.click(text_position(&menu, "Hide"));
     assert!(h.app.selected.is_empty());
     assert!(h.app.doc.model.hidden.contains(&id));
-    let tree = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&tree, "Geometry (1)"));
-    h.frame(vec![], egui::Modifiers::NONE);
     let tree = h.frame(vec![], egui::Modifiers::NONE);
     let row = text_position(&tree, &format!("#{id}"));
     let menu = open_context_menu(&mut h, row);
@@ -5370,6 +5387,56 @@ fn properties_output(h: &mut Harness) -> egui::FullOutput {
     })
 }
 
+#[test]
+fn fit_commands_frame_geometry_above_the_tools_toolbar() {
+    let mut h = Harness::new();
+    let lo = DVec3::new(-2., -1., 0.);
+    let hi = DVec3::new(2., 1., 9.);
+    let object = ui_solid_box(&mut h.app.doc.model, lo, hi);
+    h.app.selected.insert(object);
+    let center = (lo + hi) * 0.5;
+    for viewport_size in [
+        egui::vec2(1400., 250.),
+        egui::vec2(420., 220.),
+        egui::vec2(480., 90.),
+    ] {
+        let viewport = Rect::from_min_size(egui::pos2(25., 60.), viewport_size);
+        h.app.viewport = viewport;
+        let mut usable = viewport;
+        if let Some(rail) = h.app.tool_rail_rect(viewport) {
+            usable.max.y = rail.top();
+        }
+        for projection in [
+            benchup_core::Projection::Perspective,
+            benchup_core::Projection::Parallel,
+        ] {
+            h.app.doc.camera.projection = projection;
+            for fit_selection in [false, true] {
+                if fit_selection {
+                    h.app.fit_selection(&h.ctx);
+                } else {
+                    h.app.fit(&h.ctx);
+                }
+                let view = h.app.doc.camera.view(dv(viewport_size));
+                let project = |point| viewport.min + pv(view.project(point).unwrap());
+                assert!(project(center).distance(usable.center()) < 0.001);
+                for [x, y, z] in [
+                    [lo.x, lo.y, lo.z],
+                    [lo.x, lo.y, hi.z],
+                    [lo.x, hi.y, lo.z],
+                    [lo.x, hi.y, hi.z],
+                    [hi.x, lo.y, lo.z],
+                    [hi.x, lo.y, hi.z],
+                    [hi.x, hi.y, lo.z],
+                    [hi.x, hi.y, hi.z],
+                ] {
+                    assert!(usable.contains(project(DVec3::new(x, y, z))));
+                }
+            }
+        }
+    }
+}
+
 fn properties_outline(model: &mut Model, points: &[DVec3]) -> u64 {
     let before: BTreeSet<_> = model.faces.keys().copied().collect();
     for i in 0..points.len() {
@@ -5379,6 +5446,24 @@ fn properties_outline(model: &mut Model, points: &[DVec3]) -> u64 {
         }
     }
     *model.faces.keys().find(|id| !before.contains(id)).unwrap()
+}
+
+#[test]
+fn properties_display_compact_part_dimensions() {
+    let mut h = Harness::new();
+    let id = ui_solid_box(
+        &mut h.app.doc.model,
+        DVec3::ZERO,
+        DVec3::new(1.234, 0.28, 0.06),
+    );
+    h.app.doc.display.units.length = benchup_core::LengthUnit::Meters;
+    h.app.doc.display.units.precision.length = Some(3);
+    h.app.selected = BTreeSet::from([id]);
+
+    let output = properties_output(&mut h);
+    for value in ["1.2", "0.3", "0.1"] {
+        text_position(&output, value);
+    }
 }
 
 #[test]
@@ -6286,14 +6371,14 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
     h.click(text_position(&output, "Components"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let from = text_position(&output, "Components");
-    let to = text_position(&output, "Outliner") - egui::vec2(0., 12.);
+    let to = text_position(&output, "Parts") - egui::vec2(0., 12.);
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
     h.pointer(to, egui::PointerButton::Primary, false, false);
     assert_eq!(h.app.inspector_order[0], InspectorSection::Components);
     assert!(!h.app.project.modified);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "Components").y < text_position(&output, "Outliner").y);
+    assert!(text_position(&output, "Components").y < text_position(&output, "Parts").y);
     // A section alone in its area opens automatically and cannot collapse.
     h.click(text_position(&output, "Components"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -6392,7 +6477,7 @@ fn sidebar_header_drag_cancels_on_escape_or_release_outside_the_inspector() {
     h.size.y = 2000.;
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let from = text_position(&output, "Components");
-    let to = text_position(&output, "Outliner") - egui::vec2(0., 50.);
+    let to = text_position(&output, "Parts") - egui::vec2(0., 50.);
     let order = h.app.inspector_order;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);

@@ -125,6 +125,22 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(super) fn wood_color(
+        &self,
+        id: Option<benchup_core::MaterialId>,
+        material: &benchup_core::StockMaterial,
+    ) -> Color32 {
+        let stock = self
+            .wood
+            .iter()
+            .find(|stock| id.map_or_else(|| stock.definition() == *material, |id| stock.id == id));
+        let kind = stock.map_or(WoodType::default(), |stock| stock.wood_type);
+        let [r, g, b] = stock
+            .and_then(|stock| stock.appearance_color)
+            .unwrap_or(kind.appearance().0);
+        Color32::from_rgb(r, g, b)
+    }
+
     /// Unit price of the catalog stock behind a cut material, when its size still matches.
     pub(super) fn wood_price(
         &self,
@@ -177,7 +193,7 @@ impl Settings {
             currency::selector(ui, &mut self.currency, &mut self.currency_filter)
                 .on_hover_text(tr!("stock_settings.used_for_all_prices_and_cost_estimates_in"));
             ui.text_label(tr!("stock_settings.sizing_units"));
-            egui::ComboBox::from_id_salt("stock_sizing_units")
+            crate::theme::select_box("stock_sizing_units")
                 .selected_text(self.units.label())
                 .show_ui(ui, |ui| {
                     for &unit in LengthUnit::ALL {
@@ -244,7 +260,7 @@ impl Settings {
                                     SearchableSelector {
                                         id_salt: egui::IdSalt::new((&key, "selector")),
                                         scroll_key: &format!("{key}/results"),
-                                        selected_label: stock.wood_type.label(),
+                                        selected: egui::Atoms::new(stock.wood_type.label()),
                                         width: ui.available_width(),
                                         popup_width: 240.,
                                         hint: tr!("stock_settings.search_wood_types"),
@@ -574,6 +590,7 @@ fn material_choices(
 pub(super) fn material_selector(
     ui: &mut egui::Ui,
     selected_label: &str,
+    swatch: Option<Color32>,
     selected_id: &mut Option<benchup_core::MaterialId>,
     wood: &[Stock],
     project_materials: &std::collections::BTreeMap<
@@ -591,10 +608,16 @@ pub(super) fn material_selector(
             .into_iter()
             .map(|choice| Choice::new(Some(choice.id), choice.label)),
     );
+    let mut selected = egui::Atoms::new(selected_label);
+    if let Some(color) = swatch {
+        selected.push_left(egui::Atom::paint(Vec2::splat(14.), move |ui, args| {
+            ui.painter().rect_filled(args.rect, 4, color);
+        }));
+    }
     SearchableSelector {
         id_salt: egui::IdSalt::new("entity_stock_material"),
         scroll_key: MATERIAL_RESULTS_SCROLL_KEY,
-        selected_label,
+        selected,
         width: ui.available_width(),
         popup_width: 300.,
         hint: tr!("stock_settings.search_name_or_size"),

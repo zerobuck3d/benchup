@@ -750,7 +750,7 @@ impl BenchUpApp {
             )
             .on_hover_text(tr!("projects.show_joinery_as_dashed_outlines"));
             ui.text_label(tr!("projects.cut_layout_strategy"));
-            egui::ComboBox::from_id_salt("cut_layout_strategy")
+            crate::theme::select_box("cut_layout_strategy")
                 .width(ui.available_width())
                 .selected_text(self.project.cutting_plan_layout.strategy.label())
                 .show_ui(ui, |ui| {

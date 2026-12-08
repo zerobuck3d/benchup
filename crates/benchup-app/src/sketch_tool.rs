@@ -30,7 +30,7 @@ impl BenchUpApp {
         let chosen = selected.map(|stock| stock.id);
         let title = selected.map_or_else(|| label.to_owned(), stock_label);
         ui.add_enabled_ui(chosen.is_some(), |ui| {
-            egui::ComboBox::from_id_salt("sketch-stock")
+            crate::theme::select_box("sketch-stock")
                 .width(width)
                 .truncate()
                 .selected_text(title)

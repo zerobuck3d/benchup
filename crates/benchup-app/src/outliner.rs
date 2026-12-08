@@ -1,12 +1,15 @@
-use benchup_core::tr;
 use super::*;
+use crate::theme::PartsTextColors;
+use benchup_core::{FaceStyle, tr};
+use std::collections::BTreeMap;
+
+const MATERIAL_SWATCH_SIZE: f32 = 12.;
 
 #[derive(Clone, Copy)]
 struct OutlinerAction {
     id: u64,
     additive: bool,
     range: bool,
-    open: bool,
 }
 
 struct OutlinerDrag {
@@ -28,13 +31,17 @@ struct OutlinerDragHover {
 
 struct Outliner<'a> {
     model: &'a Model,
+    stock: &'a stock_settings::Settings,
     paint: &'a std::collections::BTreeMap<u64, OutlinerPaint>,
-    materials: &'a std::collections::BTreeMap<u64, OutlinerMaterial>,
+    materials: &'a BTreeMap<u64, PartMaterial>,
+    part_counts: &'a BTreeMap<u64, usize>,
+    measurements: &'a mut BTreeMap<u64, Option<PartSize>>,
+    units: benchup_core::UnitSettings,
+    by_material: bool,
     filtered_objects: Option<&'a BTreeSet<u64>>,
     selected: &'a BTreeSet<u64>,
     entities: &'a renderer::EntityCache,
     action: Option<OutlinerAction>,
-    toggle_visibility: Option<u64>,
     hover: Option<u64>,
     context_menu: Option<(u64, egui::Response)>,
     drop: Option<OutlinerDrop>,
@@ -51,7 +58,10 @@ pub(in crate::app) struct OutlinerCache {
     revision: Option<u64>,
     roots: BTreeSet<u64>,
     paint: std::collections::BTreeMap<u64, OutlinerPaint>,
-    materials: std::collections::BTreeMap<u64, OutlinerMaterial>,
+    materials: BTreeMap<u64, PartMaterial>,
+    part_counts: BTreeMap<u64, usize>,
+    measurements_revision: Option<u64>,
+    measurements: BTreeMap<u64, Option<PartSize>>,
     query: String,
     filtered_objects: Option<BTreeSet<u64>>,
     #[cfg(test)]
@@ -65,8 +75,9 @@ fn empty_outliner_label(ui: &mut egui::Ui, icon: &str, label: &str) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(18., 18.), Sense::hover());
-                icons::line_icon(ui.painter(), rect.center(), icon, Palette::for_ui(ui).muted);
-                ui.text_weak(label);
+                let muted = PartsTextColors::for_ui(ui).muted;
+                icons::line_icon(ui.painter(), rect.center(), icon, muted);
+                ui.text_label(RichText::new(label).color(muted));
             });
         });
 }
@@ -124,19 +135,8 @@ impl OutlinerCache {
                 .iter()
                 .filter(|id| model.contains_entity(id) && self.entities.parent(**id).is_none()),
         );
-        let unassigned = model
-            .objects
-            .values()
-            .all(|object| model.object_stock_material(object).is_none());
-        self.materials = if unassigned {
-            model
-                .objects
-                .keys()
-                .map(|&id| (id, OutlinerMaterial::None))
-                .collect()
-        } else {
-            outliner_materials(&model, &self.roots)
-        };
+        self.materials = outliner_materials(&model, &self.roots);
+        self.part_counts = nested_part_counts(&model, &self.roots);
         changed.extend(renderer::changed_ids(
             before.face_colors.iter().map(|(&id, v)| (id, v)),
             model.face_colors.iter().map(|(&id, v)| (id, v)),
@@ -204,6 +204,7 @@ impl OutlinerCache {
         if changed {
             self.roots = model.root_entities();
             self.materials = outliner_materials(model, &self.roots);
+            self.part_counts = nested_part_counts(model, &self.roots);
             self.paint = outliner_paint(model, &self.roots);
             self.revision = Some(revision);
             #[cfg(test)]
@@ -218,51 +219,351 @@ impl OutlinerCache {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OutlinerMaterial {
+#[derive(Clone, Copy)]
+pub(in crate::app) struct PartSize {
+    pub bounds: (DVec3, DVec3),
+    pub basis: glam::DMat3,
+    pub order: [usize; 3],
+}
+
+impl PartSize {
+    fn measure(model: &Model, id: u64) -> Option<Self> {
+        let frame = model.objects[&id].transform.unwrap_or_default().basis;
+        let basis = glam::DMat3::from_cols(
+            frame.x_axis.normalize(),
+            frame.y_axis.normalize(),
+            frame.z_axis.normalize(),
+        );
+        let basis = if basis.inverse().is_finite() {
+            basis
+        } else {
+            glam::DMat3::IDENTITY
+        };
+        let bounds = model.selection_bounds_in_basis(&BTreeSet::from([id]), basis)?;
+        let size = bounds.1 - bounds.0;
+        let mut order = [0, 1, 2];
+        order.sort_by(|&a, &b| size[b].total_cmp(&size[a]));
+        Some(Self {
+            bounds,
+            basis,
+            order,
+        })
+    }
+
+    pub fn lengths(self) -> [f64; 3] {
+        let extents = self.bounds.1 - self.bounds.0;
+        self.order.map(|axis| extents[axis])
+    }
+}
+
+impl OutlinerCache {
+    fn measurements_for_revision(&mut self, revision: u64) -> &mut BTreeMap<u64, Option<PartSize>> {
+        if self.measurements_revision != Some(revision) {
+            self.measurements.clear();
+            self.measurements_revision = Some(revision);
+        }
+        &mut self.measurements
+    }
+
+    pub(in crate::app) fn part_size(
+        &mut self,
+        model: &Model,
+        revision: u64,
+        id: u64,
+    ) -> Option<PartSize> {
+        *self
+            .measurements_for_revision(revision)
+            .entry(id)
+            .or_insert_with(|| PartSize::measure(model, id))
+    }
+}
+
+fn format_part_size(
+    lengths: [f64; 3],
+    units: benchup_core::UnitSettings,
+) -> String {
+    lengths
+        .map(|length| units.format_length(length))
+        .join(" × ")
+}
+
+pub(in crate::app) fn format_compact_length(
+    length: f64,
+    mut units: benchup_core::UnitSettings,
+) -> String {
+    // Keep each value compact and unambiguous without unit markers.
+    units.length_format = benchup_core::LengthFormat::Decimal;
+    units.precision.length = Some(units.precision.length.unwrap_or(1).min(1));
+    let formatted = units.format_length(length);
+    let value = formatted
+        .strip_suffix(units.length.symbol())
+        .unwrap_or(&formatted)
+        .trim_end();
+    if value.contains('.') {
+        value.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+pub(in crate::app) fn format_row_size(lengths: [f64; 3], units: benchup_core::UnitSettings) -> String {
+    lengths
+        .map(|length| format_compact_length(length, units))
+        .join(" × ")
+}
+
+fn geometry_length(model: &Model, id: u64) -> Option<(f64, &'static str)> {
+    let (length, label) = if let Some(edge) = model.edges.get(&id) {
+        (model.edge_length(edge), tr!("app.length"))
+    } else if let Some(face) = model.faces.get(&id) {
+        let perimeter = std::iter::once(&face.vertices)
+            .chain(&face.holes)
+            .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
+            .map(|(a, b)| {
+                model.vertices[a]
+                    .position
+                    .distance(model.vertices[b].position)
+            })
+            .sum();
+        (perimeter, tr!("app.perimeter"))
+    } else {
+        let dimension = model.dimensions.get(&id)?;
+        if dimension.vertex.is_some() {
+            return None;
+        }
+        (dimension.length(model), tr!("app.length"))
+    };
+    length.is_finite().then_some((length, label))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PartMaterial {
     None,
-    Partial,
-    Full,
+    Mixed,
+    Assigned(
+        Option<benchup_core::MaterialId>,
+        benchup_core::StockMaterial,
+    ),
 }
 
-impl OutlinerMaterial {
-    fn icon(self) -> &'static str {
+impl PartMaterial {
+    fn label(&self) -> &str {
         match self {
-            Self::None => "material_none",
-            Self::Partial => "material_partial",
-            Self::Full => "material_full",
+            Self::None => tr!("app.unassigned"),
+            Self::Mixed => tr!("app.mixed"),
+            Self::Assigned(_, material) => &material.name,
         }
-    }
-
-    fn color(self, ui: &egui::Ui) -> Color32 {
-        match self {
-            Self::None => Palette::for_ui(ui).muted,
-            Self::Partial => ui.visuals().warn_fg_color,
-            Self::Full => Palette::for_ui(ui).green,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::None => tr!("outliner.no_material_assigned"),
-            Self::Partial => tr!("outliner.partial_material_assignment"),
-            Self::Full => tr!("outliner.full_material_assignment"),
-        }
-    }
-
-    fn merge(self, other: Self) -> Self {
-        if self == other { self } else { Self::Partial }
     }
 }
 
-// Stock assignments inherit from the nearest assigned assembly, just as in the
-// cutting plan. Include hidden and collapsed parts, and aggregate once per frame.
-fn outliner_materials(
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PartShape {
+    Assembly,
+    Panel,
+    Board,
+    Post,
+    Other,
+}
+
+impl PartShape {
+    fn classify(size: Option<PartSize>) -> Self {
+        let Some([length, width, thickness]) = size.map(PartSize::lengths) else {
+            return Self::Other;
+        };
+        if width <= 1e-7 {
+            Self::Other
+        } else if thickness <= 1e-7 || width * 4. >= length && thickness * 3. <= width {
+            Self::Panel
+        } else if length >= width * 2. {
+            if thickness >= width * 0.8 {
+                Self::Post
+            } else {
+                Self::Board
+            }
+        } else {
+            Self::Other
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum PartGroup {
+    Shape(PartShape),
+    Material(String),
+    Mixed,
+    Unassigned,
+}
+
+impl PartGroup {
+    fn label(&self) -> &str {
+        match self {
+            Self::Shape(PartShape::Assembly) => tr!("design.parts_assemblies"),
+            Self::Shape(PartShape::Panel) => tr!("design.parts_panels"),
+            Self::Shape(PartShape::Board) => tr!("design.parts_boards"),
+            Self::Shape(PartShape::Post) => tr!("design.parts_posts"),
+            Self::Shape(PartShape::Other) => tr!("design.parts_other_shapes"),
+            Self::Material(name) => name,
+            Self::Mixed => tr!("design.parts_mixed_materials"),
+            Self::Unassigned => tr!("app.unassigned"),
+        }
+    }
+
+    fn section_key(
+        &self,
+        parent: Option<u64>,
+        parts: &[u64],
+        materials: &BTreeMap<u64, PartMaterial>,
+    ) -> String {
+        let parent = parent.map_or_else(|| "root".to_owned(), |id| id.to_string());
+        let category = match self {
+            Self::Shape(PartShape::Assembly) => "shape/assembly",
+            Self::Shape(PartShape::Panel) => "shape/panel",
+            Self::Shape(PartShape::Board) => "shape/board",
+            Self::Shape(PartShape::Post) => "shape/post",
+            Self::Shape(PartShape::Other) => "shape/other",
+            Self::Mixed => "material/mixed",
+            Self::Unassigned => "material/unassigned",
+            Self::Material(_) => {
+                let material = parts
+                    .iter()
+                    .filter_map(|id| match &materials[id] {
+                        PartMaterial::Assigned(id, _) => *id,
+                        _ => None,
+                    })
+                    .min();
+                return if let Some(id) = material {
+                    format!("outliner_group/{parent}/material/{id}")
+                } else {
+                    // Inline stock from older documents has no material ID.
+                    let first = parts.iter().min().unwrap();
+                    format!("outliner_group/{parent}/inline_material/{first}")
+                };
+            }
+        };
+        format!("outliner_group/{parent}/{category}")
+    }
+}
+
+fn show_group_headings(by_material: bool, parent: Option<u64>, group_count: usize) -> bool {
+    by_material || parent.is_none() || group_count > 1
+}
+
+fn part_groups(
     model: &Model,
-    roots: &BTreeSet<u64>,
-) -> std::collections::BTreeMap<u64, OutlinerMaterial> {
-    // Unassigned geometry already reads as None in the outliner. Imported
-    // scenes need only their object rows, not a status entry for every edge.
+    ids: &BTreeSet<u64>,
+    by_material: bool,
+    materials: &BTreeMap<u64, PartMaterial>,
+    measurements: &mut BTreeMap<u64, Option<PartSize>>,
+    visible: Option<&BTreeSet<u64>>,
+) -> BTreeMap<PartGroup, Vec<u64>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for id in model.ordered_objects(ids) {
+        if visible.is_some_and(|visible| !visible.contains(&id)) {
+            continue;
+        }
+        let group = if by_material {
+            match materials.get(&id) {
+                Some(PartMaterial::Assigned(_, stock)) => PartGroup::Material(stock.name.clone()),
+                Some(PartMaterial::Mixed) => PartGroup::Mixed,
+                _ => PartGroup::Unassigned,
+            }
+        } else {
+            let shape = if has_nested_parts(model, &model.objects[&id]) {
+                PartShape::Assembly
+            } else {
+                let size = *measurements
+                    .entry(id)
+                    .or_insert_with(|| PartSize::measure(model, id));
+                PartShape::classify(size)
+            };
+            PartGroup::Shape(shape)
+        };
+        groups.entry(group).or_default().push(id);
+    }
+    groups
+}
+
+fn nested_part_counts(model: &Model, roots: &BTreeSet<u64>) -> BTreeMap<u64, usize> {
+    fn visit(model: &Model, id: u64, counts: &mut BTreeMap<u64, usize>) -> usize {
+        let Some(part) = model.objects.get(&id) else {
+            return 0;
+        };
+        let count = 1 + part
+            .entities
+            .iter()
+            .map(|&child| visit(model, child, counts))
+            .sum::<usize>();
+        counts.insert(id, count);
+        count
+    }
+
+    let mut counts = BTreeMap::new();
+    for &root in roots {
+        visit(model, root, &mut counts);
+    }
+    counts
+}
+
+fn has_nested_parts(model: &Model, object: &benchup_core::Object) -> bool {
+    object
+        .entities
+        .iter()
+        .any(|id| model.objects.contains_key(id))
+}
+
+// A child inherits the nearest stock assignment. An assembly summarizes the
+// materials in its geometry and children, including hidden descendants.
+fn outliner_materials(model: &Model, roots: &BTreeSet<u64>) -> BTreeMap<u64, PartMaterial> {
+    type Assignment<'a> = (
+        Option<benchup_core::MaterialId>,
+        &'a benchup_core::StockMaterial,
+    );
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Material<'a> {
+        Uniform(Option<Assignment<'a>>),
+        Mixed,
+    }
+
+    fn visit<'a>(
+        model: &'a Model,
+        id: u64,
+        inherited: Option<Assignment<'a>>,
+        summaries: &mut BTreeMap<u64, PartMaterial>,
+    ) -> Material<'a> {
+        let object = &model.objects[&id];
+        let assigned = model
+            .object_stock_material(object)
+            .map(|material| (object.stock_material_id, material))
+            .or(inherited);
+        let own = Material::Uniform(assigned);
+        let children = object
+            .entities
+            .iter()
+            .filter(|&id| model.objects.contains_key(id));
+        let own_geometry = object
+            .entities
+            .iter()
+            .any(|id| model.edges.contains_key(id) || model.faces.contains_key(id));
+        let summary = own_geometry
+            .then_some(own)
+            .into_iter()
+            .chain(children.map(|&id| visit(model, id, assigned, summaries)))
+            .reduce(|a, b| if a == b { a } else { Material::Mixed })
+            .unwrap_or(own);
+        summaries.insert(
+            id,
+            match summary {
+                Material::Uniform(Some((id, material))) => {
+                    PartMaterial::Assigned(id, material.clone())
+                }
+                Material::Uniform(None) => PartMaterial::None,
+                Material::Mixed => PartMaterial::Mixed,
+            },
+        );
+        summary
+    }
+
     if model
         .objects
         .values()
@@ -271,48 +572,14 @@ fn outliner_materials(
         return model
             .objects
             .keys()
-            .map(|&id| (id, OutlinerMaterial::None))
+            .map(|&id| (id, PartMaterial::None))
             .collect();
     }
-    fn visit(
-        model: &Model,
-        id: u64,
-        inherited: bool,
-        states: &mut std::collections::BTreeMap<u64, OutlinerMaterial>,
-    ) -> OutlinerMaterial {
-        let assigned = if inherited {
-            OutlinerMaterial::Full
-        } else {
-            OutlinerMaterial::None
-        };
-        let state = if let Some(object) = model.objects.get(&id) {
-            let inherited = inherited || model.object_stock_material(object).is_some();
-            object
-                .entities
-                .iter()
-                .filter(|id| {
-                    model.objects.contains_key(id)
-                        || model.edges.contains_key(id)
-                        || model.faces.contains_key(id)
-                })
-                .map(|id| visit(model, *id, inherited, states))
-                .reduce(OutlinerMaterial::merge)
-                .unwrap_or(if inherited {
-                    OutlinerMaterial::Full
-                } else {
-                    OutlinerMaterial::None
-                })
-        } else {
-            assigned
-        };
-        states.insert(id, state);
-        state
+    let mut summaries = BTreeMap::new();
+    for &id in roots.iter().filter(|&id| model.objects.contains_key(id)) {
+        visit(model, id, None, &mut summaries);
     }
-    let mut states = std::collections::BTreeMap::new();
-    for id in roots {
-        visit(model, *id, false, &mut states);
-    }
-    states
+    summaries
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,9 +664,8 @@ fn matching_outliner_objects(model: &Model, query: &str) -> Option<BTreeSet<u64>
     Some(visible)
 }
 
-
 impl Outliner<'_> {
-    fn row(&mut self, ui: &mut egui::Ui, id: u64) -> egui::Response {
+    fn row(&mut self, ui: &mut egui::Ui, id: u64, right_edge: f32) -> egui::Response {
         let state = self.entities.get(id);
         let object = self.model.objects.get(&id);
         let paint = self
@@ -425,7 +691,12 @@ impl Outliner<'_> {
             (tr!("outliner.face"), "face")
         } else if self.model.texts.contains_key(&id) {
             (tr!("outliner.text"), "text")
-        } else if self.model.dimensions.get(&id).is_some_and(|d| d.vertex.is_some()) {
+        } else if self
+            .model
+            .dimensions
+            .get(&id)
+            .is_some_and(|d| d.vertex.is_some())
+        {
             (tr!("outliner.angle_dimension"), "dimension")
         } else {
             (tr!("outliner.dimension"), "dimension")
@@ -447,23 +718,59 @@ impl Outliner<'_> {
         if self.model.edit_context == Some(id) {
             label.push_str(tr!("outliner.editing"));
         }
-        let hidden_color = Palette::for_ui(ui).muted.gamma_multiply(0.5);
-        let text = RichText::new(&label);
-        let text = if state.hidden {
-            text.color(hidden_color)
+        let colors = Palette::for_ui(ui);
+        let text_colors = PartsTextColors::for_ui(ui);
+        let hidden_color = text_colors.muted.gamma_multiply(0.5);
+        let text = RichText::new(&label).color(if state.hidden {
+            hidden_color
         } else {
-            text
-        };
+            colors.ink
+        });
         let paint_color = match paint {
             OutlinerPaint::Color([r, g, b]) => Some(Color32::from_rgb(r, g, b)),
             _ => None,
         };
+        let material = self.materials.get(&id).unwrap_or(&PartMaterial::None);
+        let stock = match material {
+            PartMaterial::Assigned(id, stock) => Some((*id, stock)),
+            PartMaterial::Mixed => object.and_then(|object| {
+                Some((
+                    object.stock_material_id,
+                    self.model.object_stock_material(object)?,
+                ))
+            }),
+            PartMaterial::None => None,
+        };
+        let swatch = stock.map(|(id, stock)| self.stock.wood_color(id, stock));
         let icon = if icon == "group" && paint_color.is_some() {
             "group_filled"
         } else {
             icon
         };
-        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
+        let icon_size = egui::vec2(14., 18.);
+        let icon = egui::Atom::paint(icon_size, move |ui, args| {
+            if let Some(color) = swatch {
+                let left = egui::pos2(args.rect.left(), args.rect.center().y - 6.);
+                let rect = Rect::from_min_size(left, Vec2::splat(12.));
+                let (color, edge) = if state.hidden {
+                    (color.gamma_multiply(0.5), hidden_color)
+                } else {
+                    let edge = if ui.visuals().dark_mode {
+                        Color32::from_white_alpha(40)
+                    } else {
+                        Color32::from_black_alpha(32)
+                    };
+                    (color, edge)
+                };
+                ui.painter().rect(
+                    rect,
+                    3,
+                    color,
+                    Stroke::new(1., edge),
+                    egui::StrokeKind::Inside,
+                );
+                return;
+            }
             let outline = if state.hidden {
                 hidden_color
             } else {
@@ -487,66 +794,139 @@ impl Outliner<'_> {
                 }
             }
         });
-        let button = egui::Button::selectable(
-            self.selected.contains(&id),
-            (icon, text, egui::Atom::grow()),
-        )
-        .truncate()
-        .sense(if object.is_some() && !state.locked {
+        let details = object.map(|_| {
+            let size = self
+                .measurements
+                .entry(id)
+                .or_insert_with(|| PartSize::measure(self.model, id));
+            (size.map(|size| size.lengths()), material.label().to_owned())
+        });
+        let geometry_measurement = if object.is_none() {
+            geometry_length(self.model, id)
+        } else {
+            None
+        };
+        let measurement = if let Some((size, _)) = &details {
+            size.map(|lengths| format_row_size(lengths, self.units))
+        } else {
+            geometry_measurement.map(|(length, _)| format_compact_length(length, self.units))
+        };
+        let sense = if object.is_some() && !state.locked {
             Sense::click_and_drag()
         } else {
             Sense::click()
-        });
+        };
         // Keep the drag source ID stable while the hierarchy changes.
         let row_id = ui.make_persistent_id(("outliner_entity_row", id));
         let response = ui
             .scope_builder(egui::UiBuilder::new().scope_id(row_id), |ui| {
-                ui.horizontal(|ui| {
-                    let height = ui.spacing().interact_size.y;
-                    let width = (ui.available_width() - 2. * (height + ui.spacing().item_spacing.x))
-                        .max(0.);
-                    let response = ui.add_sized(egui::vec2(width, height), button);
-                    let material = self.materials.get(&id).copied().unwrap_or(OutlinerMaterial::None);
-                    let (rect, indicator) = ui.allocate_exact_size(egui::vec2(height, height), Sense::focusable_noninteractive());
-                    let color = material.color(ui);
-                    icons::line_icon(ui.painter(), rect.center(), material.icon(), color);
-                    let material_label = tr!("outliner.material_accessibility", material.label(), kind = kind, label = label);
-                    indicator.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &material_label));
-                    indicator.accessible_name(material_label.clone()).on_hover_text(material_label);
-                    let hidden = self.model.hidden.contains(&id);
-                    let eye_hidden = state.hidden;
-                    let eye = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
-                        icons::line_icon(
-                            ui.painter(),
-                            args.rect.center(),
-                            if eye_hidden { "eye_closed" } else { "eye" },
-                            if eye_hidden {
-                                hidden_color
-                            } else {
-                                args.fallback_text_color
-                            },
-                        );
-                    });
-                    let name = tr!("outliner.visibility_accessibility", if hidden { tr!("outliner.show") } else { tr!("outliner.hide") }, kind = kind, label = label);
-                    let tooltip = if state.hidden && !hidden {
-                        tr!("outliner.visibility_is_also_controlled_by_the_parent_object", name = name)
+                let padding = egui::vec2(8., 3.);
+                // Inset the contents to the group's edges while the highlight fills the gutter.
+                let row_right = (right_edge + padding.x).min(ui.clip_rect().right());
+                let row_left = (ui.cursor().left() - padding.x).min(row_right - 32.);
+                let width = row_right - row_left;
+                let minimum_height = ui.spacing().interact_size.y.max(24.);
+                ui.spacing_mut().button_padding = padding;
+                let column_gap = 10.;
+                let button = if object.is_some() || measurement.is_some() {
+                    let align_with_material = self.by_material && object.is_some();
+                    let icon_width = if align_with_material {
+                        0.
                     } else {
-                        name.clone()
+                        icon_size.x + column_gap
                     };
-                    if ui
-                        .add_sized(egui::vec2(height, height), egui::Button::new(eye).frame(false))
-                        .accessible_name(name)
-                        .on_hover_text(tooltip)
-                        .clicked()
-                    {
-                        self.toggle_visibility = Some(id);
+                    let text_width = (width - icon_width - 2. * padding.x).max(0.);
+                    let dim_color = if state.hidden {
+                        hidden_color
+                    } else {
+                        text_colors.muted
+                    };
+                    // Give long measurements a compact column without pushing the name off
+                    // the row or changing the alignment when an assembly is expanded.
+                    let dimension_budget = (text_width - 56.).max(text_width * 0.6);
+                    let dimensions = measurement.map(|value| {
+                        egui::WidgetText::from(
+                            RichText::new(value)
+                                .size(12.)
+                                .color(dim_color),
+                        )
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Truncate),
+                            dimension_budget,
+                            egui::TextStyle::Small,
+                        )
+                    });
+                    let dimension_slot = dimensions
+                        .as_ref()
+                        .map_or(0., |galley| galley.size().x + column_gap);
+                    let name_indent = if align_with_material {
+                        MATERIAL_SWATCH_SIZE + ui.spacing().item_spacing.x
+                    } else {
+                        0.
+                    };
+                    let name_width = (text_width - dimension_slot - name_indent).max(0.);
+                    let body = egui::Atom::paint(
+                        egui::vec2(text_width, ui.text_style_height(&egui::TextStyle::Button)),
+                        move |ui, args| {
+                            let name = egui::WidgetText::from(text.clone()).into_galley(
+                                ui,
+                                Some(egui::TextWrapMode::Truncate),
+                                name_width,
+                                egui::TextStyle::Button,
+                            );
+                            let center_y = args.rect.center().y;
+                            let left = egui::pos2(args.rect.left() + name_indent, center_y);
+                            ui.painter().galley(
+                                Align2::LEFT_CENTER.anchor_size(left, name.size()).min,
+                                name,
+                                args.fallback_text_color,
+                            );
+                            if let Some(dimensions) = &dimensions {
+                                let right = egui::pos2(args.rect.right(), center_y);
+                                ui.painter().galley(
+                                    Align2::RIGHT_CENTER
+                                        .anchor_size(right, dimensions.size())
+                                        .min,
+                                    dimensions.clone(),
+                                    dim_color,
+                                );
+                            }
+                        },
+                    );
+                    let mut contents = egui::Atoms::new(body);
+                    if !align_with_material {
+                        contents.push_left(icon);
                     }
-                    response
-                })
-                .inner
+                    egui::Button::selectable(self.selected.contains(&id), contents)
+                } else {
+                    egui::Button::selectable(
+                        self.selected.contains(&id),
+                        (icon, text, egui::Atom::grow()),
+                    )
+                };
+                let (_, row) = ui.allocate_space(egui::vec2(
+                    (right_edge - ui.cursor().left()).max(0.),
+                    minimum_height,
+                ));
+                let row = Rect::from_x_y_ranges(row_left..=row_right, row.y_range());
+                ui.place(
+                    row,
+                    button
+                        .min_size(row.size())
+                        .gap(column_gap)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(8)
+                        .truncate()
+                        .sense(sense),
+                )
             })
             .inner
-            .accessible_name(tr!("outliner.entity_accessibility", kind = kind, label = label))
+            .accessible_name(tr!(
+                "outliner.entity_accessibility",
+                kind = kind,
+                label = label
+            ))
             .on_hover_text(tr!(
                 "outliner.entity",
                 match paint {
@@ -563,6 +943,16 @@ impl Outliner<'_> {
                 label = label,
                 id = id,
             ));
+        let response = if let Some((dimensions, material)) = details {
+            response.on_hover_text(dimensions.map_or_else(
+                || material.clone(),
+                |size| format!("{} · {material}", format_part_size(size, self.units)),
+            ))
+        } else if let Some((length, label)) = geometry_measurement {
+            response.on_hover_text(format!("{label} · {}", self.units.format_length(length)))
+        } else {
+            response
+        };
         if object.is_some() && response.drag_started_by(egui::PointerButton::Primary) {
             let ids = if self.selected.contains(&id) {
                 self.selected
@@ -596,7 +986,6 @@ impl Outliner<'_> {
                 id,
                 additive,
                 range,
-                open: response.double_clicked() && !additive && !range,
             });
         }
         response
@@ -726,49 +1115,112 @@ impl Outliner<'_> {
         }
     }
 
-    fn level(&mut self, ui: &mut egui::Ui, ids: &BTreeSet<u64>, parent: Option<u64>) {
+    fn level(
+        &mut self,
+        ui: &mut egui::Ui,
+        ids: &BTreeSet<u64>,
+        parent: Option<u64>,
+        right_edge: f32,
+    ) {
         let model = self.model;
-        let ctx = ui.ctx().clone();
-        // Keep objects above raw geometry so large meshes don't bury the hierarchy.
-        for id in model.ordered_objects(ids) {
-            let object = &model.objects[&id];
-            if let Some(visible) = self.filtered_objects {
-                if visible.contains(&id) {
-                    self.row(ui, id);
-                    ui.indent(("outliner_search_children", id), |ui| {
-                        self.level(ui, &object.entities, Some(id));
-                    });
-                }
-                continue;
-            }
-            let state_id = ui.make_persistent_id(("outliner_object", id));
-            let key = format!("outliner_object/{id}");
-            restore_section(ui.ctx(), state_id, &key, false);
-            let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                state_id,
-                false,
-            )
-            .show_header(ui, |ui| self.row(ui, id));
-            if self
-                .action
-                .is_some_and(|action| action.id == id && action.open)
-                || self.should_expand_drop_target(&ctx, id)
-            {
-                header.set_open(true);
-            }
-            header.body(|ui| {
-                if object.entities.is_empty() {
-                    let icon = match object.kind {
-                        ObjectKind::Group => "group",
-                        ObjectKind::Component { .. } => "component",
+        let groups = part_groups(
+            model,
+            ids,
+            self.by_material,
+            self.materials,
+            self.measurements,
+            self.filtered_objects,
+        );
+        let show_headings = show_group_headings(self.by_material, parent, groups.len());
+        for (group, ids) in groups {
+            if show_headings {
+                let count = ids.iter().map(|id| self.part_counts[id]).sum::<usize>();
+                ui.add_space(6.);
+                let heading = ui.horizontal(|ui| {
+                    let colors = Palette::for_ui(ui);
+                    if self.by_material {
+                        let swatch = match &self.materials[&ids[0]] {
+                            PartMaterial::Assigned(id, stock) => self.stock.wood_color(*id, stock),
+                            _ => Color32::TRANSPARENT,
+                        };
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(MATERIAL_SWATCH_SIZE), Sense::hover());
+                        ui.painter().rect(
+                            rect,
+                            3,
+                            swatch,
+                            Stroke::new(1., colors.border),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    let faint = PartsTextColors::for_ui(ui).faint;
+                    let heading = if self.by_material {
+                        RichText::new(group.label())
+                            .font(crate::theme::sidebar_title_font(ui.style()))
+                            .variation(b"wght", 700.)
+                            .color(faint)
+                    } else {
+                        RichText::new(group.label().to_uppercase())
+                            .size(11.)
+                            .strong()
+                            .color(faint)
                     };
-                    empty_outliner_label(ui, icon, tr!("outliner.empty_object"));
+                    ui.add(egui::Label::new(heading).truncate());
+                    ui.label(
+                        RichText::new(count.to_string())
+                            .size(11.)
+                            .color(faint),
+                    );
+                });
+                // A search always reveals its matching rows without changing disclosures.
+                if self.filtered_objects.is_none() {
+                    let key = group.section_key(parent, &ids, self.materials);
+                    let id = ui.make_persistent_id(&key);
+                    restore_section(ui.ctx(), id, &key, true);
+                    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                        ui.ctx(),
+                        id,
+                        true,
+                    );
+                    let header = heading.response.rect;
+                    let rect = Rect::from_min_max(
+                        header.min,
+                        egui::pos2(right_edge.max(header.right()), header.bottom()),
+                    );
+                    let response = ui.interact(rect, id, Sense::click());
+                    if response.double_clicked()
+                        || (response.clicked() && !response.clicked_by(egui::PointerButton::Primary))
+                    {
+                        state.toggle(ui);
+                    }
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::DisclosureTriangle,
+                            ui.is_enabled(),
+                            group.label(),
+                        )
+                    });
+                    ui.ctx().accesskit_node_builder(id, |node| node.set_expanded(state.is_open()));
+                    let action = if state.is_open() {
+                        tr!("outliner.collapse_children")
+                    } else {
+                        tr!("outliner.expand_children")
+                    };
+                    response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(format!("{}\n{action}", group.label()));
+                    state.store(ui.ctx());
+                    remember_section(ui.ctx(), id, &key);
+                    if !state.is_open() {
+                        continue;
+                    }
                 } else {
-                    self.level(ui, &object.entities, Some(id));
+                    heading.response.on_hover_text(group.label());
                 }
-            });
-            remember_section(ui.ctx(), state_id, &key);
+            }
+            for id in ids {
+                self.object_row(ui, id, right_edge);
+            }
         }
         if self.filtered_objects.is_some() {
             return;
@@ -778,62 +1230,75 @@ impl Outliner<'_> {
             .filter(|id| !model.objects.contains_key(id))
             .copied()
             .collect();
-        if !geometry.is_empty() {
-            let key = format!("outliner_geometry/{parent:?}");
-            let state_id = ui.make_persistent_id(("outliner_geometry", parent));
-            restore_section(ui.ctx(), state_id, &key, false);
-            let mut clicked = false;
-            let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                state_id,
-                false,
-            )
-            .show_header(ui, |ui| {
-                // Match object rows: the same disclosure, button padding, icon size and spacing.
-                let icon = egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
-                    icons::line_icon(
-                        ui.painter(),
-                        args.rect.center(),
-                        "geometry",
-                        args.fallback_text_color,
-                    );
+        let mut draw_rows = |ui: &mut egui::Ui, range: std::ops::Range<usize>| {
+            let right_edge = right_edge.min(ui.clip_rect().right());
+            for &id in &geometry[range] {
+                ui.push_id(id, |ui| {
+                    self.row(ui, id, right_edge);
                 });
-                let label = tr!("outliner.geometry", count = geometry.len());
-                let response = ui.add_sized(
-                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                    egui::Button::selectable(false, (icon, label, egui::Atom::grow()))
-                        .truncate(),
-                );
-                clicked = response.clicked();
-                response
-            });
-            if clicked {
-                header.toggle();
             }
-            header.body(|ui| {
-                // Virtualize geometry rows; imported meshes can contain millions of entities.
-                let height = ui.spacing().interact_size.y;
-                let scroll_key = format!("outliner_geometry_rows/{parent:?}");
-                let scroll = restored_scroll_area(
-                    ui,
-                    &scroll_key,
-                    egui::ScrollArea::vertical()
-                        .id_salt(("outliner_geometry_rows", parent))
-                        .max_height(180.)
-                        .auto_shrink([false, true]),
-                )
-                .show_rows(ui, height, geometry.len(), |ui, range| {
-                    for index in range {
-                        let id = geometry[index];
-                        ui.push_id(id, |ui| {
-                            self.row(ui, id);
-                        });
-                    }
-                });
-                remember_scroll(ui.ctx(), &scroll_key, scroll.state.clamped_offset());
-            });
-            remember_section(ui.ctx(), state_id, &key);
+        };
+        if geometry.len() <= 24 {
+            draw_rows(ui, 0..geometry.len());
+        } else {
+            // Imported meshes can contain millions of loose entities.
+            let height = ui.spacing().interact_size.y.max(24.);
+            let scroll_key = format!("outliner_geometry_rows/{parent:?}");
+            let scroll = restored_scroll_area(
+                ui,
+                &scroll_key,
+                egui::ScrollArea::vertical()
+                    .id_salt(("outliner_geometry_rows", parent))
+                    .max_height(180.)
+                    .auto_shrink([false, true]),
+            )
+            .show_rows(ui, height, geometry.len(), draw_rows);
+            remember_scroll(ui.ctx(), &scroll_key, scroll.state.clamped_offset());
         }
+    }
+
+    fn object_row(&mut self, ui: &mut egui::Ui, id: u64, right_edge: f32) {
+        let model = self.model;
+        let object = &model.objects[&id];
+        if self.filtered_objects.is_some() {
+            self.row(ui, id, right_edge.min(ui.clip_rect().right()));
+            ui.indent(("outliner_search_children", id), |ui| {
+                self.level(ui, &object.entities, Some(id), right_edge);
+            });
+            return;
+        }
+        let state_id = ui.make_persistent_id(("outliner_object", id));
+        let key = format!("outliner_object/{id}");
+        restore_section(ui.ctx(), state_id, &key, false);
+        let mut disclosure = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            state_id,
+            false,
+        );
+        let response = self.row(ui, id, right_edge);
+        if self.should_expand_drop_target(ui.ctx(), id) {
+            disclosure.set_open(true);
+        } else if (!object.entities.is_empty() || disclosure.is_open())
+            && response.double_clicked()
+            && ui.input(|input| {
+                let modifiers = input.modifiers;
+                !(modifiers.shift || modifiers.ctrl || modifiers.command)
+            })
+        {
+            disclosure.toggle(ui);
+        }
+        disclosure.show_body_indented(&response, ui, |ui| {
+            if object.entities.is_empty() {
+                let icon = match object.kind {
+                    ObjectKind::Group => "group",
+                    ObjectKind::Component { .. } => "component",
+                };
+                empty_outliner_label(ui, icon, tr!("outliner.empty_object"));
+            } else {
+                self.level(ui, &object.entities, Some(id), right_edge);
+            }
+        });
+        remember_section(ui.ctx(), state_id, &key);
     }
 }
 
@@ -842,20 +1307,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unassigned_imports_store_material_status_for_object_rows_only() {
+    fn group_totals_include_nested_parts_and_exclude_raw_geometry() {
+        let (app, group, component, edge) = nested_model();
+        let model = &app.doc.model;
+        let counts = nested_part_counts(model, &model.root_entities());
+        assert_eq!(counts[&group], 2);
+        assert_eq!(counts[&component], 1);
+        assert!(!counts.contains_key(&edge));
+    }
+
+    #[test]
+    fn unassigned_imports_store_material_names_for_object_rows_only() {
         let mut model = crate::picking::tests::triangle_grid(4096);
         let group = model
             .make_object(&model.selectable_entities(), false, "Import")
             .unwrap();
         let states = outliner_materials(&model, &model.root_entities());
         assert_eq!(states.len(), model.objects.len());
-        assert_eq!(states[&group], OutlinerMaterial::None);
+        assert_eq!(states[&group], PartMaterial::None);
         for edge in model.edges.keys().take(4) {
             assert_eq!(
-                states.get(edge).copied().unwrap_or(OutlinerMaterial::None),
-                OutlinerMaterial::None
+                states.get(edge).cloned().unwrap_or(PartMaterial::None),
+                PartMaterial::None
             );
         }
+    }
+
+    #[test]
+    fn part_dimensions_follow_a_rotated_object_and_refresh_on_revision_changes() {
+        let mut model = Model::default();
+        let length = model.add_edge(DVec3::ZERO, DVec3::X * 2.).unwrap();
+        let width = model.add_edge(DVec3::ZERO, DVec3::Y).unwrap();
+        let part = model
+            .make_object(&BTreeSet::from([length, width]), false, "Board")
+            .unwrap();
+        let mut cache = OutlinerCache::default();
+        let before = cache.part_size(&model, 1, part).unwrap();
+        assert_eq!(before.lengths(), [2., 1., 0.]);
+        let selected = BTreeSet::from([part]);
+        model
+            .rotate_selection(&selected, DVec3::ZERO, DVec3::Z, 35.)
+            .unwrap();
+        let rotated = cache.part_size(&model, 2, part).unwrap();
+        assert!((rotated.lengths()[0] - 2.).abs() < 1e-8);
+        assert!((rotated.lengths()[1] - 1.).abs() < 1e-8);
+        assert!(rotated.basis.col(rotated.order[0]).y.abs() > 0.3);
     }
 
     #[test]
@@ -950,7 +1446,6 @@ mod tests {
             id,
             additive: false,
             range: false,
-            open: false,
         }
     }
 
@@ -979,7 +1474,7 @@ mod tests {
 
     #[test]
     fn material_summary_tracks_partial_full_inherited_and_restored_assignments() {
-        let (app, group, component, edge) = nested_model();
+        let (app, group, component, _) = nested_model();
         let mut model = app.doc.model;
         let roots = model.root_entities();
         let loose_edge = model.add_edge(DVec3::Y, DVec3::Y + DVec3::X).unwrap();
@@ -998,22 +1493,23 @@ mod tests {
         let before = model.clone();
         assert_eq!(
             outliner_materials(&model, &roots)[&group],
-            OutlinerMaterial::None
+            PartMaterial::None
         );
         model.objects.get_mut(&component).unwrap().stock_material_id = Some(material_id);
         model.hidden.insert(component);
         let partial = outliner_materials(&model, &roots);
-        assert_eq!(partial[&group], OutlinerMaterial::Partial);
-        assert_eq!(partial[&component], OutlinerMaterial::Full);
-        assert_eq!(partial[&edge], OutlinerMaterial::Full);
-        assert_eq!(partial[&loose_edge], OutlinerMaterial::None);
+        assert_eq!(partial[&group], PartMaterial::Mixed);
+        assert_eq!(
+            partial[&component],
+            PartMaterial::Assigned(Some(material_id), stock.clone()),
+        );
 
         // An assembly assignment covers its own geometry and unassigned children.
-        model.objects.get_mut(&group).unwrap().stock_material = Some(stock);
+        model.objects.get_mut(&group).unwrap().stock_material = Some(stock.clone());
         model.objects.get_mut(&component).unwrap().stock_material_id = None;
         let full = outliner_materials(&model, &roots);
-        for id in [group, component, edge, loose_edge] {
-            assert_eq!(full[&id], OutlinerMaterial::Full);
+        for id in [group, component] {
+            assert_eq!(full[&id], PartMaterial::Assigned(None, stock.clone()));
         }
         let restored = Document::from_json(
             &serde_json::to_string(&Document {
@@ -1029,43 +1525,10 @@ mod tests {
         assert!(history.undo(&mut model));
         assert_eq!(
             outliner_materials(&model, &roots)[&group],
-            OutlinerMaterial::None
+            PartMaterial::None
         );
         assert!(history.redo(&mut model));
         assert_eq!(outliner_materials(&model, &roots), full);
-    }
-
-    #[test]
-    fn material_icons_show_distinct_status_colors_and_filled_boards_in_both_themes() {
-        let ctx = egui::Context::default();
-        for theme in [egui::Theme::Light, egui::Theme::Dark] {
-            ctx.set_theme(theme);
-            for (status, filled_boards) in [
-                (OutlinerMaterial::None, 0),
-                (OutlinerMaterial::Partial, 1),
-                (OutlinerMaterial::Full, 2),
-            ] {
-                let mut color = Color32::TRANSPARENT;
-                let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-                    color = status.color(ui);
-                    let colors = [
-                        OutlinerMaterial::None.color(ui),
-                        OutlinerMaterial::Partial.color(ui),
-                        OutlinerMaterial::Full.color(ui),
-                    ];
-                    assert_ne!(colors[0], colors[1]);
-                    assert_ne!(colors[1], colors[2]);
-                    assert_ne!(colors[0], colors[2]);
-                    icons::line_icon_vectors(
-                        ui.painter(),
-                        Pos2::new(30., 30.),
-                        status.icon(),
-                        color,
-                    );
-                });
-                assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == color)).count(), filled_boards);
-            }
-        }
     }
 
     #[test]
@@ -1258,6 +1721,72 @@ mod tests {
     }
 
     #[test]
+    fn viewport_style_changes_group_headings_and_range_selection_order() {
+        let mut model = Model::default();
+        let mut add_part = |name: &str, material: &str, size: DVec3, y: f64| {
+            let origin = DVec3::Y * y;
+            let edges = [DVec3::X * size.x, DVec3::Y * size.y, DVec3::Z * size.z]
+                .map(|extent| model.add_edge(origin, origin + extent).unwrap());
+            let id = model
+                .make_object(&BTreeSet::from(edges), false, name)
+                .unwrap();
+            model.objects.get_mut(&id).unwrap().stock_material =
+                Some(benchup_core::StockMaterial {
+                    name: material.into(),
+                    dimensions: [200, 900, 24000],
+                });
+            id
+        };
+        let post = add_part("Leg", "Walnut", DVec3::new(0.05, 0.05, 0.5), 0.);
+        let panel = add_part("Shelf", "Oak", DVec3::new(1., 0.4, 0.02), 1.);
+        let board = add_part("Rail", "Walnut", DVec3::new(1., 0.1, 0.02), 2.);
+        let mut app = BenchUpApp::with_document(
+            Document {
+                model,
+                ..Default::default()
+            },
+            None,
+            true,
+        );
+        let ctx = egui::Context::default();
+        for (mode, headings, expected) in [
+            (
+                FaceStyle::Materials,
+                ["Oak", "Walnut"].as_slice(),
+                BTreeSet::from([panel, post]),
+            ),
+            (
+                FaceStyle::Shaded,
+                ["PANELS", "BOARDS", "POSTS"].as_slice(),
+                BTreeSet::from([panel, board, post]),
+            ),
+        ] {
+            app.doc.display.face_style = mode;
+            let output = ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(292., 650.))),
+                    ..Default::default()
+                },
+                |ui| app.outliner_contents(ui, false),
+            );
+            let labels: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text)
+                        if headings.contains(&text.galley.job.text.as_str()) =>
+                    {
+                        Some(text.galley.job.text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(labels, headings);
+            assert_eq!(app.outliner_range(panel, post, &ctx), expected);
+        }
+    }
+
+    #[test]
     fn search_ranges_skip_filtered_out_siblings() {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let ids: Vec<_> = ["Part A", "Other", "Part B"]
@@ -1274,7 +1803,7 @@ mod tests {
             .collect();
         app.outliner_filter = "part".into();
         assert_eq!(
-            app.outliner_range(ids[0], ids[2]),
+            app.outliner_range(ids[0], ids[2], &egui::Context::default()),
             BTreeSet::from([ids[0], ids[2]])
         );
     }
@@ -1296,17 +1825,13 @@ mod tests {
             for id in [group, component] {
                 assert_eq!(sections[&format!("outliner_object/{id}")], open);
             }
-            assert_eq!(
-                sections[&format!("outliner_geometry/{:?}", Some(component))],
-                open
-            );
             assert!(!sections["outliner_geometry/None"]);
             assert!(sections["outliner_object/9999"]);
         }
     }
 
     #[test]
-    fn tree_selection_navigates_to_the_entity_parent_and_opens_objects() {
+    fn tree_selection_navigates_to_the_entity_parent() {
         let (mut app, group, component, edge) = nested_model();
         let ctx = egui::Context::default();
         let original = app.doc.model.clone();
@@ -1317,15 +1842,9 @@ mod tests {
         app.apply_outliner_action(select(group), &ctx);
         assert_eq!(app.doc.model.edit_context, None);
         assert_eq!(app.selected, BTreeSet::from([group]));
-        app.apply_outliner_action(
-            OutlinerAction {
-                open: true,
-                ..select(component)
-            },
-            &ctx,
-        );
-        assert_eq!(app.doc.model.edit_context, Some(component));
-        assert!(app.selected.is_empty());
+        app.apply_outliner_action(select(component), &ctx);
+        assert_eq!(app.doc.model.edit_context, Some(group));
+        assert_eq!(app.selected, BTreeSet::from([component]));
         app.doc.model.edit_context = None;
         assert_eq!(app.doc.model, original);
         assert!(app.doc.history.undo_label().is_none());
@@ -1445,7 +1964,11 @@ mod tests {
     #[test]
     fn expanded_geometry_renders_selected_text() {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        let id = app.doc.model.add_text(DVec3::ZERO, DVec3::Y, "Beam label").unwrap();
+        let id = app
+            .doc
+            .model
+            .add_text(DVec3::ZERO, DVec3::Y, "Beam label")
+            .unwrap();
         app.selected.insert(id);
         let ctx = egui::Context::default();
         ctx.memory_mut(|memory| memory.set_everything_is_visible(true));
@@ -1458,6 +1981,176 @@ mod tests {
         );
         assert!(!output.shapes.is_empty());
         assert_eq!(app.selected, BTreeSet::from([id]));
+    }
+
+    #[test]
+    fn part_row_dimensions_use_at_most_one_decimal_without_unit_markers() {
+        let mut units = benchup_core::UnitSettings::default();
+        units.length = benchup_core::LengthUnit::Centimeters;
+        units.precision.length = Some(3);
+        assert_eq!(format_row_size([1.23456, 0.25, 0.], units), "123.5 × 25 × 0");
+
+        units.length = benchup_core::LengthUnit::Inches;
+        units.length_format = benchup_core::LengthFormat::Fractional;
+        let inch = units.length.factor();
+        assert_eq!(format_row_size([2.26 * inch, inch, 0.], units), "2.3 × 1 × 0");
+    }
+
+    #[test]
+    fn geometry_rows_display_edge_lengths_face_perimeters_and_projected_dimensions() {
+        let mut doc = Document::default();
+        let corner = [
+            DVec3::ZERO,
+            DVec3::new(2., 0., 0.),
+            DVec3::new(2., 1., 0.),
+            DVec3::Y,
+        ];
+        for i in 0..corner.len() {
+            doc.model
+                .add_edge(corner[i], corner[(i + 1) % corner.len()])
+                .unwrap();
+        }
+        doc.model
+            .add_edge(DVec3::new(10., 0., 0.), DVec3::new(13., 4., 0.))
+            .unwrap();
+        doc.model
+            .add_dimension_with_axis(
+                DVec3::new(20., 0., 0.),
+                DVec3::new(23., 4., 0.),
+                DVec3::Y,
+                Some(Axis::X),
+            )
+            .unwrap();
+        doc.display.units.length = benchup_core::LengthUnit::Meters;
+        let mut app = BenchUpApp::with_document(doc, None, true);
+
+        for mode in [FaceStyle::Shaded, FaceStyle::Materials] {
+            app.doc.display.face_style = mode;
+            let ctx = egui::Context::default();
+            let output = ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 600.))),
+                    ..Default::default()
+                },
+                |ui| app.outliner_contents(ui, false),
+            );
+            let right_edges = ["5", "6", "3"].map(|value| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == value => {
+                            Some(text.pos.x + text.galley.rect.right())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing geometry measurement {value}"))
+            });
+            assert!(
+                right_edges
+                    .iter()
+                    .all(|edge| (edge - right_edges[0]).abs() <= 1.)
+            );
+        }
+    }
+
+    #[test]
+    fn part_rows_render_names_dimensions_and_material_swatches_at_sidebar_width() {
+        let (mut app, group, component, _) = nested_model();
+        let rgb = [192, 150, 105];
+        let stock = stock_settings::Stock {
+            name: "White oak".into(),
+            appearance_color: Some(rgb),
+            ..Default::default()
+        };
+        app.doc
+            .model
+            .objects
+            .get_mut(&group)
+            .unwrap()
+            .stock_material_id = Some(stock.id);
+        app.doc
+            .model
+            .stock_materials
+            .insert(stock.id, stock.definition());
+        app.general_settings.stock.wood.push(stock);
+        app.selected.insert(component);
+        let size = format_row_size([1., 0., 0.], app.doc.display.units);
+        assert_eq!(size, "1 × 0 × 0");
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            ctx.set_theme(theme);
+            ctx.style_mut_of(theme, |style| style.animation_time = 0.);
+            set_section_open(&ctx, &format!("outliner_object/{group}"), true);
+            for mode in [FaceStyle::Materials, FaceStyle::Shaded] {
+                app.doc.display.face_style = mode;
+                let output = ctx.run_test_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(292., 600.))),
+                        ..Default::default()
+                    },
+                    |ui| app.outliner_contents(ui, false),
+                );
+                let text_bounds = |label: &str| {
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) if text.galley.job.text == label => {
+                                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                                assert!(!text.galley.elided && shape.clip_rect.contains_rect(rect));
+                                Some(rect)
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(
+                    text_bounds("White oak").len(),
+                    if mode == FaceStyle::Materials { 2 } else { 0 }
+                );
+                let dimensions = text_bounds(&size);
+                assert_eq!(dimensions.len(), 2);
+                assert!((dimensions[0].right() - dimensions[1].right()).abs() <= 1.);
+                for (name, lengths) in ["Cabinet", "Handle"].into_iter().zip(dimensions) {
+                    let name = text_bounds(name);
+                    assert_eq!(name.len(), 1);
+                    assert!((name[0].center().y - lengths.center().y).abs() <= 1.);
+                }
+
+                let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                let swatches: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect)
+                            if rect.fill == color && rect.rect.size() == Vec2::splat(12.) =>
+                        {
+                            Some(rect.rect)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let expected = if mode == FaceStyle::Materials {
+                    text_bounds("White oak")
+                } else {
+                    [text_bounds("Cabinet"), text_bounds("Handle")].concat()
+                };
+                assert_eq!(swatches.len(), expected.len());
+                for (swatch, label) in swatches.iter().zip(expected) {
+                    assert!((swatch.center().y - label.center().y).abs() <= 1.);
+                }
+                if mode == FaceStyle::Materials {
+                    let headings = text_bounds("White oak");
+                    for (name, heading) in ["Cabinet", "Handle"].into_iter().zip(headings) {
+                        assert!((text_bounds(name)[0].left() - heading.left()).abs() <= 1.);
+                    }
+                } else {
+                    assert!((swatches[0].left() - text_bounds("ASSEMBLIES")[0].left()).abs() <= 1.);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1491,100 +2184,50 @@ mod tests {
         }
         assert!(labels.contains(&"Cabinet · Locked".into()));
         assert!(labels.contains(&"Handle · Locked".into()));
-        assert!(labels.contains(&"Geometry (1)".into()));
+        assert!(!labels.contains(&"Geometry (1)".into()));
         assert!(labels.contains(&format!("#{edge} · Locked")));
         assert!(labels.iter().all(|label| !label.contains(" · Hidden")));
     }
 
     #[test]
-    fn visibility_button_is_right_aligned_and_toggles_only_its_entity_with_undo() {
-        fn frame(
-            app: &mut BenchUpApp,
-            ctx: &egui::Context,
-            events: Vec<egui::Event>,
-        ) -> egui::FullOutput {
-            let mut output = ctx.run_test_ui(
+    fn double_click_toggles_disclosure_without_entering_the_object() {
+        let (mut app, group, _, _) = nested_model();
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
+        let frame = |app: &mut BenchUpApp, time, events| {
+            ctx.run_test_ui(
                 egui::RawInput {
+                    time: Some(time),
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 900.))),
                     events,
                     ..Default::default()
                 },
                 |ui| app.outliner_contents(ui, false),
-            );
-            // AccessKit sends node deltas; retain a tree for bounds queries.
-            if let Some(update) = output.platform_output.accesskit_update.as_mut() {
-                ctx.data_mut(|data| {
-                    let nodes = data.get_temp_mut_or_default::<std::collections::BTreeMap<
-                        egui::accesskit::NodeId,
-                        egui::accesskit::Node,
-                    >>(egui::Id::unique(
-                        "outliner_test_accesskit_tree",
-                    ));
-                    for (id, node) in &update.nodes {
-                        nodes.insert(*id, node.clone());
-                    }
-                    update.nodes = nodes.iter().map(|(id, node)| (*id, node.clone())).collect();
-                });
-            }
-            output
-        }
-        fn bounds(output: &egui::FullOutput, name: &str) -> Rect {
-            let node = output
-                .platform_output
-                .accesskit_update
-                .as_ref()
-                .unwrap()
-                .nodes
-                .iter()
-                .find(|(_, node)| node.label() == Some(name))
-                .unwrap_or_else(|| {
-                    panic!(
-                        "Missing {name}; labels: {:?}",
-                        output
-                            .platform_output
-                            .accesskit_update
-                            .as_ref()
-                            .unwrap()
-                            .nodes
-                            .iter()
-                            .filter_map(|(_, n)| n.label())
-                            .collect::<Vec<_>>()
-                    )
-                });
-            let rect = node.1.bounds().unwrap();
-            Rect::from_min_max(
-                Pos2::new(rect.x0 as f32, rect.y0 as f32),
-                Pos2::new(rect.x1 as f32, rect.y1 as f32),
             )
-        }
+        };
+        let text_position = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+        };
+        let key = format!("outliner_object/{group}");
+        let output = frame(&mut app, 0., vec![]);
+        let pos = text_position(&output, "Cabinet").unwrap();
+        assert!(text_position(&output, "Handle").is_none());
 
-        let (mut app, group, component, _) = nested_model();
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
-        set_section_open(&ctx, &format!("outliner_object/{group}"), true);
-        app.selected.insert(group);
-        frame(&mut app, &ctx, vec![]);
-        let output = frame(&mut app, &ctx, vec![]);
-        let eye = bounds(&output, "Hide Component: Handle");
-        let parent_eye = bounds(&output, "Hide Group: Cabinet");
-        let row = bounds(&output, "Component: Handle");
-        let material = bounds(&output, "No material assigned — Component: Handle");
-        let parent_material = bounds(&output, "No material assigned — Group: Cabinet");
-        assert!(material.left() > row.right());
-        assert!(eye.left() > material.right());
-        assert!((material.right() - parent_material.right()).abs() < 1.);
-        assert!((eye.right() - parent_eye.right()).abs() < 1.);
-
-        for name in ["Show Component: Handle", "Hide Component: Handle"] {
-            for pressed in [true, false] {
+        for (start, open) in [(1., true), (2., false)] {
+            for (offset, pressed) in [(0., true), (0.02, false), (0.1, true), (0.12, false)] {
                 frame(
                     &mut app,
-                    &ctx,
+                    start + offset,
                     vec![
-                        egui::Event::PointerMoved(eye.center()),
+                        egui::Event::PointerMoved(pos),
                         egui::Event::PointerButton {
-                            pos: eye.center(),
+                            pos,
                             button: egui::PointerButton::Primary,
                             pressed,
                             modifiers: egui::Modifiers::NONE,
@@ -1592,24 +2235,18 @@ mod tests {
                     ],
                 );
             }
-            let output = frame(&mut app, &ctx, vec![]);
-            bounds(&output, name);
-            assert_eq!(
-                app.doc.model.hidden.contains(&component),
-                name.starts_with("Show")
-            );
-            assert!(!app.doc.model.hidden.contains(&group));
+            let output = frame(&mut app, start + 0.2, vec![]);
+            assert_eq!(text_position(&output, "Handle").is_some(), open);
             assert_eq!(app.selected, BTreeSet::from([group]));
             assert_eq!(app.doc.model.edit_context, None);
+            assert!(app.doc.history.undo_label().is_none());
+
+            app.persist_inspector_changes(&ctx, None, false);
+            let preferences = serde_json::to_value(&app.inspector_preferences).unwrap();
+            assert_eq!(preferences["sections"][key.as_str()], serde_json::json!(open));
         }
-        assert_eq!(app.doc.history.undo_label(), Some("Unhide"));
-        app.undo(&ctx, false);
-        assert!(app.doc.model.hidden.contains(&component));
-        let restored = Document::from_json(&serde_json::to_string(&app.doc).unwrap()).unwrap();
-        assert!(restored.model.hidden.contains(&component));
-        app.undo(&ctx, true);
-        assert!(!app.doc.model.hidden.contains(&component));
     }
+
     #[test]
     fn tree_scroll_keeps_search_stationary_and_restores_its_own_offset() {
         let mut doc = Document::default();
@@ -1656,12 +2293,31 @@ mod tests {
 
 impl BenchUpApp {
     pub(in crate::app) fn outliner_contents(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
-        let hint = tr!("outliner.search_objects");
+        let hint = tr!("design.find_part");
+        let colors = Palette::for_ui(ui);
+        let text_colors = PartsTextColors::for_ui(ui);
+        let search_fill = if ui.visuals().dark_mode {
+            colors.paper.lerp_to_gamma(Color32::BLACK, 0.2)
+        } else {
+            colors.surface.lerp_to_gamma(colors.canvas, 0.65)
+        };
         let search = ui
-            .add(
-                inspector_search(ui, &mut self.outliner_filter, hint)
-                    .id(egui::Id::unique(OUTLINER_SEARCH_ID)),
-            )
+            .scope(|ui| {
+                ui.spacing_mut().icon_spacing = 8.;
+                ui.visuals_mut().weak_text_color = Some(text_colors.muted);
+                ui.add(
+                    inspector_search(ui, &mut self.outliner_filter, hint, 22., text_colors.faint)
+                        .id(egui::Id::unique(OUTLINER_SEARCH_ID))
+                        .text_color(text_colors.faint)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(search_fill)
+                                .corner_radius(8)
+                                .inner_margin(egui::Margin::symmetric(10, 0)),
+                        ),
+                )
+            })
+            .inner
             .accessible_name(hint)
             .on_hover_text(tr!("outliner.find_groups_and_components_at_any_depth_by"));
         if self.focus_outliner_search {
@@ -1669,6 +2325,7 @@ impl BenchUpApp {
             search.scroll_to_me(Some(egui::Align::Center));
             self.focus_outliner_search = false;
         }
+        ui.add_space(4.);
         let revision = self.document_revision(ui.ctx());
         self.outliner_cache
             .entities
@@ -1678,26 +2335,97 @@ impl BenchUpApp {
             revision,
             &self.outliner_filter,
         );
+        self.outliner_cache.measurements_for_revision(revision);
         let roots = &self.outliner_cache.roots;
+        let siblings = self
+            .doc
+            .model
+            .edit_context
+            .and_then(|id| self.doc.model.objects.get(&id))
+            .map_or(roots, |object| &object.entities);
+        let names: BTreeSet<_> = self
+            .selected
+            .intersection(siblings)
+            .filter_map(|id| self.doc.model.objects.get(id))
+            .map(|object| object.name.as_str())
+            .filter(|name| !name.trim().is_empty())
+            .collect();
+        let identical: Vec<_> = if names.is_empty() {
+            Vec::new()
+        } else {
+            siblings
+                .difference(&self.selected)
+                .filter(|id| {
+                    !self.outliner_cache.entities.get(**id).hidden
+                        && self
+                            .doc
+                            .model
+                            .objects
+                            .get(*id)
+                            .is_some_and(|object| names.contains(object.name.as_str()))
+                })
+                .copied()
+                .collect()
+        };
+        let selected = self
+            .selected
+            .iter()
+            .filter(|&id| self.doc.model.objects.contains_key(id))
+            .count();
+        ui.horizontal(|ui| {
+            let summary = if selected == 0 {
+                tr!("app.nothing_selected").to_owned()
+            } else {
+                tr!("design.parts_selected", count = selected)
+            };
+            ui.text_label(RichText::new(summary).color(text_colors.muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let enabled = !identical.is_empty();
+                ui.visuals_mut().hyperlink_color = if enabled {
+                    colors.accent
+                } else {
+                    text_colors.muted
+                };
+                if ui
+                    .add_enabled(enabled, egui::Link::new(tr!("design.select_identical")))
+                    .clicked()
+                {
+                    self.selected.extend(identical);
+                    self.hover = None;
+                }
+            });
+        });
         if roots.is_empty() {
-            crate::empty_state::EmptyState::new(tr!("outliner.no_objects_or_geometry_yet"), tr!("outliner.draw_geometry_or_import_a_model_to_see")).show(ui);
+            crate::empty_state::EmptyState::new(
+                tr!("outliner.no_objects_or_geometry_yet"),
+                tr!("outliner.draw_geometry_or_import_a_model_to_see"),
+            )
+            .show(ui);
             return;
         }
         let filtered_objects = &self.outliner_cache.filtered_objects;
         if filtered_objects.as_ref().is_some_and(BTreeSet::is_empty) {
-            crate::empty_state::EmptyState::new(tr!("outliner.no_matching_objects"), tr!("outliner.try_another_name_or_clear_the_search_to")).show(ui);
+            crate::empty_state::EmptyState::new(
+                tr!("outliner.no_matching_objects"),
+                tr!("outliner.try_another_name_or_clear_the_search_to"),
+            )
+            .show(ui);
             return;
         }
         let hover_id = ui.scope_id().with("outliner_drag_hover");
         let mut tree = Outliner {
             model: &self.doc.model,
+            stock: &self.general_settings.stock,
             materials: &self.outliner_cache.materials,
+            part_counts: &self.outliner_cache.part_counts,
+            measurements: &mut self.outliner_cache.measurements,
+            units: self.doc.display.units,
+            by_material: self.doc.display.face_style == FaceStyle::Materials,
             paint: &self.outliner_cache.paint,
             filtered_objects: filtered_objects.as_ref(),
             selected: &self.selected,
             entities: &self.outliner_cache.entities,
             action: None,
-            toggle_visibility: None,
             hover: None,
             context_menu: None,
             drop: None,
@@ -1716,16 +2444,17 @@ impl BenchUpApp {
         let scroll = restored_scroll_area(
             ui,
             "outliner_tree",
-            egui::ScrollArea::both()
+            egui::ScrollArea::vertical()
                 .id_salt("outliner_tree")
                 .max_height(tree_height)
                 .auto_shrink([false, !fill_pane]),
         )
+        .horizontal_scroll_offset(0.)
         .show(ui, |ui| {
-            ui.spacing_mut().indent = 16.;
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(10, 0))
-                .show(ui, |ui| tree.level(ui, roots, None));
+            ui.spacing_mut().indent = 20.;
+            ui.visuals_mut().indent_has_left_vline = true;
+            let right_edge = ui.max_rect().right().min(ui.clip_rect().right());
+            tree.level(ui, roots, None, right_edge);
             tree.root_drop_target(ui);
             if egui::DragAndDrop::has_payload_of_type::<OutlinerDrag>(ui.ctx())
                 && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
@@ -1753,7 +2482,6 @@ impl BenchUpApp {
         remember_scroll(ui.ctx(), "outliner_tree", scroll.state.clamped_offset());
         let Outliner {
             action,
-            toggle_visibility,
             hover,
             context_menu,
             drop,
@@ -1793,9 +2521,6 @@ impl BenchUpApp {
         if let Some(action) = action {
             self.apply_outliner_action(action, ui.ctx());
         }
-        if let Some(id) = toggle_visibility {
-            self.toggle_outliner_visibility(id, ui.ctx());
-        }
         if let Some((id, response)) = context_menu {
             if response.secondary_clicked() {
                 if !self.prepare_outliner_selection(id, ui.ctx()) {
@@ -1813,7 +2538,10 @@ impl BenchUpApp {
                         .is_some_and(|object| !object.entities.is_empty())
                 });
                 ui.separator();
-                for (label, open) in [(tr!("outliner.expand_children"), true), (tr!("outliner.collapse_children"), false)] {
+                for (label, open) in [
+                    (tr!("outliner.expand_children"), true),
+                    (tr!("outliner.collapse_children"), false),
+                ] {
                     if ui
                         .add_enabled(has_children, Self::menu_item_button(ui, label, None))
                         .clicked()
@@ -1824,35 +2552,6 @@ impl BenchUpApp {
                 }
             });
         }
-    }
-
-    fn toggle_outliner_visibility(&mut self, id: u64, ctx: &egui::Context) {
-        if !self.doc.model.contains_entity(&id) {
-            return;
-        }
-        let before = self.doc.model.clone();
-        let show = self.doc.model.hidden.remove(&id);
-        if !show {
-            self.doc.model.hidden.insert(id);
-        }
-        // A child can be toggled without entering its object. Propagate changes
-        // within component definitions just as the shared Hide/Unhide commands do.
-        let context = self.doc.model.edit_context;
-        self.doc.model.edit_context = self.doc.model.parent(id);
-        let result = self.doc.model.synchronize_edit_context();
-        self.doc.model.edit_context = context;
-        if let Err(message) = result {
-            self.doc.model = before;
-            self.say(ctx, message);
-            return;
-        }
-        self.finish_edit(if show { tr!("outliner.unhide") } else { tr!("outliner.hide") }, before, ctx);
-        if context.is_some_and(|id| self.doc.model.is_hidden(id)) {
-            self.navigate_context(None, ctx);
-        }
-        self.hover = None;
-        self.snap = None;
-        self.outliner_hover.clear();
     }
 
     fn set_outliner_children_open(&self, ctx: &egui::Context, open: bool) {
@@ -1866,13 +2565,6 @@ impl BenchUpApp {
                 continue;
             }
             set_section_open(ctx, &format!("outliner_object/{id}"), open);
-            if object
-                .entities
-                .iter()
-                .any(|id| !self.doc.model.objects.contains_key(id))
-            {
-                set_section_open(ctx, &format!("outliner_geometry/{:?}", Some(id)), open);
-            }
             // Walk objects only; large meshes need no per-entity expansion state.
             pending.extend(
                 object
@@ -1917,15 +2609,9 @@ impl BenchUpApp {
         if !self.prepare_outliner_selection(id, ctx) {
             return;
         }
-        if action.open
-            && !action.additive
-            && !action.range
-            && self.doc.model.objects.contains_key(&id)
-        {
-            self.enter_object(id, ctx);
-        } else if action.range {
+        if action.range {
             let anchor = anchor.unwrap_or(id);
-            let range = self.outliner_range(anchor, id);
+            let range = self.outliner_range(anchor, id, ctx);
             if !action.additive {
                 self.selected.clear();
             }
@@ -1945,21 +2631,43 @@ impl BenchUpApp {
         ctx.request_repaint();
     }
 
-    fn outliner_range(&self, anchor: u64, target: u64) -> BTreeSet<u64> {
+    fn outliner_range(&mut self, anchor: u64, target: u64, ctx: &egui::Context) -> BTreeSet<u64> {
+        let revision = self.document_revision(ctx);
         let model = &self.doc.model;
+        let cache = &mut self.outliner_cache;
+        cache.update(model, revision, &self.outliner_filter);
+        cache.measurements_for_revision(revision);
         let siblings = model
             .edit_context
             .map(|id| model.objects[&id].entities.clone())
             .unwrap_or_else(|| model.root_entities());
-        // Match the tree's object-first order, including virtualized geometry rows.
-        let mut order = model.ordered_objects(&siblings);
-        order.extend(
-            siblings
-                .into_iter()
-                .filter(|id| !model.objects.contains_key(id)),
+        let visible = cache.filtered_objects.as_ref();
+        let by_material = self.doc.display.face_style == FaceStyle::Materials;
+        let mut groups = part_groups(
+            model,
+            &siblings,
+            by_material,
+            &cache.materials,
+            &mut cache.measurements,
+            visible,
         );
-        if let Some(visible) = matching_outliner_objects(model, &self.outliner_filter) {
-            order.retain(|id| visible.contains(id));
+        if visible.is_none() && show_group_headings(by_material, model.edit_context, groups.len()) {
+            ctx.data_mut(|data| {
+                let sections = &data.get_temp_mut_or_default::<SectionMemory>(section_memory_id()).0;
+                groups.retain(|group, ids| {
+                    let key = group.section_key(model.edit_context, ids, &cache.materials);
+                    sections.get(&key).copied().unwrap_or(true)
+                });
+            });
+        }
+        let mut order: Vec<_> = groups.into_values().flatten().collect();
+        if visible.is_none() {
+            // Include offscreen rows from the same virtualized geometry list.
+            order.extend(
+                siblings
+                    .into_iter()
+                    .filter(|id| !model.objects.contains_key(id)),
+            );
         }
         let start = order.iter().position(|id| *id == anchor);
         let end = order.iter().position(|id| *id == target);

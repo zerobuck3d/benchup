@@ -1644,7 +1644,74 @@ impl BenchUpApp {
                     .any(|child| self.doc.model.objects.contains_key(child))
             })
         });
-        ui.add_enabled_ui(!self.doc.model.selection_locked(&self.selected), |ui| {
+        let editable =
+            !self.doc.model.selection_locked(&self.selected) && self.shared_edit_allowed(ui.ctx());
+        ui.add_enabled_ui(editable, |ui| {
+            ui.text_strong(tr!("design.finish"));
+            let finish = &mut settings.varnish;
+            let previous_product = finish.product_id;
+            let key = "entity/treatment/varnish";
+            crate::inspector_table::inspector_field(
+                ui,
+                "design_finish_product",
+                tr!("time_estimates.product"),
+                |ui| {
+                    finish_settings::selector(
+                        ui,
+                        key,
+                        &mut finish.product_id,
+                        &self.general_settings.stock.finishes,
+                        self.finish_product_filters.entry(key.into()).or_default(),
+                    )
+                },
+            );
+            if finish.product_id != previous_product && finish.product_id.is_some() {
+                finish.enabled = true;
+            }
+
+            let mut table = InspectorTable::new(
+                ui.available_width(),
+                [Column::flex(0.34), Column::flex(0.66)],
+            );
+            table.row(ui, "design_finish_coats", |column, ui| {
+                if column == 0 {
+                    ui.text_label(tr!("time_estimates.coats"));
+                } else {
+                    crate::theme::segment_group(ui, |ui| {
+                        for coats in 1..=3 {
+                            let selected = finish.enabled && finish.coats == coats;
+                            if ui
+                                .add(egui::Button::new(coats.to_string()).selected(selected))
+                                .clicked()
+                            {
+                                finish.coats = coats;
+                                finish.enabled = true;
+                            }
+                        }
+                        if finish.enabled && finish.coats > 3 {
+                            ui.text_label(finish.coats.to_string());
+                        }
+                    });
+                }
+            });
+            let sanding = settings
+                .sanding_grits
+                .iter()
+                .zip(&settings.sanding)
+                .filter(|(_, step)| step.enabled)
+                .map(|(grit, _)| grit.to_string())
+                .collect::<Vec<_>>()
+                .join(" → ");
+            Self::property_row(
+                ui,
+                tr!("time_estimates.sanding"),
+                if sanding.is_empty() {
+                    tr!("common.none")
+                } else {
+                    &sanding
+                },
+            );
+            ui.add_space(6.);
             treatment_controls(
                 ui,
                 &mut settings,

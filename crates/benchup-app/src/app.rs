@@ -879,7 +879,7 @@ impl BenchUpApp {
             self.router_editor.reveal = true;
             self.fasteners.open = false;
             self.joinery.open = false;
-        } else if self.tool == Tool::Router {
+        } else if self.tool == Tool::Router || self.router_editor.active {
             self.router_editor = Default::default();
         }
         self.tool = tool;
@@ -1201,21 +1201,26 @@ impl BenchUpApp {
         self.replace_project(doc, None, ctx);
         self.say(ctx, tr!("app.new_project_ready"));
     }
-    fn fit(&mut self, ctx: &egui::Context) {
-        self.doc.camera.fit(
-            self.doc.model.bounds(),
-            dv(self.viewport.size().max(Vec2::splat(1.))),
+    fn fit_viewport_bounds(&mut self, bounds: Option<(DVec3, DVec3)>) {
+        let viewport = self.viewport;
+        let bottom_inset = self
+            .tool_rail_rect(viewport)
+            .map_or(0., |rail| f64::from(viewport.bottom() - rail.top()));
+        self.doc.camera.fit_with_bottom_inset(
+            bounds,
+            dv(viewport.size().max(Vec2::splat(1.))),
+            bottom_inset,
         );
+    }
+    fn fit(&mut self, ctx: &egui::Context) {
+        self.fit_viewport_bounds(self.doc.model.bounds());
         self.changed(ctx);
     }
     fn fit_selection(&mut self, ctx: &egui::Context) {
         let Some(bounds) = self.doc.model.selection_bounds(&self.selected) else {
             return;
         };
-        self.doc.camera.fit(
-            Some(bounds),
-            dv(self.viewport.size().max(Vec2::splat(1.))),
-        );
+        self.fit_viewport_bounds(Some(bounds));
         self.changed(ctx);
     }
     fn fit_origin(&mut self, ctx: &egui::Context) {
@@ -2671,7 +2676,8 @@ impl BenchUpApp {
                 ctx.request_repaint();
                 return;
             }
-            if self.tool == Tool::Router && self.inspector && self.object_creation.is_none()
+            if (self.tool == Tool::Router || self.router_editor.active)
+                && self.inspector && self.object_creation.is_none()
                 && self.object_rename.is_none()
                 && self.text_editor.is_none()
             {
@@ -3084,12 +3090,13 @@ impl BenchUpApp {
         let response = ui
             .scope(|ui| {
                 ui.spacing_mut().button_padding = egui::vec2(5., 4.);
-                ui.visuals_mut().widgets.inactive.weak_bg_fill = colors.surface;
                 ui.add(
                     egui::Button::new((logo, icons::dropdown_atom(colors.ink)))
                         .gap(6.)
                         .min_size(button_size)
                         .corner_radius(8)
+                        .frame_when_inactive(false)
+                        .stroke(Stroke::NONE)
                         // Dragging from the menu button must not move the window.
                         .sense(Sense::click_and_drag()),
                 )
@@ -3098,9 +3105,7 @@ impl BenchUpApp {
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
         });
-        let response = response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(label);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         app_menu::show_main_menu(&response, |ui| {
             ui.visuals_mut().override_text_color = Some(colors.ink);
@@ -3585,7 +3590,7 @@ impl BenchUpApp {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn fullscreen_button(ui: &mut egui::Ui, foreground: Color32) {
+    fn fullscreen_button(ui: &mut egui::Ui) {
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
@@ -3602,7 +3607,7 @@ impl BenchUpApp {
             fullscreen || document.fullscreen_enabled(),
             egui::Button::new(icon)
                 .min_size(egui::vec2(32., 32.))
-                .stroke(Stroke::new(1., foreground.gamma_multiply(0.65))),
+                .frame_when_inactive(false),
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
         if response.on_hover_text(label).clicked() {
@@ -3644,13 +3649,6 @@ impl BenchUpApp {
                     }
                 }
                 ui.visuals_mut().override_text_color = Some(foreground);
-                ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1., foreground);
-                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                ui.visuals_mut().widgets.hovered.weak_bg_fill = if dark {
-                    colors.hovered
-                } else {
-                    Color32::from_gray(215)
-                };
                 let compact_app_bar = ui.max_rect().width() < 900.;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -3681,16 +3679,18 @@ impl BenchUpApp {
                     }
                     self.agent_status_chip(ui);
                     #[cfg(target_arch = "wasm32")]
-                    Self::fullscreen_button(ui, foreground);
+                    Self::fullscreen_button(ui);
                     let suggestion_icon = egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
                         icons::line_icon(ui.painter(), args.rect.center(), "suggest_feature", args.fallback_text_color);
                     });
                     let suggestion = if compact_app_bar {
-                        egui::Button::new(suggestion_icon).min_size(egui::vec2(32., 32.))
+                        egui::Button::new(suggestion_icon)
+                            .min_size(egui::vec2(32., 32.))
+                            .frame_when_inactive(false)
                     } else {
                         egui::Button::new((suggestion_icon, tr!("app.suggest_a_feature")))
                     };
-                    let suggestion = ui.add(suggestion.stroke(Stroke::new(1., foreground.gamma_multiply(0.65))))
+                    let suggestion = ui.add(suggestion)
                         .on_hover_text(tr!("app.suggest_a_feature_on_github"));
                     suggestion.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, suggestion.enabled(), tr!("app.suggest_a_feature"))
@@ -3699,11 +3699,11 @@ impl BenchUpApp {
                         crate::system_info::request_issue(&ctx);
                     }
                     ui.scope(|ui| {
-                        // Use the standard button style for the theme toggle.
-                        ui.visuals_mut().widgets.inactive = ctx.global_style().visuals.widgets.inactive;
                         let tooltip = if dark { tr!("app.switch_to_light_mode") } else { tr!("app.switch_to_dark_mode") };
                         let response = ui.add(
-                            egui::Button::new("").min_size(egui::vec2(32., 32.)).stroke(Stroke::new(1., foreground.gamma_multiply(0.65))),
+                            egui::Button::new("")
+                                .min_size(egui::vec2(32., 32.))
+                                .frame_when_inactive(false),
                         );
                         icons::line_icon(ui.painter(), response.rect.center(), if dark { "sun" } else { "moon" }, foreground);
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
@@ -3733,7 +3733,9 @@ impl BenchUpApp {
                                     .unwrap_or_else(|| action.to_owned());
                                 let response = ui.add_enabled(
                                     enabled,
-                                    egui::Button::new("").min_size(egui::vec2(32., 32.)).stroke(Stroke::NONE),
+                                    egui::Button::new("")
+                                        .min_size(egui::vec2(32., 32.))
+                                        .frame_when_inactive(false),
                                 );
                                 icons::line_icon(
                                     ui.painter(),
@@ -4000,18 +4002,22 @@ impl BenchUpApp {
             .copied()
             .filter(|id| self.doc.model.objects.contains_key(id))
             .collect();
+        let editable = !objects.is_empty()
+            && !self.doc.model.selection_locked(&self.selected)
+            && self.shared_edit_allowed(ui.ctx());
+        self.project_material_palette(ui, &objects, editable);
         if objects.is_empty() {
-            crate::empty_state::EmptyState::new(tr!("app.no_objects_selected"),
-                tr!("app.select_a_group_or_component_to_edit_its")).show(ui);
             return;
         }
         let first = self.doc.model.objects[&objects[0]].stock_material_id;
-        let mixed = objects
-            .iter()
-            .any(|id| self.doc.model.objects[id].stock_material_id != first);
+        let inline = self.doc.model.objects[&objects[0]].stock_material.as_ref();
+        let mixed = objects.iter().any(|id| {
+            let object = &self.doc.model.objects[id];
+            object.stock_material_id != first || object.stock_material.as_ref() != inline
+        });
         let mut chosen = first;
         let mut assign = false;
-        ui.add_enabled_ui(!self.doc.model.selection_locked(&self.selected), |ui| {
+        ui.add_enabled_ui(editable, |ui| {
             ui.text_label(tr!("app.stock_material"));
             let label = if mixed {
                 tr!("app.mixed")
@@ -4031,11 +4037,20 @@ impl BenchUpApp {
                     })
                     .unwrap_or(tr!("app.missing_material"))
             } else {
-                tr!("app.unassigned")
+                inline.map_or(tr!("app.unassigned"), |material| material.name.as_str())
             };
+            let swatch = (!mixed)
+                .then(|| {
+                    self.doc
+                        .model
+                        .object_stock_material(&self.doc.model.objects[&objects[0]])
+                })
+                .flatten()
+                .map(|material| self.general_settings.stock.wood_color(first, material));
             assign = stock_settings::material_selector(
                 ui,
                 label,
+                swatch,
                 &mut chosen,
                 &self.general_settings.stock.wood,
                 &self.doc.model.stock_materials,
@@ -4043,35 +4058,277 @@ impl BenchUpApp {
             )
             .inner;
         });
-        if assign && (mixed || chosen != first) {
-            let before = self.doc.model.clone();
-            if let Some(material_id) = chosen
-                && let Some(stock) = self
-                    .general_settings
-                    .stock
-                    .wood
-                    .iter()
-                    .find(|stock| stock.id == material_id)
-            {
-                self.doc
-                    .model
-                    .stock_materials
-                    .insert(material_id, stock.definition());
-            }
-            for id in objects {
-                let object = self.doc.model.objects.get_mut(&id).unwrap();
-                object.stock_material_id = chosen;
-                object.stock_material = None;
-            }
-            self.finish_edit(tr!("app.assign_stock_material"), before, ui.ctx());
+        if assign && (mixed || chosen != first || inline.is_some()) {
+            self.assign_design_material(&objects, chosen, ui.ctx());
         }
-        ui.add_space(12.);
+        ui.add_space(8.);
         self.surface_treatment_info(ui);
+    }
+
+    fn assign_design_material(
+        &mut self,
+        objects: &[u64],
+        material: Option<benchup_core::MaterialId>,
+        ctx: &egui::Context,
+    ) {
+        let before = self.doc.model.clone();
+        if let Some(id) = material
+            && let Some(stock) = self
+                .general_settings
+                .stock
+                .wood
+                .iter()
+                .find(|stock| stock.id == id)
+        {
+            self.doc
+                .model
+                .stock_materials
+                .insert(id, stock.definition());
+        }
+        for id in objects {
+            let object = self.doc.model.objects.get_mut(id).unwrap();
+            object.stock_material_id = material;
+            object.stock_material = None;
+        }
+        self.finish_edit(tr!("app.assign_stock_material"), before, ctx);
+    }
+
+    fn project_material_palette(&mut self, ui: &mut egui::Ui, objects: &[u64], editable: bool) {
+        use crate::inspector_table::{Column, InspectorTable};
+        use std::collections::BTreeMap;
+
+        let model = &self.doc.model;
+        let units = self.doc.display.units;
+        let mut usage = BTreeMap::new();
+        if model
+            .objects
+            .values()
+            .any(|object| model.object_stock_material(object).is_some())
+        {
+            let parents: BTreeMap<_, _> = model
+                .objects
+                .values()
+                .flat_map(|object| {
+                    object
+                        .entities
+                        .iter()
+                        .filter(|&id| model.objects.contains_key(id))
+                        .map(move |&id| (id, object.id))
+                })
+                .collect();
+            for object in model.objects.values() {
+                let assigned =
+                    std::iter::successors(Some(object.id), |id| parents.get(id).copied()).find_map(
+                        |id| {
+                            let owner = &model.objects[&id];
+                            Some((owner.stock_material_id, model.object_stock_material(owner)?))
+                        },
+                    );
+                if let Some(assignment) = assigned {
+                    let count = usage.entry(assignment).or_insert(0_usize);
+                    // Count parts with their own geometry, including those with inherited stock.
+                    if object
+                        .entities
+                        .iter()
+                        .any(|id| model.edges.contains_key(id) || model.faces.contains_key(id))
+                    {
+                        *count += 1;
+                    }
+                }
+            }
+        }
+        ui.text_strong(tr!("design.project_materials"));
+        let mut assignment = None;
+        let mut table = InspectorTable::new(
+            ui.available_width(),
+            [Column::fixed(36.), Column::flex(1.), Column::flex(0.42)],
+        )
+        .striped();
+        for ((id, material), count) in usage {
+            let color = self.general_settings.stock.wood_color(id, material);
+            let selected = id.is_some()
+                && !objects.is_empty()
+                && objects
+                    .iter()
+                    .all(|part| model.objects[part].stock_material_id == id);
+            let stock_size = format!(
+                "{} {}",
+                sidebar::format_row_size(
+                    [
+                        material.dimensions[2],
+                        material.dimensions[1],
+                        material.dimensions[0],
+                    ]
+                    .map(|value| value as f64 / 10_000.),
+                    units,
+                ),
+                units.length.symbol(),
+            );
+            table.row(
+                ui,
+                (id, material.name.as_str(), material.dimensions),
+                |column, ui| match column {
+                    0 => {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(28., 28.), Sense::hover());
+                        ui.painter().rect_filled(rect, 5, color);
+                    }
+                    1 => {
+                        if editable && id.is_some() {
+                            if ui
+                                .scope(|ui| {
+                                    ui.spacing_mut().button_padding.x = 1.;
+                                    ui.add(
+                                        egui::Button::selectable(
+                                            selected,
+                                            (material.name.as_str(), egui::Atom::grow()),
+                                        )
+                                        .stroke(Stroke::NONE)
+                                        .truncate()
+                                        .frame_when_inactive(false),
+                                    )
+                                })
+                                .inner
+                                .on_hover_text(material.name.as_str())
+                                .clicked()
+                            {
+                                assignment = id;
+                            }
+                        } else {
+                            ui.add(
+                                crate::natural_text::Label::new(material.name.as_str()).truncate(),
+                            );
+                        }
+                        ui.add(
+                            crate::natural_text::Label::new(
+                                RichText::new(&stock_size).size(12.).weak(),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    _ => {
+                        ui.add(
+                            crate::natural_text::Label::new(tr!(
+                                "design.part_count",
+                                count = count
+                            ))
+                            .wrap(),
+                        );
+                    }
+                },
+            );
+        }
+        if let Some(id) = assignment {
+            self.assign_design_material(objects, Some(id), ui.ctx());
+        }
+        if ui
+            .add_sized(
+                [ui.available_width(), ui.spacing().interact_size.y],
+                egui::Button::new(tr!("design.add_material")),
+            )
+            .clicked()
+        {
+            self.general_settings
+                .stock
+                .wood
+                .push(stock_settings::Stock::default());
+            self.general_settings.section = settings::Section::StockPricing;
+            sidebar::set_section_open(ui.ctx(), "settings/stock/wood", true);
+            self.settings_open = true;
+        }
+        ui.add_space(8.);
     }
 
     fn entity_info_contents(&mut self, ui: &mut egui::Ui) {
         if self.image_properties(ui) { return; }
         let revision = self.document_revision(ui.ctx());
+        let part_size = if self.selected.len() == 1
+            && let Some(&id) = self
+                .selected
+                .first()
+                .filter(|&id| self.doc.model.objects.contains_key(id))
+        {
+            self.outliner_cache.part_size(&self.doc.model, revision, id)
+        } else {
+            None
+        };
+        let mut resize = None;
+        if let Some(size) = part_size {
+            use crate::inspector_table::{Column, InspectorTable};
+            let writable = self.shared_edit_allowed(ui.ctx())
+                && !self.doc.model.selection_protected(&self.selected)
+                && self
+                    .selected
+                    .first()
+                    .is_some_and(|&id| !self.doc.model.is_hidden(id));
+            let lengths = size.lengths();
+            let labels = [
+                tr!("stock_settings.length"),
+                tr!("stock_settings.width"),
+                tr!("stock_settings.thickness"),
+            ];
+            let units = self.doc.display.units;
+            let unit = units.length.symbol();
+            ui.horizontal(|ui| {
+                ui.text_strong(tr!("cutting_view.size"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.text_weak(unit);
+                });
+            });
+            let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 3]);
+            table.row(ui, "part_size", |column, ui| {
+                let formatted = units.format_length(lengths[column]);
+                let display = sidebar::format_compact_length(lengths[column], units);
+                let id = ui.make_persistent_id((
+                    "part_size_input",
+                    self.selected.first(),
+                    revision,
+                    column,
+                ));
+                let colors = crate::theme::ControlPalette::for_ui(ui);
+                let focused = ui.memory(|memory| memory.has_focus(id));
+                let value = egui::Frame::new()
+                    .fill(colors.surface)
+                    .stroke(Stroke::new(
+                        1.,
+                        if focused { colors.focus } else { colors.border },
+                    ))
+                    .corner_radius(9)
+                    .inner_margin(egui::Margin::symmetric(7, 5))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.;
+                        ui.spacing_mut().interact_size.y = 0.;
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(labels[column]).small().color(colors.muted),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(labels[column]);
+                        selection_toolbar::dimension_field(
+                            ui,
+                            id,
+                            &display,
+                            writable && lengths[column] > 1e-7,
+                            |ui, edit| {
+                                ui.add(
+                                    edit.frame(egui::Frame::NONE)
+                                        .margin(egui::Margin::ZERO)
+                                        .font(FontId::proportional(15.))
+                                        .text_color(colors.ink)
+                                        .desired_width(ui.available_width()),
+                                )
+                                .accessible_name(labels[column])
+                                .on_hover_text(&formatted)
+                            },
+                        )
+                    })
+                    .inner;
+                if let Some(value) = value {
+                    resize = Some((size, size.order[column], value));
+                }
+            });
+        }
         let background = if !self.selected.is_empty()
             && self.doc.model.faces.len() >= 1024
             && (self.selected.len() > 256
@@ -4112,7 +4369,6 @@ impl BenchUpApp {
         self.solid_inspector(ui);
         self.measurement_inspector(ui);
         self.text_entity_info(ui);
-        self.grain_direction_inspector(ui);
         if self.selected.is_empty() {
             crate::empty_state::EmptyState::new(
                 tr!("app.nothing_selected"),
@@ -4279,6 +4535,9 @@ impl BenchUpApp {
                 );
             }
         }
+        if let Some((size, axis, value)) = resize {
+            self.resize_selection_dimension(ui.ctx(), size.bounds, size.basis, axis, &value);
+        }
     }
 
     fn appearance_contents(&mut self, ui: &mut egui::Ui) {
@@ -4433,34 +4692,43 @@ impl BenchUpApp {
         }
         let show_fasteners = fasteners::AVAILABLE && self.fasteners.open;
         let show_connections = show_fasteners || self.joinery.open;
+        let left_empty = self.inspector_layout.is_empty(InspectorSide::Left);
+        let right_empty = !show_connections && self.inspector_layout.is_empty(InspectorSide::Right);
+        let dragging = self.inspector_layout.is_dragging();
+        let show_left = !left_empty || dragging;
+        let show_right = !right_empty || dragging;
         let width = ui.available_width();
         if width >= 900. || (show_connections && width >= 3. * MIN_INSPECTOR_WIDTH) {
-            let right_empty =
-                !show_connections && self.inspector_layout.is_empty(InspectorSide::Right);
-            let right_min = if right_empty {
-                EMPTY_INSPECTOR_WIDTH
-            } else {
-                MIN_INSPECTOR_WIDTH
+            let minimum_width = |empty: bool| {
+                if !empty {
+                    MIN_INSPECTOR_WIDTH
+                } else if dragging {
+                    EMPTY_INSPECTOR_WIDTH
+                } else {
+                    0.
+                }
             };
-            let left_empty = self.inspector_layout.is_empty(InspectorSide::Left);
-            let left_min = if left_empty {
-                EMPTY_INSPECTOR_WIDTH
-            } else {
-                MIN_INSPECTOR_WIDTH
-            };
+            let left_min = minimum_width(left_empty);
+            let right_min = minimum_width(right_empty);
             let width_budget = (width - 300.).max(left_min + right_min);
-            let left_width = self.docked_inspector_panel(
-                ui,
-                InspectorSide::Left,
-                width_budget - right_min,
-                left_empty,
-            );
-            self.docked_inspector_panel(
-                ui,
-                InspectorSide::Right,
-                width_budget - left_width,
-                right_empty,
-            );
+            let left_width = if show_left {
+                self.docked_inspector_panel(
+                    ui,
+                    InspectorSide::Left,
+                    width_budget - right_min,
+                    left_empty,
+                )
+            } else {
+                0.
+            };
+            if show_right {
+                self.docked_inspector_panel(
+                    ui,
+                    InspectorSide::Right,
+                    width_budget - left_width,
+                    right_empty,
+                );
+            }
         } else {
             let mut open = self.inspector;
             egui::Window::new(tr!("app.inspector"))
@@ -4474,12 +4742,16 @@ impl BenchUpApp {
                 .default_pos(egui::pos2(90., 120.))
                 .show(ui.ctx(), |ui| {
                     let rect = ui.available_rect_before_wrap();
-                    let gap = 8.;
+                    let gap = if show_left && show_right { 8. } else { 0. };
                     let available = (rect.width() - gap).max(0.);
                     let empty_width = EMPTY_INSPECTOR_WIDTH.min(available / 2.);
-                    let left_width = if self.inspector_layout.is_empty(InspectorSide::Left) {
+                    let left_width = if !show_left {
+                        0.
+                    } else if !show_right {
+                        available
+                    } else if left_empty {
                         empty_width
-                    } else if self.inspector_layout.is_empty(InspectorSide::Right) {
+                    } else if right_empty {
                         available - empty_width
                     } else {
                         available / 2.
@@ -4488,8 +4760,13 @@ impl BenchUpApp {
                     left.set_width(left_width);
                     let mut right = rect;
                     right.min.x = left.right() + gap;
-                    for (side, rect) in [(InspectorSide::Left, left), (InspectorSide::Right, right)]
-                    {
+                    for (side, rect, show) in [
+                        (InspectorSide::Left, left, show_left),
+                        (InspectorSide::Right, right, show_right),
+                    ] {
+                        if !show {
+                            continue;
+                        }
                         let mut child =
                             ui.new_child(egui::UiBuilder::new().id_salt(side).max_rect(rect));
                         child.set_clip_rect(rect.intersect(ui.clip_rect()));
@@ -5978,6 +6255,13 @@ impl BenchUpApp {
             themed_display.section_fill = false;
         }
         let display = &themed_display;
+        let grid_bounds = if !display.grid || !display.grid_fade_beyond_model {
+            None
+        } else if display.hidden_geometry {
+            self.render_model.bounds()
+        } else {
+            self.render_model.visible_bounds()
+        };
         let surface_catalog = (display.face_style == benchup_core::FaceStyle::Materials
             && !display.color_by_tag
             && joinery_parts.is_none()
@@ -6046,7 +6330,7 @@ impl BenchUpApp {
             let mut references = self.scene_cache.resident_reference_mesh(key, model);
             if display.grid {
                 let colors = GridPalette::for_ui(ui);
-                for line in grid::visible_lines(camera, display, size) {
+                for line in grid::visible_lines(camera, display, size, grid_bounds) {
                     references.background_grid_line(line.points, line.opacity, line.major,
                         if line.major { colors.major } else { colors.minor });
                 }
@@ -6126,9 +6410,9 @@ impl BenchUpApp {
             );
             #[cfg(not(target_arch = "wasm32"))]
             let grid_profile = viewport_benchmark::scope("grid");
-            if self.doc.display.grid {
+            if display.grid {
                 let colors = GridPalette::for_ui(ui);
-                for line in grid::visible_lines(camera, &self.doc.display, size) {
+                for line in grid::visible_lines(camera, display, size, grid_bounds) {
                     let color = if line.major { colors.major } else { colors.minor };
                     mesh.background_grid_line(line.points, line.opacity, line.major, color);
                 }
@@ -7101,7 +7385,9 @@ impl BenchUpApp {
             let response = ui.add_enabled(
                 available,
                 egui::Button::new("")
-                    .min_size(egui::vec2(32., 32.))
+                    .min_size(Vec2::splat(26.))
+                    .frame_when_inactive(active)
+                    .stroke(Stroke::NONE)
                     .selected(active),
             );
             let opacity = if available { 1. } else { 0.3 };
@@ -7131,7 +7417,7 @@ impl BenchUpApp {
             ui.painter(),
             egui::pos2(response.rect.left() + 16., response.rect.center().y),
             "magnet",
-            Color32::from_rgb(67, 125, 208),
+            colors.muted,
         );
         icons::dropdown_chevron(
             ui.painter(),

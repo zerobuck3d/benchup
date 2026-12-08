@@ -50,17 +50,65 @@ fn opacity(separation: f64) -> f32 {
 const MIN_OPACITY: f32 = 1. / 255.;
 
 fn distance_opacity(depth: f64, origin_depth: f64) -> f32 {
-    // On a perspective ground plane, distance from a projected point to the
-    // horizon is proportional to 1 / view depth. This is therefore a LINEAR
-    // screen-space fade: 1 at the origin, 0 at the actual infinite horizon.
-    // No finite world-space fog distance defines where the fade should end.
+    // Keep an origin-to-horizon reference grid when there is no model yet.
     crate::renderer::ReferenceFade::opacity(depth, origin_depth)
+}
+
+struct ModelGridFade {
+    center: DVec2,
+    half_extent: DVec2,
+}
+
+impl ModelGridFade {
+    fn new((lo, hi): (DVec3, DVec3)) -> Option<Self> {
+        let half_extent = (hi - lo) * 0.5;
+        let longest = half_extent.max_element();
+        if !longest.is_finite() || longest <= 0. {
+            return None;
+        }
+        // A model with zero width (for example, a single edge) still needs a
+        // usable ground grid in that direction.
+        let xy = half_extent.truncate();
+        let usable = |half| {
+            if half <= longest * 1e-6 {
+                longest
+            } else {
+                half
+            }
+        };
+        Some(Self {
+            center: lo.truncate() + xy,
+            half_extent: DVec2::new(usable(xy.x), usable(xy.y)),
+        })
+    }
+
+    fn opacity(&self, point: DVec3) -> f32 {
+        let distance = ((point.truncate() - self.center) / self.half_extent).abs();
+        (2. - distance.max_element()).clamp(0., 1.) as f32
+    }
+
+    fn cuts(&self, axis: usize, a: DVec3, b: DVec3) -> [f64; 4] {
+        // Split the segment exactly where its fade stops being constant, so
+        // interpolating on the GPU leaves the whole inner box fully visible.
+        let fixed = ((a[axis] - self.center[axis]) / self.half_extent[axis]).abs();
+        let varying = 1 - axis;
+        let radius = fixed.max(1.) * self.half_extent[varying];
+        let lo = a[varying];
+        let hi = b[varying];
+        [
+            lo,
+            (self.center[varying] - radius).clamp(lo, hi),
+            (self.center[varying] + radius).clamp(lo, hi),
+            hi,
+        ]
+    }
 }
 
 pub(super) fn visible_lines(
     camera: &Camera,
     display: &benchup_core::DisplaySettings,
     size: DVec2,
+    model_bounds: Option<(DVec3, DVec3)>,
 ) -> Vec<GridLine> {
     if !size.is_finite() || size.min_element() <= 0. {
         return Vec::new();
@@ -74,37 +122,43 @@ pub(super) fn visible_lines(
     let slope = (camera.fov * 0.5).tan() * (size.x / size.y).max(1.);
     let infinite = display.grid_infinite;
     let half_length = display.grid_max_length.clamp(0.000001, 1e6) * 0.5;
-    let far = if infinite {
-        origin_depth / MIN_OPACITY as f64
+    let fade = model_bounds.and_then(ModelGridFade::new);
+    let depth = |p: DVec3| (p - eye).dot(forward);
+    let horizon_fade = infinite && fade.is_none();
+    let horizon_cutoff = origin_depth / MIN_OPACITY as f64;
+    let (lo, hi) = if let Some(fade) = &fade {
+        let outer = fade.half_extent * 2.;
+        let lo = fade.center - outer;
+        let hi = fade.center + outer;
+        if infinite {
+            (lo, hi)
+        } else {
+            (
+                lo.max(DVec2::splat(-half_length)),
+                hi.min(DVec2::splat(half_length)),
+            )
+        }
+    } else if infinite {
+        let radius = horizon_cutoff * (1. + 2. * slope) + camera.distance * (1. + slope);
+        (eye.truncate() - radius, eye.truncate() + radius)
     } else {
-        // A conservative camera-space bound, never a camera-dependent world edge.
+        (DVec2::splat(-half_length), DVec2::splat(half_length))
+    };
+    if !lo.cmplt(hi).all() {
+        return Vec::new();
+    }
+    let mut polygon: Vec<_> = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]
+        .map(|p| p.extend(0.))
+        .to_vec();
+    let far = if horizon_fade {
+        horizon_cutoff
+    } else if fade.is_some() {
+        let depth = polygon.iter().map(|&p| depth(p)).fold(0., f64::max);
+        // Leave a nonempty depth band when the camera faces the plane head-on.
+        depth + (depth * 1e-9).max(1e-6)
+    } else {
         eye.length() + half_length * 2_f64.sqrt() + 1.
     };
-    let radius = if infinite {
-        far * (1. + 2. * slope) + camera.distance * (1. + slope)
-    } else {
-        half_length
-    };
-    let center = if infinite {
-        eye.truncate()
-    } else {
-        DVec2::ZERO
-    };
-    let fog = |depth| {
-        if infinite {
-            distance_opacity(depth, origin_depth)
-        } else {
-            1.
-        }
-    };
-    let mut polygon: Vec<_> = [
-        DVec2::new(-1., -1.),
-        DVec2::new(1., -1.),
-        DVec2::new(1., 1.),
-        DVec2::new(-1., 1.),
-    ]
-    .map(|p| (center + p * radius).extend(0.))
-    .to_vec();
     let matrix = camera.matrix(size);
     // Clip the plane itself, including the horizon and the near plane, before
     // enumerating lattice indices. No target-centered rectangle is drawn.
@@ -117,7 +171,6 @@ pub(super) fn visible_lines(
     ] {
         polygon = clip_polygon(&polygon, |p| plane.dot(matrix * p.extend(1.)));
     }
-    let depth = |p: DVec3| (p - eye).dot(forward);
     polygon = clip_polygon(&polygon, |p| far - depth(p));
     if polygon.len() < 3 {
         return Vec::new();
@@ -152,15 +205,20 @@ pub(super) fn visible_lines(
         .max(0.005);
     let visible_depth = polygon.iter().map(|&p| depth(p)).fold(near, f64::max);
     while near < far {
-        // Both factors decrease with depth, so all subsequent bands are invisible.
-        if opacity(separation(near, last_step)) * fog(near) < MIN_OPACITY {
+        let horizon_opacity = if horizon_fade {
+            distance_opacity(near, origin_depth)
+        } else {
+            1.
+        };
+        // The density and empty-scene horizon fade decrease with depth.
+        if opacity(separation(near, last_step)) * horizon_opacity < MIN_OPACITY {
             break;
         }
         // Short depth bands keep screen-space alpha interpolation consistent
         // when a segment is clipped by a side of the viewport.
         let mut end = (near * 1.05).min(far);
         // Anchor the opaque end exactly, including when a band straddles it.
-        if near < origin_depth && end > origin_depth {
+        if horizon_fade && near < origin_depth && end > origin_depth {
             end = origin_depth;
         }
         let band = clip_polygon(&clip_polygon(&polygon, |p| depth(p) - near), |p| {
@@ -207,25 +265,48 @@ pub(super) fn visible_lines(
                         if count != 2 {
                             continue;
                         }
-                        let a = intersections[0];
-                        let b = intersections[1];
-                        let alpha =
-                            [a, b].map(|p| opacity(separation(depth(p), step)) * fog(depth(p)));
-                        // At most one alpha quantization step: invisible even before
-                        // accounting for the palette's already subtle contrast.
-                        if alpha.iter().all(|&a| a < MIN_OPACITY) {
-                            continue;
-                        }
-                        if let Some((a, b)) = view.segment(a, b) {
-                            if a.distance_squared(b) >= 0.01 {
-                                result.push(GridLine {
-                                    points: [a, b],
-                                    opacity: alpha,
-                                    major,
-                                    #[cfg(test)]
-                                    level,
-                                });
+                        let add_segment = |a, b, result: &mut Vec<GridLine>| {
+                            let alpha = [a, b].map(|p| {
+                                let depth = depth(p);
+                                let fade = if let Some(fade) = &fade {
+                                    fade.opacity(p)
+                                } else if horizon_fade {
+                                    distance_opacity(depth, origin_depth)
+                                } else {
+                                    1.
+                                };
+                                opacity(separation(depth, step)) * fade
+                            });
+                            if alpha.iter().all(|&a| a < MIN_OPACITY) {
+                                return;
                             }
+                            if let Some((a, b)) = view.segment(a, b) {
+                                if a.distance_squared(b) >= 0.01 {
+                                    result.push(GridLine {
+                                        points: [a, b],
+                                        opacity: alpha,
+                                        major,
+                                        #[cfg(test)]
+                                        level,
+                                    });
+                                }
+                            }
+                        };
+                        if let Some(fade) = &fade {
+                            let varying = 1 - axis;
+                            let [mut a, mut b] = intersections;
+                            if a[varying] > b[varying] {
+                                std::mem::swap(&mut a, &mut b);
+                            }
+                            for cut in fade.cuts(axis, a, b).windows(2) {
+                                if cut[0] < cut[1] {
+                                    a[varying] = cut[0];
+                                    b[varying] = cut[1];
+                                    add_segment(a, b, &mut result);
+                                }
+                            }
+                        } else {
+                            add_segment(intersections[0], intersections[1], &mut result);
                         }
                     }
                 }

@@ -25,16 +25,57 @@ impl BenchUpApp {
             .collect()
     }
 
-    pub(super) fn grain_direction_inspector(&mut self, ui: &mut egui::Ui) {
+    #[allow(dead_code, reason = "Retained for reuse outside Properties")]
+    pub(super) fn grain_direction_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        size: Option<sidebar::PartSize>,
+    ) {
         let parts = self.grain_parts();
-        if parts.is_empty() {
-            return;
-        }
+        let editable = self.shared_edit_allowed(ui.ctx()) && !parts.is_empty();
         let assigned = parts
             .iter()
             .any(|part| self.doc.model.objects[part].grain_axis().is_some());
-        let editable = self.shared_edit_allowed(ui.ctx());
-        ui.text_label(RichText::new(Tool::GrainDirection.label()).strong());
+        let current = size
+            .and_then(|_| self.selected.first())
+            .and_then(|id| self.doc.model.objects[id].world_grain_axis());
+        if parts.is_empty() && size.is_none() {
+            return;
+        }
+        ui.text_strong(tr!("design.grain"));
+        if let Some(size) = size {
+            let mut direction = None;
+            ui.add_enabled_ui(editable, |ui| {
+                crate::theme::segment_group(ui, |ui| {
+                    let button_width =
+                        (ui.available_width() - ui.spacing().item_spacing.x).max(0.) * 0.5;
+                    for (i, label) in [
+                        (0, tr!("design.grain_along_length")),
+                        (1, tr!("design.grain_across")),
+                    ] {
+                        let axis = size.basis.col(size.order[i]);
+                        let active = current.is_some_and(|grain| grain.dot(axis).abs() > 1. - 1e-8);
+                        if ui
+                            .add_sized(
+                                [button_width, ui.spacing().interact_size.y],
+                                egui::Button::new(label).selected(active).wrap(),
+                            )
+                            .clicked()
+                            && !active
+                        {
+                            direction = Some(axis);
+                        }
+                    }
+                });
+            });
+            if let Some(direction) = direction {
+                if self.edit_grain(parts.clone(), Some(direction), ui.ctx())
+                    && self.grain_anchor.is_some()
+                {
+                    self.stop_drawing();
+                }
+            }
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(

@@ -278,12 +278,13 @@ fn outliner_row_edges_reorder_objects_and_shift_selection_uses_the_visible_order
 fn outliner_empty_space_accepts_a_root_drop_without_a_button() {
     let mut h = Harness::new();
     let child = object(&mut h, "Child", false, DVec3::ZERO);
-    object(&mut h, "Parent", false, DVec3::Y * 2.);
+    let parent = object(&mut h, "Parent", false, DVec3::Y * 2.);
+    let edge = *h.app.doc.model.objects[&parent].entities.first().unwrap();
     drop_on(&mut h, "Child", "Parent");
     let output = begin_drag(&mut h, "Child");
     let parent_pos = outliner_position(&h, &output, "Parent · Editing");
     assert!(!has_label(&output, "Move to Model"));
-    let last = outliner_position(&h, &output, "Geometry (1)");
+    let last = outliner_position(&h, &output, &format!("#{edge}"));
     let target = Pos2::new(parent_pos.x, last.y + 28.);
     h.frame(
         vec![egui::Event::PointerMoved(target)],

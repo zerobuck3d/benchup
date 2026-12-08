@@ -138,6 +138,7 @@ pub struct ModelSnapshot {
     evaluated_source: Option<(u64, Option<u64>)>,
     assigned_stock: bool,
     bounds: Option<(DVec3, DVec3)>,
+    visible_bounds: Option<Option<(DVec3, DVec3)>>,
 }
 
 pub(crate) struct GroupMarker {
@@ -176,6 +177,10 @@ impl ModelSnapshot {
 
     pub(crate) fn bounds(&self) -> Option<(DVec3, DVec3)> { self.bounds }
 
+    pub(crate) fn visible_bounds(&mut self) -> Option<(DVec3, DVec3)> {
+        *self.visible_bounds.get_or_insert_with(|| self.model.as_deref().and_then(Model::bounds))
+    }
+
     fn set_model(&mut self, model: Arc<Model>) {
         // Include hidden geometry: display preferences can reveal it without
         // changing this snapshot, and its faces must remain inside the slab.
@@ -187,6 +192,7 @@ impl ModelSnapshot {
         self.assigned_stock = !model.stock_materials.is_empty() || model.objects.values().any(|object| {
             object.stock_material_id.is_some() || object.stock_material.is_some()
         });
+        self.visible_bounds = None;
         self.model = Some(model);
         self.revision = self.revision.wrapping_add(1);
     }

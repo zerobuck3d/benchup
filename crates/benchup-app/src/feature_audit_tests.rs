@@ -36,6 +36,7 @@ pub(super) fn render_cases() -> Vec<RenderCase> {
                 "group_names" => "group_names",
                 "axes" => "axes",
                 "grid" => "grid",
+                "grid_fade_beyond_model" => "grid_fade_beyond_model",
                 "grid_auto_size" => "grid_auto_size",
                 "grid_infinite" => "grid_infinite",
                 "guides" => "guides",
@@ -190,7 +191,8 @@ pub(super) fn render_workspace(name: &str) -> BenchUpApp {
             app.doc.camera.target = DVec3::new(0.275, 0.05, 0.02);
             app.doc.camera.distance = 1.2;
         }
-        "grid_auto_size" | "grid_spacing" | "grid_infinite" | "grid_max_length" => {
+        "grid_auto_size" | "grid_spacing" | "grid_infinite" | "grid_max_length"
+        | "grid_fade_beyond_model" => {
             app.doc.display.grid = true;
             app.doc.display.grid_spacing = 0.25;
             if case.key == "grid_spacing" {
@@ -198,9 +200,11 @@ pub(super) fn render_workspace(name: &str) -> BenchUpApp {
             }
             if case.key == "grid_max_length" {
                 app.doc.display.grid_infinite = false;
+                app.doc.display.grid_fade_beyond_model = false;
             }
             if case.key == "grid_infinite" {
                 app.doc.display.grid_max_length = 8.;
+                app.doc.display.grid_fade_beyond_model = false;
             }
         }
         "group_emphasis" => assert!(app.doc.model.enter_object(first)),

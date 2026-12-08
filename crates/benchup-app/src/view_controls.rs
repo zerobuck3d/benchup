@@ -47,10 +47,7 @@ impl BenchUpApp {
                     )
                     .clicked()
                 {
-                    self.doc.camera.fit(
-                        self.doc.model.bounds(),
-                        dv(self.viewport.size().max(Vec2::splat(1.))),
-                    );
+                    self.fit_viewport_bounds(self.doc.model.bounds());
                 }
                 ui.add_enabled_ui(!self.selected.is_empty(), |ui| {
                     if ui
@@ -73,10 +70,7 @@ impl BenchUpApp {
                     .clicked()
                 {
                     self.doc.camera = Camera::default();
-                    self.doc.camera.fit(
-                        self.doc.model.bounds(),
-                        dv(self.viewport.size().max(Vec2::splat(1.))),
-                    );
+                    self.fit_viewport_bounds(self.doc.model.bounds());
                 }
             });
         });

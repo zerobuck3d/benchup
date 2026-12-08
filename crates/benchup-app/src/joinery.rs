@@ -385,7 +385,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
         tr!("joinery.depth_width", ["X", "Y", "Z"][depth], ["X", "Y", "Z"][width], axis_prefix = axis_prefix);
     inspector_field(ui, "joint_orientation", tr!("joinery.orientation"), |ui| {
         ui.add_enabled_ui(!supported.is_empty(), |ui| {
-            egui::ComboBox::from_id_salt("joint_orientation")
+            crate::theme::select_box("joint_orientation")
                 .selected_text(if supported.is_empty() { tr!("joinery.no_supported_orientation").to_owned() } else { label(selected) })
                 .show_ui(ui, |ui| {
                     for pair in supported { ui.selectable_value(&mut selected, *pair, label(*pair)); }
@@ -484,7 +484,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
         settings.clearance = mm / 1000.;
     }
     inspector_field(ui, "joint_trim_board", tr!("joinery.trim_excess"), |ui| {
-        egui::ComboBox::from_id_salt("joint_trim_board").selected_text(settings.trim.label())
+        crate::theme::select_box("joint_trim_board").selected_text(settings.trim.label())
             .show_ui(ui, |ui| {
                 for choice in [TrimBoard::None, TrimBoard::First, TrimBoard::Second] {
                     ui.selectable_value(&mut settings.trim, choice, choice.label());
@@ -495,7 +495,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
     if settings.trim != TrimBoard::None {
         inspector_field(ui, "joint_trim_axis", tr!("joinery.trim_direction"), |ui| {
             let label = |axis: Option<usize>| axis.map_or(tr!("joinery.automatic_longest_axis"), |axis| [tr!("joinery.board_x"), tr!("joinery.board_y"), tr!("joinery.board_z")][axis]);
-            egui::ComboBox::from_id_salt("joint_trim_axis").selected_text(label(settings.trim_axis))
+            crate::theme::select_box("joint_trim_axis").selected_text(label(settings.trim_axis))
                 .show_ui(ui, |ui| {
                     for choice in [None, Some(0), Some(1), Some(2)] {
                         ui.selectable_value(&mut settings.trim_axis, choice, label(choice));
@@ -503,7 +503,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
                 }).response.on_hover_text(tr!("joinery.direction_in_the_selected_board_s_local_axes"))
         });
         inspector_field(ui, "joint_trim_keep_end", tr!("joinery.keep_end"), |ui| {
-            egui::ComboBox::from_id_salt("joint_trim_keep_end").selected_text(settings.keep_end.label())
+            crate::theme::select_box("joint_trim_keep_end").selected_text(settings.keep_end.label())
                 .show_ui(ui, |ui| {
                     for choice in [KeepEnd::Lower, KeepEnd::Upper] {
                         ui.selectable_value(&mut settings.keep_end, choice, choice.label());
