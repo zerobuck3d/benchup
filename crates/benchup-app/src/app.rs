@@ -534,6 +534,7 @@ pub struct BenchUpApp {
     view_transition: Option<viewports::ViewTransition>,
     display_menu_open: bool,
     display_menu_tab: sidebar::DisplayMenuTab,
+    tags_menu_open: bool,
     inspector: bool,
     inspector_width: f32,
     left_inspector_width: f32,
@@ -551,6 +552,7 @@ pub struct BenchUpApp {
     component_filter: String,
     new_tag_name: String,
     tag_rename: Option<(u64, String)>,
+    tag_color_edit: Option<u64>,
     help: bool,
     settings_open: bool,
     material_removal: Option<benchup_core::MaterialId>,
@@ -744,6 +746,7 @@ impl BenchUpApp {
             view_transition: None,
             display_menu_open: false,
             display_menu_tab: Default::default(),
+            tags_menu_open: false,
             inspector: true,
             inspector_width: 300.,
             left_inspector_width: 300.,
@@ -761,6 +764,7 @@ impl BenchUpApp {
             component_filter: String::new(),
             new_tag_name: String::new(),
             tag_rename: None,
+            tag_color_edit: None,
             help: false,
             settings_open: false,
             material_removal: None,
@@ -7568,6 +7572,7 @@ impl BenchUpApp {
                                     self.snapping_menu(ui);
                                     self.paint_menu(ui);
                                     self.display_menu(ui);
+                                    self.tags_menu(ui);
                                     ui.separator();
                                     self.walk_button(ui);
                                     self.toolbar_precision(ui);

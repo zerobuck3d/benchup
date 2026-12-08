@@ -848,13 +848,12 @@ impl BenchUpApp {
                 InspectorSection::Outliner => self.outliner_contents(ui, fill_height.is_some()),
                 InspectorSection::EntityInfo => self.entity_info_contents(ui),
                 InspectorSection::Components => self.components_contents(ui),
-                InspectorSection::Tags => self.tags_contents(ui),
                 InspectorSection::Units => self.units_contents(ui),
                 InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                 InspectorSection::Materials => self.materials_contents(ui),
                 InspectorSection::History => self.history_contents(ui),
                 InspectorSection::Router => self.router_contents(ui),
-                InspectorSection::Fasteners | InspectorSection::Display | InspectorSection::View | InspectorSection::Appearance => {}
+                InspectorSection::Fasteners | InspectorSection::Display | InspectorSection::View | InspectorSection::Appearance | InspectorSection::Tags => {}
             },
         );
         if !floating
@@ -1008,10 +1007,10 @@ mod tests {
         // Full panels are 200, 100, and 200 points tall, plus a 10-point gap.
         layout.heights[Outliner.index()] = 210.;
         layout.heights[Components.index()] = 110.;
-        layout.heights[Tags.index()] = 210.;
-        let sections = [Outliner, Components, Tags];
+        layout.heights[Materials.index()] = 210.;
+        let sections = [Outliner, Components, Materials];
 
-        // The dragged slot stays in place while moving through Tags' top half.
+        // The dragged slot stays in place while moving through Materials' top half.
         for pointer_y in [225., 320., 419.9] {
             assert_eq!(
                 layout.insertion_index(&sections, Components, pointer_y, 10.),
@@ -1024,7 +1023,7 @@ mod tests {
 
         // After swapping down, hold the new position until the pointer crosses
         // the now-hovered section's midpoint in the opposite direction.
-        let preview = [Outliner, Tags, Components];
+        let preview = [Outliner, Materials, Components];
         for pointer_y in [420., 400., 310.] {
             assert_eq!(
                 layout.insertion_index(&preview, Components, pointer_y, 10.),
@@ -1032,7 +1031,7 @@ mod tests {
             );
         }
         assert_eq!(layout.insertion_index(&preview, Components, 309.9, 10.), 1);
-        let preview = [Components, Outliner, Tags];
+        let preview = [Components, Outliner, Materials];
         assert_eq!(layout.insertion_index(&preview, Components, 99.9, 10.), 0);
         assert_eq!(layout.insertion_index(&preview, Components, 209.9, 10.), 0);
         assert_eq!(layout.insertion_index(&preview, Components, 210., 10.), 1);
@@ -1044,8 +1043,8 @@ mod tests {
 
         let mut layout = InspectorLayout::default();
         layout.heights[Outliner.index()] = 210.;
-        layout.heights[Tags.index()] = 110.;
-        let sections = [Outliner, Tags];
+        layout.heights[Materials.index()] = 110.;
+        let sections = [Outliner, Materials];
         for (pointer_y, index) in [(99.9, 0), (100., 1), (259.9, 1), (260., 2)] {
             assert_eq!(
                 layout.insertion_index(&sections, Components, pointer_y, 10.),
@@ -1176,16 +1175,16 @@ mod tests {
     fn nested_splits_accept_moves_from_other_areas_and_preserve_the_rest() {
         let mut layout = DockLayout::stack(&InspectorSection::ALL);
         layout.dock(InspectorSection::Components, 0, Side::Right, 0);
-        layout.dock(InspectorSection::Tags, 0, Side::Bottom, 0);
+        layout.dock(InspectorSection::Materials, 0, Side::Bottom, 0);
         assert_complete(&layout);
         let mut right = layout.stack_mut(1).unwrap().clone();
         layout.dock(InspectorSection::Components, 3, Side::Left, 0);
         assert_complete(&layout);
         assert!(layout.stack_mut(1).is_none());
-        layout.dock(InspectorSection::Tags, 5, Side::Center, 0);
+        layout.dock(InspectorSection::Materials, 5, Side::Center, 0);
         assert_complete(&layout);
         assert!(
-            matches!(layout.stack_mut(5), Some(DockLayout::Stack { sections, .. }) if sections.as_slice() == [InspectorSection::Tags, InspectorSection::Components])
+            matches!(layout.stack_mut(5), Some(DockLayout::Stack { sections, .. }) if sections.as_slice() == [InspectorSection::Materials, InspectorSection::Components])
         );
         // Splitting the only section out of its own area, or missing a target,
         // must leave the layout untouched.
@@ -1235,24 +1234,16 @@ mod tests {
             }),
         };
         let restored = InspectorLayout::restore(Some(&saved), None, &InspectorSection::ALL);
-        right_order = vec![InspectorSection::Tags, InspectorSection::Components];
+        right_order = vec![InspectorSection::Components];
         right_order.extend(InspectorSection::ALL.into_iter().filter(|s| {
-            ![
-                InspectorSection::Tags,
-                InspectorSection::Components,
-                InspectorSection::Outliner,
-            ]
-            .contains(s)
+            !matches!(s, InspectorSection::Components | InspectorSection::Outliner)
+        }));
+        assert_eq!(restored.dock, Some(DockLayout::Stack {
+            id: 7,
+            sections: right_order.clone(),
         }));
         right_order.push(InspectorSection::Outliner);
         assert_eq!(restored.order().as_slice(), right_order.as_slice());
-        let DockLayout::Split { ratio, first, .. } = restored.dock.unwrap() else {
-            panic!()
-        };
-        assert_eq!(ratio, 0.3);
-        assert!(
-            matches!(*first, DockLayout::Stack { id: 4, sections } if sections.as_slice() == [InspectorSection::Tags])
-        );
     }
 
     #[test]
@@ -1265,7 +1256,7 @@ mod tests {
             },
             DockLayout::Stack {
                 id: 0,
-                sections: vec![InspectorSection::Tags; 2],
+                sections: vec![InspectorSection::Materials; 2],
             },
             DockLayout::Stack {
                 id: u64::MAX,
@@ -1709,7 +1700,7 @@ mod tests {
                 set_section_open(&ctx, section.id(), section == InspectorSection::EntityInfo);
             }
             let mut dock = DockLayout::stack(&app.inspector_order);
-            dock.dock(InspectorSection::Tags, 0, parent_side, 0);
+            dock.dock(InspectorSection::Materials, 0, parent_side, 0);
             dock.dock(InspectorSection::Components, 0, merge_side, 0);
             app.inspector_layout = InspectorLayout::right_only(&app.inspector_order);
             app.inspector_layout.dock = Some(dock.clone());
@@ -1765,55 +1756,6 @@ mod tests {
     }
 
     #[test]
-    fn tags_render_in_sidebar_and_disclosure_saves_without_model_edits() {
-        let ctx = egui::Context::default();
-        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.);
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        app.doc.model.add_tag("Sample").unwrap();
-        let model = app.doc.model.clone();
-        for section in InspectorSection::ALL {
-            set_section_open(&ctx, section.id(), section == InspectorSection::Tags);
-        }
-        ui_frame(&ctx, &mut app, vec![]);
-        let (output, _) = ui_frame(&ctx, &mut app, vec![]);
-        let header = header_position(&output, "Tags");
-        assert!(header_position(&output, "Sample").y > header.y);
-        let order = app.inspector_order;
-        for pressed in [true, false] {
-            ui_frame(
-                &ctx,
-                &mut app,
-                vec![
-                    egui::Event::PointerMoved(header),
-                    egui::Event::PointerButton {
-                        pos: header,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-        }
-        let mut storage = Storage::default();
-        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
-        assert!(storage.flushes > 0);
-        assert!(!app.project.modified);
-        assert_eq!(app.doc.model, model);
-        let restored_ctx = egui::Context::default();
-        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
-        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
-        assert_eq!(restored.inspector_order, order);
-        assert_eq!(restored.inspector_layout.dock, app.inspector_layout.dock);
-        ui_frame(&restored_ctx, &mut restored, vec![]);
-        let (output, _) = ui_frame(&restored_ctx, &mut restored, vec![]);
-        header_position(&output, "Tags");
-        let _ = restored_ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            ui.push_id("different_docked_or_floating_scope", |ui| {
-                assert_eq!(restored_header_open(ui, "tags", true), Some(false));
-            });
-        });
-    }
-    #[test]
     fn docking_ratios_and_disclosures_save_immediately_without_model_edits() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -1823,7 +1765,7 @@ mod tests {
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         let dock = app.inspector_layout.dock.as_mut().unwrap();
         dock.dock(InspectorSection::Components, 0, Side::Right, 0);
-        dock.dock(InspectorSection::Tags, 0, Side::Bottom, 0);
+        dock.dock(InspectorSection::Materials, 0, Side::Bottom, 0);
         if let DockLayout::Split { ratio, .. } = dock {
             *ratio = 0.35;
         }

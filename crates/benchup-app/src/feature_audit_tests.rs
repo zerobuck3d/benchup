@@ -727,35 +727,50 @@ fn viewport_display_menu_precedes_paint_and_uses_the_grain_quick_control() {
 
 #[test]
 fn tag_ui_add_rename_cancel_delete_and_undo_preserve_geometry() {
-    let mut h = options_workspace();
+    let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+    h.open_viewport_display_menu();
+    let display = accessible_control_position(&mut h, tr!("sidebar.display"));
+    let tags = accessible_control_position(&mut h, tr!("sidebar.tags"));
+    assert!(tags.x < display.x && (tags.y - display.y).abs() < 4.);
+    h.click(tags);
+    assert!(h.app.tags_menu_open);
+    assert!(!h.app.display_menu_open);
+
     h.app.new_tag_name = "Structure".into();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(sidebar_position(&h, &output, "Add"));
+    h.click(menu_text_position(&output, tr!("tag_menu.add_tag")));
     assert_eq!(h.app.doc.model.tags.len(), 1);
     let tag = *h.app.doc.model.tags.keys().next().unwrap();
-    h.app
-        .doc
-        .model
-        .assign_tag(&BTreeSet::from([edge]), Some(tag))
-        .unwrap();
-    h.app.tag_rename = Some((tag, "Renamed".into()));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(sidebar_position(&h, &output, "✓"));
+    h.app.selected = BTreeSet::from([edge]);
+    let assign = accessible_control_position(&mut h, &tr!("tag_menu.assign", "Structure"));
+    h.click(assign);
+    assert_eq!(h.app.doc.model.entity_tags[&edge], tag);
+
+    let rename = accessible_control_position(&mut h, &tr!("tag_menu.rename", "Structure"));
+    h.click(rename);
+    assert_eq!(h.app.tag_rename, Some((tag, "Structure".into())));
+    h.app.tag_rename.as_mut().unwrap().1 = "Renamed".into();
+    let save = accessible_control_position(&mut h, tr!("tag_menu.save_name"));
+    h.click(save);
     assert_eq!(h.app.doc.model.tags[&tag].name, "Renamed");
+
     h.app.tag_rename = Some((tag, "Cancelled".into()));
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(sidebar_position(&h, &output, "×"));
+    let cancel = accessible_control_position(&mut h, tr!("tag_menu.cancel_renaming"));
+    h.click(cancel);
     assert_eq!(h.app.doc.model.tags[&tag].name, "Renamed");
     assert!(h.app.tag_rename.is_none());
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(sidebar_position(&h, &output, "×"));
+
+    let delete = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Renamed"));
+    h.click(delete);
     assert!(h.app.doc.model.tags.is_empty());
     assert!(h.app.doc.model.entity_tags.is_empty());
     assert!(h.app.doc.model.edges.contains_key(&edge));
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model.tags[&tag].name, "Renamed");
     assert_eq!(h.app.doc.model.entity_tags[&edge], tag);
+    h.open_viewport_display_menu();
+    assert!(!h.app.tags_menu_open);
 }
 
 fn boolean_menu_choice(tool: Tool, count: usize, volume: f64) {

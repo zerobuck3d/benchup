@@ -16,7 +16,7 @@ Right-click a tool or blank space in the toolbar and choose **Add separator** to
 
 Components lists each component definition currently used in the model, including nested components, with its instance count. Search by name, choose **Place instance**, and click in the viewport to place a linked copy. Escape cancels placement. **Make Component…** creates one from the selection.
 
-Tags supports adding, renaming, coloring, assigning, hiding, and deleting tags. Select entities and choose a tag from the assignment dropdown; **Untagged** clears the assignment. A group's or component's tag visibility applies to its descendants. Deleting a tag keeps its geometry. Tag edits support undo and redo.
+Open **Tags** next to **Display** in the viewport toolbar. Enter a name and choose **Add tag** to create one. Use the color swatch to change its color and the eye to toggle its visibility. Select geometry and tick **Assign** on the tag's row to apply it. Untick the box to clear that tag from the selection. The pencil renames a tag, and the trash icon deletes the tag while keeping its geometry. A group's or component's tag visibility applies to its descendants. Tag edits support undo and redo. The menu remembers whether it was open and where you scrolled.
 
 Open **Display** in the viewport toolbar. **Style** contains face previews and edge settings. **Camera** contains projection, field of view, and framing controls. **Environment** contains background, shadow, and fog settings. The menu remembers its open state, selected tab, expanded sections, and each tab’s scroll position. **Reset display** is available at the bottom of the menu. **Grain** is available in the viewport’s quick controls.
 

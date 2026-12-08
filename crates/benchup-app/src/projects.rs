@@ -252,6 +252,7 @@ impl BenchUpApp {
         self.object_rename = None;
         self.new_tag_name.clear();
         self.tag_rename = None;
+        self.tag_color_edit = None;
         self.help = false;
         self.about = false;
         self.entity_cache = renderer::EntityCache::default();

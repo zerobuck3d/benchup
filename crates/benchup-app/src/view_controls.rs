@@ -104,6 +104,9 @@ impl BenchUpApp {
             self.display_menu_open,
         );
         let mut open = self.display_menu_open ^ response.clicked();
+        if response.clicked() && open {
+            self.tags_menu_open = false;
+        }
         viewport_settings_popup(
             ui,
             &response,
@@ -113,6 +116,31 @@ impl BenchUpApp {
             |ui, width, max_height| self.display_menu_contents(ui, width, max_height),
         );
         self.display_menu_open = open;
+    }
+
+    pub(in crate::app) fn tags_menu(&mut self, ui: &mut egui::Ui) {
+        let response =
+            viewport_settings_button(ui, tr!("sidebar.tags"), "tags", self.tags_menu_open);
+        let mut open = self.tags_menu_open ^ response.clicked();
+        if response.clicked() && open {
+            self.display_menu_open = false;
+        }
+        viewport_settings_popup(
+            ui,
+            &response,
+            &mut open,
+            400.,
+            VIEWPORT_MENU_HEIGHT_FRACTION,
+            |ui, width, max_height| {
+                ui.set_width(width);
+                self.tags_contents(ui, max_height);
+            },
+        );
+        self.tags_menu_open = open;
+        if !open {
+            self.tag_rename = None;
+            self.tag_color_edit = None;
+        }
     }
 
     fn display_menu_contents(&mut self, ui: &mut egui::Ui, width: f32, max_height: f32) {

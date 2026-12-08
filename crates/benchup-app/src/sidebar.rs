@@ -93,6 +93,7 @@ pub(super) struct InspectorPreferences {
     display: Option<DisplaySettings>,
     display_menu_open: bool,
     display_menu_tab: DisplayMenuTab,
+    tags_menu_open: bool,
     camera: Option<CameraPreferences>,
     screenshot: crate::screenshots::Settings,
     recent_projects: Vec<projects::RecentProject>,
@@ -135,6 +136,7 @@ impl Default for InspectorPreferences {
             account_menu_open: false,
             display_menu_open: false,
             display_menu_tab: DisplayMenuTab::default(),
+            tags_menu_open: false,
             general: Default::default(),
             visible: true,
             width: 300.,
@@ -1206,6 +1208,7 @@ impl BenchUpApp {
         self.account.menu_open = preferences.account_menu_open;
         self.display_menu_open = preferences.display_menu_open;
         self.display_menu_tab = preferences.display_menu_tab;
+        self.tags_menu_open = preferences.tags_menu_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
         self.main_section = if preferences.main_section.enabled() {
@@ -1401,6 +1404,7 @@ impl BenchUpApp {
             account_menu_open: self.account.menu_open,
             display_menu_open: self.display_menu_open,
             display_menu_tab: self.display_menu_tab,
+            tags_menu_open: self.tags_menu_open,
             general: self.general_settings.clone(),
             visible: self.inspector,
             width: self.inspector_width,
@@ -1558,7 +1562,6 @@ pub(super) fn restore_order(
         InspectorSection::Outliner,
         InspectorSection::EntityInfo,
         InspectorSection::Components,
-        InspectorSection::Tags,
         InspectorSection::Units,
         InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
@@ -3769,7 +3772,7 @@ mod preference_tests {
         eframe::set_value(
             &mut storage,
             ORDER_PREFERENCE_KEY,
-            &[InspectorSection::Tags; 5],
+            &[InspectorSection::Components; 5],
         );
         assert_eq!(restore_order(Some(&storage)), InspectorSection::ALL);
         eframe::set_value(
@@ -4936,7 +4939,6 @@ mod preference_tests {
     fn estimator_appends_to_previously_complete_orders() {
         let previous = vec![
             InspectorSection::Units,
-            InspectorSection::Tags,
             InspectorSection::Components,
             InspectorSection::EntityInfo,
             InspectorSection::Outliner,
@@ -4964,7 +4966,6 @@ mod preference_tests {
             InspectorSection::Components,
         ];
         let expected = [
-            InspectorSection::Tags,
             InspectorSection::Outliner,
             InspectorSection::EntityInfo,
             InspectorSection::Components,
@@ -5311,7 +5312,6 @@ mod preference_tests {
         assert_eq!(
             restore_order(Some(&storage)),
             [
-                InspectorSection::Tags,
                 InspectorSection::Outliner,
                 InspectorSection::EntityInfo,
                 InspectorSection::Components,
@@ -5466,6 +5466,33 @@ mod preference_tests {
     }
 
     #[test]
+    fn tags_menu_saves_open_state_and_scroll_without_model_edits() {
+        let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.tags_menu_open);
+
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let tag = app.doc.model.add_tag("Original project").unwrap();
+        app.doc.model.tags.get_mut(&tag).unwrap().visible = false;
+        app.tags_menu_open = true;
+        remember_scroll(&ctx, "toolbar_tags/results", egui::vec2(0., 45.));
+        let mut storage = SavedPreferences::default();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+
+        let restored_ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert!(restored.tags_menu_open);
+        assert!(restored.doc.model.tags.is_empty());
+        assert_eq!(
+            restored.current_inspector_preferences(&restored_ctx).scroll_positions["toolbar_tags/results"],
+            [0., 45.],
+        );
+    }
+
+    #[test]
     fn display_menu_restores_camera_preferences_without_copying_another_models_framing() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -5555,8 +5582,8 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 9;
-    const LEGACY: [Self; 4] = [Self::Fasteners, Self::Display, Self::View, Self::Appearance];
+    pub(super) const COUNT: usize = 8;
+    const LEGACY: [Self; 5] = [Self::Fasteners, Self::Display, Self::View, Self::Appearance, Self::Tags];
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
@@ -5579,7 +5606,7 @@ impl InspectorSection {
 
     fn visible(self, show_router: bool) -> bool {
         match self {
-            Self::History | Self::TimeCostEstimates | Self::Fasteners | Self::Display | Self::View | Self::Appearance => false,
+            Self::History | Self::TimeCostEstimates | Self::Fasteners | Self::Display | Self::View | Self::Appearance | Self::Tags => false,
             Self::Router => show_router,
             _ => true,
         }

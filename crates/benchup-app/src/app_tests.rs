@@ -539,11 +539,11 @@ impl Harness {
         // control access and cached row positions do not depend on defaults.
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
-        let order = [Outliner, EntityInfo, Units, Components, Tags, View,
+        let order = [Outliner, EntityInfo, Units, Components, View,
             TimeCostEstimates, Materials, History, Router];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
-        for key in ["outliner", "entity_info", "units", "components", "tags",
+        for key in ["outliner", "entity_info", "units", "components",
             "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
         }
@@ -6621,6 +6621,86 @@ fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
     h.app.doc.model.validate().unwrap();
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
+fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
+    fn popup_height(output: &egui::FullOutput, label: &str) -> f32 {
+        let anchor = menu_text_position(output, label);
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(10)
+                        && rect.rect.contains(anchor) =>
+                {
+                    Some(rect.rect.height())
+                }
+                _ => None,
+            })
+            .min_by(f32::total_cmp)
+            .expect("popup frame")
+    }
+
+    let mut h = Harness::new();
+    h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
+    h.size.y = 400.;
+    h.app.display_menu_open = true;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let short_display = popup_height(&output, "Style");
+    assert!(short_display <= h.size.y * 0.66 + 1.);
+
+    h.size.y = 900.;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let tall_display = popup_height(&output, "Style");
+    assert!(tall_display > short_display);
+    assert!(tall_display < h.size.y * 0.66);
+
+    h.click(menu_text_position(&output, "Camera"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let camera_height = popup_height(&output, "Camera");
+    assert!(camera_height < tall_display);
+
+    sidebar::set_section_open(&h.ctx, "display_environment", false);
+    h.click(menu_text_position(&output, "Environment"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(popup_height(&output, "Environment") < camera_height);
+    h.click(menu_text_position(&output, "Style"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!((popup_height(&output, "Style") - tall_display).abs() <= 2.);
+
+    h.app.display_menu_open = false;
+    h.app.tags_menu_open = true;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let empty_tags = popup_height(&output, "Add tag");
+    h.app.doc.model.add_tag("Sample").unwrap();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let single_tag = popup_height(&output, "Add tag");
+    assert!(single_tag < 220., "A single tag should fit in a compact menu");
+    let color = accessible_control_position(&mut h, "Color: Sample");
+    h.click(color);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let color_editor = popup_height(&output, "Add tag");
+    assert!(color_editor > single_tag + 100.);
+    assert!(color_editor <= h.size.y * 0.66 + 1.);
+    let close = accessible_control_position(&mut h, "Close color editor");
+    h.click(close);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!((popup_height(&output, "Add tag") - single_tag).abs() <= 2.);
+
+    for index in 0..40 {
+        h.app.doc.model.add_tag(&format!("Tag {index}")).unwrap();
+    }
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let full_tags = popup_height(&output, "Add tag");
+    assert!(empty_tags < full_tags);
+    assert!((full_tags - h.size.y * 0.66).abs() <= 2.);
 }
 
 #[test]
