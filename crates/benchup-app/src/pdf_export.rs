@@ -1,5 +1,6 @@
 //! Show feedback immediately and generate PDF reports off the UI thread.
 use super::*;
+use crate::cutting_plan::CutReport;
 use crate::project_files::{self, Pending, PdfViewer};
 #[cfg(target_arch = "wasm32")]
 use crate::project_files::Outcome;

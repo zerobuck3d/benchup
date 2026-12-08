@@ -6350,11 +6350,7 @@ impl BenchUpApp {
                         if line.major { colors.major } else { colors.minor });
                 }
             }
-            for axis in [Axis::X, Axis::Y, Axis::Z].into_iter().filter(|_| display.axes) {
-                let v = axis.vector() * renderer::ReferenceFade::new(camera).axis_length();
-                references.axis_line(camera, -v, DVec3::ZERO, 0.85, self.axis_color(axis).gamma_multiply(0.35));
-                references.axis_line(camera, DVec3::ZERO, v, 1.1, self.axis_color(axis).gamma_multiply(0.8));
-            }
+            references.world_axes(camera, display);
             if self.general_settings.volume.visible {
                 self.general_settings.volume.paint(&mut references);
             }
@@ -6432,26 +6428,7 @@ impl BenchUpApp {
                     mesh.background_grid_line(line.points, line.opacity, line.major, color);
                 }
             }
-            for axis in [Axis::X, Axis::Y, Axis::Z]
-                .into_iter()
-                .filter(|_| display.axes)
-            {
-                let v = axis.vector() * renderer::ReferenceFade::new(camera).axis_length();
-                mesh.axis_line(
-                    camera,
-                    -v,
-                    DVec3::ZERO,
-                    0.85,
-                    self.axis_color(axis).gamma_multiply(0.35),
-                );
-                mesh.axis_line(
-                    camera,
-                    DVec3::ZERO,
-                    v,
-                    1.1,
-                    self.axis_color(axis).gamma_multiply(0.8),
-                );
-            }
+            mesh.world_axes(camera, display);
             #[cfg(not(target_arch = "wasm32"))]
             drop(grid_profile);
             #[cfg(not(target_arch = "wasm32"))]

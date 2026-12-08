@@ -1,6 +1,7 @@
 use benchup_core::tr;
 use super::*;
 use crate::cutting_layout::Strategy;
+use crate::cutting_plan::CutReport;
 use crate::project_files::{self, Outcome};
 use std::{path::PathBuf, sync::mpsc::TryRecvError};
 
