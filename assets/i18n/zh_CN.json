@@ -315,7 +315,6 @@
   "app.screenshot": "截图",
   "app.select_a_group_or_component_to_edit_its": "选择组或组件，以编辑其材质、打磨和涂装。",
   "app.select_an_entity_to_see_its_details": "选择图元以查看其详细信息。",
-  "app.select_geometry_to_edit_appearance": "选择几何体以编辑其外观。",
   "app.select_or_click_an_edge_or_face_first": "请先选择或单击边线或面",
   "app.selected": "已选择 {selection}",
   "app.selection_dimensions": {

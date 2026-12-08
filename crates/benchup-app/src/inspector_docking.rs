@@ -853,9 +853,8 @@ impl BenchUpApp {
                 InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                 InspectorSection::Materials => self.materials_contents(ui),
                 InspectorSection::History => self.history_contents(ui),
-                InspectorSection::Appearance => self.appearance_contents(ui),
                 InspectorSection::Router => self.router_contents(ui),
-                InspectorSection::Fasteners | InspectorSection::Display | InspectorSection::View => {}
+                InspectorSection::Fasteners | InspectorSection::Display | InspectorSection::View | InspectorSection::Appearance => {}
             },
         );
         if !floating
@@ -1202,7 +1201,7 @@ mod tests {
         let Some(DockLayout::Stack { sections, .. }) = layout.dock else {
             panic!("expected the default right sidebar stack");
         };
-        assert!(sections.starts_with(&[InspectorSection::EntityInfo, InspectorSection::Appearance]));
+        assert!(sections.starts_with(&[InspectorSection::EntityInfo]));
     }
 
     #[test]

@@ -4512,36 +4512,6 @@ impl BenchUpApp {
         }
     }
 
-    fn appearance_contents(&mut self, ui: &mut egui::Ui) {
-        if self.selected.is_empty()
-            || self.tool == Tool::Image
-            || self.selected_reference_image().is_some()
-        {
-            ui.text_weak(tr!("app.select_geometry_to_edit_appearance"));
-            return;
-        }
-        self.paint_color_controls(ui, false);
-        ui.add_space(8.);
-        if ui
-            .add_enabled(
-                !self.doc.model.selection_locked(&self.selected),
-                egui::Button::new(tr!("app.clear_color")).min_size(egui::vec2(
-                    ui.available_width(),
-                    ui.spacing().interact_size.y,
-                )),
-            )
-            .on_hover_text(tr!("app.remove_color_from_the_selected_items_and_all"))
-            .clicked()
-        {
-            let before = self.doc.model.clone();
-            match self.doc.model.clear_colors(&self.selected) {
-                Ok(()) => self.finish_edit(tr!("app.clear_color_2"), before, ui.ctx()),
-                Err(message) => self.say(ui.ctx(), message),
-            }
-        }
-        ui.text_label(self.paint_instructions());
-    }
-
     fn property(ui: &mut egui::Ui, label: &str, value: &str) {
         Self::property_row(ui, label, value);
         ui.add_space(3.);

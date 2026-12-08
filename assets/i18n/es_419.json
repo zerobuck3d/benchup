@@ -315,7 +315,6 @@
   "app.screenshot": "Captura de pantalla",
   "app.select_a_group_or_component_to_edit_its": "Selecciona un grupo o componente para editar su material, lijado y acabado.",
   "app.select_an_entity_to_see_its_details": "Selecciona una entidad para ver sus detalles.",
-  "app.select_geometry_to_edit_appearance": "Selecciona la geometría para editar su apariencia.",
   "app.select_or_click_an_edge_or_face_first": "Selecciona o haz clic primero en una arista o cara",
   "app.selected": "Seleccionado: {selection}",
   "app.selection_dimensions": {

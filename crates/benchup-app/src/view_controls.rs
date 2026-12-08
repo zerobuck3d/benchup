@@ -508,17 +508,18 @@ impl BenchUpApp {
                     .inner_margin(egui::Margin::symmetric(padding, 6))
                     .show(ui, |ui| {
                         ui.text_label(tr!("view_controls.paint_by"));
-                        let button_width =
-                            (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-                        ui.horizontal(|ui| {
+                        crate::theme::segment_group(ui, |ui| {
+                            let button_width =
+                                (ui.available_width() - ui.spacing().item_spacing.x).max(0.) / 2.;
                             for (target, label) in
                                 [(PaintTarget::Face, tr!("view_controls.face")), (PaintTarget::Group, tr!("view_controls.group"))]
                             {
                                 if ui
                                     .add_sized(
-                                        [button_width, 30.],
+                                        [button_width, ui.spacing().interact_size.y],
                                         egui::Button::new(label)
-                                            .selected(self.paint_target == target),
+                                            .selected(self.paint_target == target)
+                                            .wrap(),
                                     )
                                     .clicked()
                                 {
@@ -530,16 +531,22 @@ impl BenchUpApp {
                         ui.add_space(4.);
                         ui.separator();
                         ui.add_space(4.);
-                        self.paint_color_controls(ui, true);
+                        self.paint_color_controls(ui);
+                        if !self.selected.is_empty()
+                            && self.tool != Tool::Image
+                            && self.selected_reference_image().is_none()
+                        {
+                            self.clear_selection_color_button(ui);
+                        }
                     });
             });
     }
 
-    pub(in crate::app) fn paint_color_controls(&mut self, ui: &mut egui::Ui, activate_paint: bool) {
+    fn paint_color_controls(&mut self, ui: &mut egui::Ui) {
         crate::inspector_table::inspector_field(ui, "paint_color", tr!("view_controls.choose_color"), |ui| {
             ui.spacing_mut().interact_size.x = ui.available_width();
             let response = ui.color_edit_button_srgb(&mut self.paint_color);
-            if response.changed() && activate_paint {
+            if response.changed() {
                 self.set_tool(Tool::Paint);
             }
             response
@@ -598,11 +605,30 @@ impl BenchUpApp {
                     .clicked()
                 {
                     self.paint_color = color;
-                    if activate_paint {
-                        self.set_tool(Tool::Paint);
-                    }
+                    self.set_tool(Tool::Paint);
                 }
             });
+        }
+    }
+
+    fn clear_selection_color_button(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.);
+        if ui
+            .add_enabled(
+                !self.doc.model.selection_locked(&self.selected),
+                egui::Button::new(tr!("app.clear_color")).min_size(egui::vec2(
+                    ui.available_width(),
+                    ui.spacing().interact_size.y,
+                )),
+            )
+            .on_hover_text(tr!("app.remove_color_from_the_selected_items_and_all"))
+            .clicked()
+        {
+            let before = self.doc.model.clone();
+            match self.doc.model.clear_colors(&self.selected) {
+                Ok(()) => self.finish_edit(tr!("app.clear_color_2"), before, ui.ctx()),
+                Err(message) => self.say(ui.ctx(), message),
+            }
         }
     }
 

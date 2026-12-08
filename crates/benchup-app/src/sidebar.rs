@@ -1563,7 +1563,6 @@ pub(super) fn restore_order(
         InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
-        InspectorSection::Appearance,
         InspectorSection::Router,
     ] {
         if !order.contains(&section) {
@@ -1710,7 +1709,6 @@ mod preference_tests {
             app.reveal_router_section(&ctx);
             set_section_open(&ctx, "entity_info", properties_open);
             set_section_open(&ctx, "router", router_open);
-            set_section_open(&ctx, "entity_appearance", !router_open);
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
                 app.begin_inspector_layout(ui);
                 app.inspector_contents(ui, InspectorSide::Right);
@@ -1726,7 +1724,6 @@ mod preference_tests {
             let preferences = restored.current_inspector_preferences(&restored_ctx);
             assert_eq!(preferences.sections["entity_info"], properties_open);
             assert_eq!(preferences.sections["router"], router_open);
-            assert_eq!(preferences.sections["entity_appearance"], !router_open);
             assert_eq!(restored.tool, Tool::Router);
             assert!(!restored.project.modified);
         }
@@ -4953,7 +4950,6 @@ mod preference_tests {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
         ]);
     }
@@ -4976,7 +4972,6 @@ mod preference_tests {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
         ];
         let mut storage = SavedPreferences::default();
@@ -5078,7 +5073,6 @@ mod preference_tests {
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
         ]);
     }
@@ -5325,7 +5319,6 @@ mod preference_tests {
                 InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
-                InspectorSection::Appearance,
                 InspectorSection::Router,
             ]
         );
@@ -5353,7 +5346,6 @@ mod preference_tests {
         expected.extend([
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
             InspectorSection::Outliner,
         ]);
@@ -5563,8 +5555,8 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 10;
-    const LEGACY: [Self; 3] = [Self::Fasteners, Self::Display, Self::View];
+    pub(super) const COUNT: usize = 9;
+    const LEGACY: [Self; 4] = [Self::Fasteners, Self::Display, Self::View, Self::Appearance];
 
     pub(super) const ALL: [Self; Self::COUNT] = [
         Self::EntityInfo,
@@ -5587,7 +5579,7 @@ impl InspectorSection {
 
     fn visible(self, show_router: bool) -> bool {
         match self {
-            Self::History | Self::TimeCostEstimates | Self::Fasteners | Self::Display | Self::View => false,
+            Self::History | Self::TimeCostEstimates | Self::Fasteners | Self::Display | Self::View | Self::Appearance => false,
             Self::Router => show_router,
             _ => true,
         }

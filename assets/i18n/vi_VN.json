@@ -315,7 +315,6 @@
   "app.screenshot": "Ảnh chụp màn hình",
   "app.select_a_group_or_component_to_edit_its": "Chọn một nhóm hoặc thành phần để chỉnh sửa vật liệu, chà nhám và hoàn thiện.",
   "app.select_an_entity_to_see_its_details": "Chọn một thực thể để xem thông tin chi tiết về nó.",
-  "app.select_geometry_to_edit_appearance": "Chọn đối tượng hình học để chỉnh sửa diện mạo.",
   "app.select_or_click_an_edge_or_face_first": "Chọn hoặc nhấp vào một cạnh hoặc bề mặt trước",
   "app.selected": "{selection} đã chọn",
   "app.selection_dimensions": {

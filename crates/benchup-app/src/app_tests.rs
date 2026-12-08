@@ -540,7 +540,7 @@ impl Harness {
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
         let order = [Outliner, EntityInfo, Units, Components, Tags, View,
-            TimeCostEstimates, Materials, History, Appearance, Router];
+            TimeCostEstimates, Materials, History, Router];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
         for key in ["outliner", "entity_info", "units", "components", "tags",

@@ -315,7 +315,6 @@
   "app.screenshot": "Capture d'écran",
   "app.select_a_group_or_component_to_edit_its": "Sélectionnez un groupe ou un composant pour modifier son matériau, son ponçage et sa finition.",
   "app.select_an_entity_to_see_its_details": "Sélectionnez une entité pour voir ses détails.",
-  "app.select_geometry_to_edit_appearance": "Sélectionnez la géométrie dont vous souhaitez modifier l’apparence.",
   "app.select_or_click_an_edge_or_face_first": "Sélectionnez ou cliquez d'abord sur une arête ou une face",
   "app.selected": "{selection} sélectionné(s)",
   "app.selection_dimensions": {

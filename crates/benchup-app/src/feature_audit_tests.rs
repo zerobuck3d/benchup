@@ -989,18 +989,9 @@ color!(color_ground_picker, "ground_color");
 color!(color_horizon_picker, "horizon_color");
 
 #[test]
-fn appearance_is_visible_for_selection_and_icon_only_paint_menu_precedes_snapping() {
+fn icon_only_paint_menu_precedes_snapping() {
     let mut h = Harness::new();
-    h.app.inspector_layout = sidebar::InspectorLayout::right_only(&[
-        sidebar::InspectorSection::EntityInfo, sidebar::InspectorSection::Appearance,
-    ]);
-    sidebar::set_section_open(&h.ctx, "entity_info", false);
-    sidebar::set_section_open(&h.ctx, "entity_appearance", true);
-    let face = modeling_rectangle(&mut h);
-    h.app.selected.insert(face);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert_ne!(h.app.tool, Tool::Paint);
-    sidebar_position(&h, &output, "Appearance");
     let color = accessible_control_position(&mut h, "Color");
     let snapping = accessible_control_position(&mut h, "Snapping");
     assert!(color.x < snapping.x);
@@ -1020,24 +1011,21 @@ fn appearance_is_visible_for_selection_and_icon_only_paint_menu_precedes_snappin
 }
 
 #[test]
-fn appearance_color_changes_without_activating_paint() {
+fn paint_menu_clears_the_selection_color_without_activating_paint() {
     let mut h = Harness::new();
-    h.app.inspector_layout = sidebar::InspectorLayout::right_only(&[
-        sidebar::InspectorSection::EntityInfo, sidebar::InspectorSection::Appearance,
-    ]);
-    sidebar::set_section_open(&h.ctx, "entity_info", false);
-    sidebar::set_section_open(&h.ctx, "entity_appearance", true);
     let face = modeling_rectangle(&mut h);
+    h.app.doc.model.face_colors.insert(face, [95, 143, 177]);
+    h.app.set_tool(Tool::Select);
     h.app.selected.insert(face);
-    let tool = h.app.tool;
-    assert_ne!(tool, Tool::Paint);
+    let menu = accessible_control_position(&mut h, "Color");
+    h.click(menu);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let below = sidebar_position(&h, &output, "Choose color").y + 10.;
-    let color = [95, 143, 177];
-    h.click(color_button_position(&h, &output, color, below));
-    assert_eq!(h.app.paint_color, color);
-    assert_eq!(h.app.tool, tool);
-    assert!(!h.app.project.modified);
+    h.click(menu_text_position(&output, "Clear Color"));
+    assert!(h.app.doc.model.face_colors.is_empty());
+    assert_eq!(h.app.tool, Tool::Select);
+    assert_eq!(h.app.doc.history.undo_label(), Some("Clear color"));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model.face_colors[&face], [95, 143, 177]);
 }
 
 #[test]

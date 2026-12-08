@@ -4,7 +4,7 @@
 
 The Model inspector has independent, collapsible sections. Outliner starts expanded on the left. Properties is the first section on the right and starts expanded. The other sections start collapsed. Click any section title or its chevron to expand or collapse it, including when the section is alone in its area. Each area scrolls independently when its sections exceed its height. The current section's header stays at the top until the next section pushes it away. You can still collapse or drag a section by its pinned header.
 
-Appearance and Router are independent inspector sections. Select geometry and expand Appearance to choose a paint color or clear the selection’s color.
+Use the paint menu in the viewport toolbar to choose a paint color. Select geometry and choose **Clear Color** from the same menu to remove its paint.
 
 Router provides edge profiles. Select an edge to reveal it. For a grouped edge, open its group before selecting it. It starts collapsed with None selected. Click a profile to apply it immediately, or choose None to remove routing. Hovering profile cards does not change the model or viewport. Profile choices, dimensions, and expanded/collapsed state are remembered. Model-specific routing stays with the project's edges. Selecting a routed edge highlights its original path and two original endpoints while keeping the machined surface visible; generated profile edges do not add selection handles. Open lines drawn on a solid face can be routed directly; they do not need to enclose a filled face. Surface profiles are centered on the line and use width and depth (or the bevel angle), while existing corner profiles keep their side-edge behavior.
 
