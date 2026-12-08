@@ -1,13 +1,14 @@
 use benchup_core::tr;
 use crate::natural_text::TextUi as _;
 use crate::{
-    cutting_plan::CutReport,
     icons,
     modal::{Modal, primary_button},
     renderer, storage,
     theme::*,
 };
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+#[cfg(test)]
+use crate::cutting_plan::CutReport;
 #[cfg(test)]
 use benchup_core::History;
 #[cfg(test)]
@@ -3252,39 +3253,6 @@ impl BenchUpApp {
         });
         app_menu::show_section(ui, tr!("app.tools"), |ui| {
             ui.visuals_mut().override_text_color = Some(colors.ink);
-            if ui.add_enabled(self.selected_fastener_pair(ctx).is_some(), Self::menu_item_button(ui, tr!("app.wood_joinery"), Some("connections/wood_joinery"))).menu_activated() {
-                self.context_action(ctx, context_menu::ContextAction::WoodJoinery);
-                ui.close();
-            }
-            let glue_enabled = !self.project.blocked()
-                && self.history_preview.is_none()
-                && self.selected.len() >= 2;
-            if ui.add_enabled(glue_enabled, Self::menu_item_button(ui, tr!("wood_glue.automatic"), Some("wood_glue")))
-                .on_hover_text(tr!("wood_glue.automatic_hint"))
-                .menu_activated() {
-                self.glue_selection(ctx);
-                ui.close();
-            }
-            ui.separator();
-            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.generate_time_cost_estimates"), Some("export_pdf")))
-                .on_hover_text(tr!("app.export_time_and_cost_estimates_as_pdf"))
-                .menu_activated() {
-                self.export_time_estimates(ctx);
-                ui.close();
-            }
-            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.print_workshop_labels"), Some("export_pdf")))
-                .on_hover_text(tr!("app.create_a_printable_label_for_each_piece_in"))
-                .menu_activated() {
-                self.prepare_cut_report(CutReport::WorkshopLabels);
-                ui.close();
-            }
-            if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.prepare_cutting_plan"), Some("dimension")))
-                .on_hover_text(tr!("app.summarize_matching_parts_and_export_finished_cutting_dimensions"))
-                .menu_activated() {
-                self.prepare_cut_report(CutReport::CuttingPlan);
-                ui.close();
-            }
-            ui.separator();
             if ui.add_enabled(!self.project.blocked(), Self::menu_item_button(ui, tr!("app.screenshot"), Some("screenshot"))).menu_activated() {
                 self.screenshot.open = true;
                 ui.close();

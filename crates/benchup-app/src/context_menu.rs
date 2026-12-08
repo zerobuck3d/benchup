@@ -6,6 +6,7 @@ use super::*;
 pub(super) enum ContextAction {
     Rename,
     AutomaticFasteners,
+    #[allow(dead_code, reason = "Retained after removing its Tools menu entry")]
     WoodJoinery,
     EditText,
     EditObject,

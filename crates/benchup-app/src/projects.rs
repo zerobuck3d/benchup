@@ -397,6 +397,7 @@ impl BenchUpApp {
         !self.selected.is_empty() && self.project.cutting_plan_selection_preference.unwrap_or(true)
     }
 
+    #[allow(dead_code, reason = "Retained after removing its Tools menu entry")]
     pub(super) fn prepare_cut_report(&mut self, report: CutReport) {
         if self.project.blocked() {
             return;

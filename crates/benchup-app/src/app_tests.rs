@@ -3470,7 +3470,28 @@ fn dropdown_position(output: &egui::FullOutput, includes: impl Fn(Pos2) -> bool)
         .expect("Missing vector dropdown indicator")
 }
 
-fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+fn accessible_control_position(h: &mut Harness, label: &str) -> Pos2 {
+    h.ctx.enable_accesskit();
+    let mut nodes = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        if let Some(update) = output.platform_output.accesskit_update {
+            nodes.extend(update.nodes);
+        }
+    }
+    let bounds = nodes
+        .values()
+        .find(|node| node.label() == Some(label))
+        .unwrap_or_else(|| panic!("Missing accessible control: {label}"))
+        .bounds()
+        .unwrap();
+    Pos2::new(
+        ((bounds.x0 + bounds.x1) * 0.5) as f32,
+        ((bounds.y0 + bounds.y1) * 0.5) as f32,
+    )
+}
+
+fn find_text_position(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
     fn locate(shape: &egui::Shape, label: &str) -> Option<Pos2> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text == label => {
@@ -3484,7 +3505,10 @@ fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
         .shapes
         .iter()
         .find_map(|shape| locate(&shape.shape, label))
-        .unwrap_or_else(|| panic!("Missing UI text: {label}"))
+}
+
+fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+    find_text_position(output, label).unwrap_or_else(|| panic!("Missing UI text: {label}"))
 }
 
 fn menu_text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
@@ -6609,7 +6633,7 @@ fn view_sidebar_buttons_set_projection_without_resizing() {
 }
 
 #[test]
-fn tools_menu_opens_cutting_plan_in_its_section() {
+fn tools_menu_shows_only_screenshot() {
     let mut h = Harness::new();
     let output = h.open_main_menu();
     let edit = menu_text_position(&output, "Edit");
@@ -6618,16 +6642,16 @@ fn tools_menu_opens_cutting_plan_in_its_section() {
     assert!(edit.y < tools.y && tools.y < help.y);
     h.click(tools);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Prepare cutting plan…"));
-    assert_eq!(h.app.main_section, MainSection::CutList);
-    assert!(!h.app.cut_report_selection());
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "Woodworking cutting plan");
-    text_position(&output, tr!("projects.generate_pdf"));
-    assert!(!h.app.project.blocked());
-    assert!(h.app.project.pending.is_none());
-    assert!(!h.app.project.modified);
-    assert!(h.app.doc.history.undo_label().is_none());
+    menu_text_position(&output, tr!("app.screenshot"));
+    for label in [
+        tr!("app.wood_joinery"),
+        tr!("wood_glue.automatic"),
+        tr!("app.generate_time_cost_estimates"),
+        tr!("app.print_workshop_labels"),
+        tr!("app.prepare_cutting_plan"),
+    ] {
+        assert!(find_text_position(&output, label).is_none(), "Unexpected menu entry: {label}");
+    }
 }
 
 #[test]
@@ -6635,8 +6659,7 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
     let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     h.app.selected.insert(edge);
-    let output = h.open_main_menu_section("Tools");
-    h.click(text_position(&output, "Print Workshop Labels…"));
+    h.app.prepare_cut_report(CutReport::WorkshopLabels);
     assert_eq!(h.app.project.workshop_labels_selection, Some(true));
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -7664,14 +7687,10 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
     assert_eq!(h.app.doc.history.position(), initial + 3);
     h.app.set_tool(Tool::Select);
     h.app.selected = BTreeSet::from([a, b]);
-    let apply_automatic = |h: &mut Harness| {
-        let output = h.open_main_menu_section(tr!("app.tools"));
-        h.click(menu_text_position(&output, tr!("wood_glue.automatic")));
-    };
-    apply_automatic(&mut h);
+    h.app.glue_selection(&h.ctx);
     assert_eq!(h.app.tool, Tool::Select);
     assert!((h.app.doc.model.wood_glue_area() - 1.0).abs() < 1e-9);
-    apply_automatic(&mut h);
+    h.app.glue_selection(&h.ctx);
     assert_eq!(h.app.doc.history.position(), initial + 4);
     // Clicking a face with automatic partial coverage also toggles it off,
     // even when the pointer is outside the coated contact patch.
