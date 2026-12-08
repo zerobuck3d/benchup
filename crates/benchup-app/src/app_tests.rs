@@ -539,18 +539,29 @@ impl Harness {
         // control access and cached row positions do not depend on defaults.
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
-        let order = [Outliner, EntityInfo, Units, Components, Tags, Display, View,
+        let order = [Outliner, EntityInfo, Units, Components, Tags, View,
             TimeCostEstimates, Materials, History, Appearance, Router];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
         for key in ["outliner", "entity_info", "units", "components", "tags",
-            "display", "view", "time_cost_estimates", "materials", "history"] {
+            "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
         }
         harness.frame(vec![], egui::Modifiers::NONE);
         harness.frame(vec![], egui::Modifiers::NONE);
         harness
     }
+
+    fn open_viewport_display_menu(&mut self) -> egui::FullOutput {
+        if !self.app.display_menu_open {
+            let button = accessible_control_position(self, "Display");
+            self.click(button);
+        }
+        let output = self.frame(vec![], egui::Modifiers::NONE);
+        assert!(self.app.display_menu_open);
+        output
+    }
+
     fn frame(
         &mut self,
         mut events: Vec<egui::Event>,
@@ -6353,7 +6364,7 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     // Make all sections accessible in the viewport without scrolling.
     h.size.y = 2600.;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    for title in ["Components", "Tags", "Display"] {
+    for title in ["Components", "Materials"] {
         text_position(&output, title);
     }
     h.click(text_position(&output, "Properties"));
@@ -6366,14 +6377,14 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     assert!(!h.app.doc.display.axes);
     assert!(h.app.project.modified);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let display_y = text_position(&output, "Display").y;
+    let materials_y = text_position(&output, "Materials").y;
     h.click(text_position(&output, "Components"));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
     // The next section moves up when Components is collapsed.
-    assert!(text_position(&output, "Display").y < display_y - 30.);
+    assert!(text_position(&output, "Materials").y < materials_y - 30.);
     h.click(text_position(&output, "Components"));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
@@ -6409,7 +6420,7 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
     text_position(&output, "No components yet");
 
     let from = text_position(&output, "Components");
-    let mut to = text_position(&output, "Display") + egui::vec2(0., 8.);
+    let mut to = text_position(&output, "Materials") + egui::vec2(0., 8.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
@@ -6419,15 +6430,10 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
         [
             InspectorSection::Outliner,
             InspectorSection::EntityInfo,
-            InspectorSection::Units,
-            InspectorSection::Tags,
-            InspectorSection::Components,
-            InspectorSection::Display,
-            InspectorSection::View,
             InspectorSection::TimeCostEstimates,
+            InspectorSection::Components,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
         ]
     );
@@ -6452,10 +6458,15 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Materials"));
+    for _ in 0..30 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    let output = h.frame(vec![], egui::Modifiers::NONE);
     let from = text_position(&output, "Components");
     let body_offset = text_position(&output, "No components yet") - from;
-    let neighbor_start = text_position(&output, "Tags").y;
-    let mut to = text_position(&output, "Display") + egui::vec2(0., 8.);
+    let neighbor_start = text_position(&output, "Materials").y;
+    let mut to = text_position(&output, "Materials") + egui::vec2(0., 30.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     let viewport = h.app.viewport;
     let order = h.app.inspector_order;
@@ -6464,17 +6475,17 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(text_position(&output, "Components").distance(to) < 1.);
     assert!((text_position(&output, "No components yet") - to - body_offset).length() < 1.);
-    let neighbor_first = text_position(&output, "Tags").y;
+    let neighbor_first = text_position(&output, "Materials").y;
     for _ in 0..8 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_middle = text_position(&output, "Tags").y;
+    let neighbor_middle = text_position(&output, "Materials").y;
     for _ in 0..25 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_end = text_position(&output, "Tags").y;
+    let neighbor_end = text_position(&output, "Materials").y;
     assert!(neighbor_first < neighbor_start - 1.);
     assert!((neighbor_middle - neighbor_first).abs() < 0.01);
     assert!((neighbor_end - neighbor_first).abs() < 0.01);
@@ -6490,7 +6501,7 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let dropped = text_position(&output, "Components");
     assert!(dropping.distance(dropped) < 0.01);
-    assert!(dropped.y > text_position(&output, "Tags").y);
+    assert!(dropped.y > text_position(&output, "Materials").y);
     assert!((dropped.x - from.x).abs() < 1.);
     assert!(!h.app.project.modified);
 }
@@ -6560,7 +6571,7 @@ fn inspector_toggle_slides_both_sidebars_and_restores_their_widths() {
 }
 
 #[test]
-fn expanding_edge_style_keeps_the_inspector_width_stable() {
+fn expanding_edge_style_in_the_display_menu_keeps_the_viewport_width_stable() {
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
     h.size.y = 2600.;
@@ -6568,6 +6579,7 @@ fn expanding_edge_style_keeps_the_inspector_width_stable() {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let right = h.app.viewport.right();
+    h.open_viewport_display_menu();
     for _ in 0..2 {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(&output, "Edge style"));
@@ -6612,13 +6624,13 @@ fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
 }
 
 #[test]
-fn view_sidebar_buttons_set_projection_without_resizing() {
+fn display_menu_camera_buttons_set_projection_without_resizing() {
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
     h.size.y = 4000.;
     h.frame(vec![], egui::Modifiers::NONE);
     let width = h.app.viewport.right();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_viewport_display_menu();
     h.click(text_position(&output, "Camera"));
     for (label, projection) in [
         ("Parallel", benchup_core::Projection::Parallel),
@@ -6630,6 +6642,8 @@ fn view_sidebar_buttons_set_projection_without_resizing() {
     }
     assert!((h.app.viewport.right() - width).abs() < 0.1);
     assert!(h.app.project.modified);
+    h.key(Key::Escape);
+    assert!(!h.app.display_menu_open);
 }
 
 #[test]

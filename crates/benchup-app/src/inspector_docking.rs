@@ -436,7 +436,6 @@ impl InspectorLayout {
         order: &[InspectorSection; InspectorSection::COUNT],
     ) -> Self {
         let mut right = right.cloned().unwrap_or_else(|| DockLayout::stack(order));
-        right.remove(InspectorSection::Fasteners);
         let mut left = match left {
             Some(saved) => saved.clone(),
             None => {
@@ -446,7 +445,10 @@ impl InspectorLayout {
                 DockLayout::stack(&[InspectorSection::Outliner])
             }
         };
-        left.remove(InspectorSection::Fasteners);
+        for section in InspectorSection::LEGACY {
+            right.remove(section);
+            left.remove(section);
+        }
         let mut present = Vec::new();
         if !right.valid(0, &mut BTreeSet::new(), &mut present)
             || !left.valid(0, &mut BTreeSet::new(), &mut present)
@@ -847,15 +849,13 @@ impl BenchUpApp {
                 InspectorSection::EntityInfo => self.entity_info_contents(ui),
                 InspectorSection::Components => self.components_contents(ui),
                 InspectorSection::Tags => self.tags_contents(ui),
-                InspectorSection::Display => self.display_contents(ui),
-                InspectorSection::View => self.view_contents(ui),
                 InspectorSection::Units => self.units_contents(ui),
                 InspectorSection::TimeCostEstimates => self.time_estimates_contents(ui),
                 InspectorSection::Materials => self.materials_contents(ui),
                 InspectorSection::History => self.history_contents(ui),
                 InspectorSection::Appearance => self.appearance_contents(ui),
                 InspectorSection::Router => self.router_contents(ui),
-                InspectorSection::Fasteners => {}
+                InspectorSection::Fasteners | InspectorSection::Display | InspectorSection::View => {}
             },
         );
         if !floating

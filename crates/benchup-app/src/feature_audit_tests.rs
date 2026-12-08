@@ -297,17 +297,53 @@ fn options_workspace() -> Harness {
     for _ in 0..2 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
-    for title in ["Properties", "Edge style", "Shadows", "Fog", "Environment"] {
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(sidebar_position(&h, &output, "Properties"));
+    h
+}
+
+fn display_options_workspace(tab: sidebar::DisplayMenuTab) -> Harness {
+    use sidebar::DisplayMenuTab::*;
+
+    let mut h = options_workspace();
+    let output = h.open_viewport_display_menu();
+    let sections: &[&str] = match tab {
+        Style => &["Edge style"],
+        Camera => {
+            h.click(menu_text_position(&output, "Camera"));
+            &[]
+        }
+        Environment => {
+            h.click(menu_text_position(&output, "Environment"));
+            &["Shadows", "Fog"]
+        }
+    };
+    for title in sections {
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(sidebar_position(&h, &output, title));
-        h.time += 1.;
-        h.frame(vec![], egui::Modifiers::NONE);
+        h.click(menu_text_position(&output, title));
     }
     h
 }
 
 fn check_option(key: &str, label: &str) {
-    let mut h = options_workspace();
+    let view_option = matches!(
+        key,
+        "axes"
+            | "guides"
+            | "grid"
+            | "dimensions"
+            | "hidden_geometry"
+            | "hidden_objects"
+            | "x_ray"
+            | "color_by_tag"
+    );
+    let mut h = if view_option || key.starts_with("section_") {
+        options_workspace()
+    } else if matches!(key, "shadows" | "fog" | "sky" | "ground") {
+        display_options_workspace(sidebar::DisplayMenuTab::Environment)
+    } else {
+        display_options_workspace(sidebar::DisplayMenuTab::Style)
+    };
     if matches!(key, "sky" | "ground") {
         h.app.doc.display.environment_horizon = true;
     }
@@ -317,17 +353,6 @@ fn check_option(key: &str, label: &str) {
         .unwrap();
     for expected in [!before, before] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        let view_option = matches!(
-            key,
-            "axes"
-                | "guides"
-                | "grid"
-                | "dimensions"
-                | "hidden_geometry"
-                | "hidden_objects"
-                | "x_ray"
-                | "color_by_tag"
-        );
         let position = if view_option {
             let output = h.open_main_menu_section("View");
             menu_text_position(&output, label)
@@ -337,7 +362,7 @@ fn check_option(key: &str, label: &str) {
             let output = h.frame(vec![], egui::Modifiers::NONE);
             text_position(&output, label)
         } else {
-            sidebar_position(&h, &output, label)
+            menu_text_position(&output, label)
         };
         h.click(position);
         assert_eq!(
@@ -423,12 +448,12 @@ option!(option_ground, "ground", "Ground");
 
 #[test]
 fn environment_mode_changes_without_modifying_the_project() {
-    let mut h = options_workspace();
+    let mut h = display_options_workspace(sidebar::DisplayMenuTab::Environment);
     assert!(!h.app.doc.display.environment_horizon);
     let mut expected = h.app.doc.display.clone();
     for (label, horizon) in [("Sky and ground", true), ("Plain", false)] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(sidebar_position(&h, &output, label));
+        h.click(menu_text_position(&output, label));
         expected.environment_horizon = horizon;
         assert_eq!(h.app.doc.display, expected);
         assert!(!h.app.project.modified);
@@ -436,12 +461,12 @@ fn environment_mode_changes_without_modifying_the_project() {
 }
 
 fn check_face_style(style: benchup_core::FaceStyle) {
-    let mut h = options_workspace();
+    let mut h = display_options_workspace(sidebar::DisplayMenuTab::Style);
     if style == h.app.doc.display.face_style {
         h.app.doc.display.face_style = benchup_core::FaceStyle::Wireframe;
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(sidebar_position(&h, &output, style.label()));
+    h.click(menu_text_position(&output, style.label()));
     assert_eq!(h.app.doc.display.face_style, style);
     assert!(h.app.project.modified);
     let saved = Document::from_json(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
@@ -463,7 +488,7 @@ face_style!(style_materials, Materials);
 
 #[test]
 fn reset_display_restores_every_setting_and_preserves_geometry() {
-    let mut h = options_workspace();
+    let mut h = display_options_workspace(sidebar::DisplayMenuTab::Style);
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     let model = h.app.doc.model.clone();
     let mut json = serde_json::to_value(&h.app.doc.display).unwrap();
@@ -485,8 +510,13 @@ fn reset_display_restores_every_setting_and_preserves_geometry() {
     }
     h.app.doc.display = serde_json::from_value(json).unwrap();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(sidebar_position(&h, &output, "Reset display"));
-    assert_eq!(h.app.doc.display, benchup_core::DisplaySettings::default());
+    let expected = benchup_core::DisplaySettings {
+        tool_tooltips: h.app.doc.display.tool_tooltips,
+        units: h.app.doc.display.units,
+        ..Default::default()
+    };
+    h.click(menu_text_position(&output, "Reset display"));
+    assert_eq!(h.app.doc.display, expected);
     assert_eq!(h.app.doc.model, model);
     assert!(h.app.doc.model.edges.contains_key(&edge));
     assert!(h.app.project.modified);
@@ -660,25 +690,39 @@ fn all_keyboard_tool_shortcuts_select_the_expected_tool() {
     assert!(!h.app.help);
 }
 
-fn accessible_control_position(h: &mut Harness, label: &str) -> Pos2 {
-    h.ctx.enable_accesskit();
-    let mut nodes = std::collections::BTreeMap::new();
-    for _ in 0..2 {
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        if let Some(update) = output.platform_output.accesskit_update {
-            nodes.extend(update.nodes);
+#[test]
+fn viewport_display_menu_precedes_paint_and_uses_the_grain_quick_control() {
+    fn has_label(shape: &egui::Shape, label: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.job.text == label,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_label(shape, label)),
+            _ => false,
         }
     }
-    let bounds = nodes
-        .values()
-        .find(|node| node.label() == Some(label))
-        .unwrap_or_else(|| panic!("Missing accessible control: {label}"))
-        .bounds()
-        .unwrap();
-    Pos2::new(
-        ((bounds.x0 + bounds.x1) * 0.5) as f32,
-        ((bounds.y0 + bounds.y1) * 0.5) as f32,
-    )
+
+    let mut h = Harness::new();
+    let paint = accessible_control_position(&mut h, tr!("view_controls.color"));
+    let display = accessible_control_position(&mut h, tr!("sidebar.display"));
+    assert!(display.x < paint.x && (display.y - paint.y).abs() < 4.);
+
+    let output = h.open_viewport_display_menu();
+    menu_text_position(&output, tr!("sidebar.face_style"));
+    let camera = menu_text_position(&output, tr!("view_controls.camera"));
+    h.click(camera);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&output, tr!("view_controls.projection"));
+    assert!(!output.shapes.iter().any(|shape| has_label(&shape.shape, tr!("sidebar.face_style"))));
+    h.click(menu_text_position(&output, tr!("sidebar.environment")));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&output, tr!("sidebar.shadows"));
+    menu_text_position(&output, tr!("sidebar.reset_display"));
+    assert!(!output.shapes.iter().any(|shape| has_label(&shape.shape, tr!("grain_direction.show"))));
+    assert!(!h.app.project.modified);
+
+    h.click(paint);
+    assert!(!h.app.display_menu_open);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&output, tr!("view_controls.paint_by"));
 }
 
 #[test]
@@ -883,7 +927,7 @@ fn color_button_position(
 }
 
 fn edit_environment_color(key: &str) {
-    let mut h = options_workspace();
+    let mut h = display_options_workspace(sidebar::DisplayMenuTab::Environment);
     h.app.doc.display.environment_horizon = key != "background";
     let before = serde_json::to_value(&h.app.doc.display).unwrap()[key].clone();
     let actual =
@@ -898,6 +942,7 @@ fn edit_environment_color(key: &str) {
     h.click(color_button_position(&h, &output, rgb, 0.));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(egui::Popup::is_any_open(&h.ctx));
+    assert!(h.app.display_menu_open);
     fn red_channel(shape: &egui::Shape) -> Option<Pos2> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text.starts_with("R ") => {
@@ -919,6 +964,7 @@ fn edit_environment_color(key: &str) {
         egui::Modifiers::NONE,
     );
     h.pointer(changed, egui::PointerButton::Primary, false, false);
+    assert!(h.app.display_menu_open);
     assert_ne!(
         serde_json::to_value(&h.app.doc.display).unwrap()[key],
         before,

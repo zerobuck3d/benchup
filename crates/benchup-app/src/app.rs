@@ -532,6 +532,8 @@ pub struct BenchUpApp {
     viewport: Rect,
     touch_zoom: viewports::TouchZoom,
     view_transition: Option<viewports::ViewTransition>,
+    display_menu_open: bool,
+    display_menu_tab: sidebar::DisplayMenuTab,
     inspector: bool,
     inspector_width: f32,
     left_inspector_width: f32,
@@ -740,6 +742,8 @@ impl BenchUpApp {
             viewport: Rect::NOTHING,
             touch_zoom: Default::default(),
             view_transition: None,
+            display_menu_open: false,
+            display_menu_tab: Default::default(),
             inspector: true,
             inspector_width: 300.,
             left_inspector_width: 300.,
@@ -7593,6 +7597,7 @@ impl BenchUpApp {
                                     ui.separator();
                                     self.snapping_menu(ui);
                                     self.paint_menu(ui);
+                                    self.display_menu(ui);
                                     ui.separator();
                                     self.walk_button(ui);
                                     self.toolbar_precision(ui);

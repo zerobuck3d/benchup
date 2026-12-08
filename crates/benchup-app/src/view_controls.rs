@@ -1,82 +1,481 @@
-use benchup_core::tr;
 use super::*;
+use crate::inspector_table::{Column, InspectorTable, inspector_field};
+use benchup_core::{FaceStyle, tr};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::app) enum DisplayMenuTab {
+    #[default]
+    Style,
+    Camera,
+    Environment,
+}
+
+impl DisplayMenuTab {
+    const ALL: [Self; 3] = [Self::Style, Self::Camera, Self::Environment];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Style => tr!("view_controls.style"),
+            Self::Camera => tr!("view_controls.camera"),
+            Self::Environment => tr!("sidebar.environment"),
+        }
+    }
+
+    fn scroll_key(self) -> &'static str {
+        match self {
+            Self::Style => "viewport/display/style",
+            Self::Camera => "viewport/display/camera",
+            Self::Environment => "viewport/display/environment",
+        }
+    }
+}
+
+fn viewport_settings_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    icon: &'static str,
+    selected: bool,
+) -> egui::Response {
+    let colors = Palette::for_ui(ui);
+    let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
+        icons::line_icon(ui.painter(), args.rect.center(), icon, colors.muted);
+    });
+    ui.add(
+        egui::Button::new((icon, icons::dropdown_atom(colors.muted)))
+            .min_size(egui::vec2(0., 32.))
+            .selected(selected),
+    )
+    .accessible_name(label)
+    .on_hover_text(label)
+}
+
+const VIEWPORT_MENU_HEIGHT_FRACTION: f32 = 0.66;
+
+fn viewport_settings_popup(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    open: &mut bool,
+    preferred_width: f32,
+    height_fraction: f32,
+    body: impl FnOnce(&mut egui::Ui, f32, f32),
+) {
+    if !*open {
+        return;
+    }
+    let screen = ui.ctx().content_rect();
+    let width = (screen.width() - 36.).clamp(1., preferred_width);
+    let gap = 6.;
+    let frame = egui::Frame::popup(ui.style())
+        .inner_margin(10)
+        .corner_radius(10);
+    let available_height = screen.bottom() - response.rect.bottom() - gap - 4.;
+    let max_height = (available_height.min(screen.height() * height_fraction)
+        - frame.total_margin().sum().y)
+        .floor()
+        .max(0.);
+    // Keep the parent open when choosing from a nested combo box or color picker.
+    let ctx = ui.ctx();
+    let over_nested_popup = ctx
+        .pointer_interact_pos()
+        .and_then(|pos| ctx.layer_id_at(pos))
+        .is_some_and(|layer| egui::Popup::is_id_open(ctx, layer.id));
+    let close_behavior = if over_nested_popup {
+        egui::PopupCloseBehavior::IgnoreClicks
+    } else {
+        egui::PopupCloseBehavior::CloseOnClickOutside
+    };
+    egui::Popup::menu(response)
+        .open_bool(open)
+        .close_behavior(close_behavior)
+        .align(egui::RectAlign::BOTTOM_END)
+        .gap(gap)
+        .width(width + 20.)
+        .frame(frame)
+        .show(|ui| body(ui, width, max_height));
+}
 
 impl BenchUpApp {
-    pub(super) fn view_contents(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn display_menu(&mut self, ui: &mut egui::Ui) {
+        let response = viewport_settings_button(
+            ui,
+            tr!("sidebar.display"),
+            "display",
+            self.display_menu_open,
+        );
+        let mut open = self.display_menu_open ^ response.clicked();
+        viewport_settings_popup(
+            ui,
+            &response,
+            &mut open,
+            360.,
+            VIEWPORT_MENU_HEIGHT_FRACTION,
+            |ui, width, max_height| self.display_menu_contents(ui, width, max_height),
+        );
+        self.display_menu_open = open;
+    }
+
+    fn display_menu_contents(&mut self, ui: &mut egui::Ui, width: f32, max_height: f32) {
+        ui.set_width(width);
+        // egui starts the popup with its size from the preceding frame.
+        // Measure this tab against the window's height limit instead.
+        ui.set_max_height(max_height);
+        ui.spacing_mut().item_spacing.y = 6.;
+        let top = ui.cursor().top();
+        crate::theme::segment_group(ui, |ui| {
+            let count = DisplayMenuTab::ALL.len() as f32;
+            let width = ((ui.available_width() - ui.spacing().item_spacing.x * (count - 1.))
+                / count)
+                .floor()
+                .max(1.);
+            for tab in DisplayMenuTab::ALL {
+                if ui
+                    .add_sized(
+                        egui::vec2(width, 30.),
+                        egui::Button::new(tab.label())
+                            .selected(self.display_menu_tab == tab)
+                            .wrap(),
+                    )
+                    .clicked()
+                {
+                    self.display_menu_tab = tab;
+                }
+            }
+        });
+
+        let mut before = self.doc.display.clone();
+        let tab = self.display_menu_tab;
+        let key = tab.scroll_key();
+        let separator_height = 6.;
+        let reset_height = ui.spacing().interact_size.y.max(
+            ui.text_style_height(&egui::TextStyle::Button) + 2. * ui.spacing().button_padding.y,
+        );
+        let footer_height = separator_height + reset_height + 2. * ui.spacing().item_spacing.y;
+        let body_height = (max_height - (ui.cursor().top() - top) - footer_height).max(0.);
+        let scroll = restored_scroll_area(
+            ui,
+            key,
+            egui::ScrollArea::vertical()
+                .id_salt(key)
+                .max_height(body_height)
+                .min_scrolled_height(0.)
+                .auto_shrink([false, true]),
+        )
+        .show(ui, |ui| match tab {
+            DisplayMenuTab::Style => display_style(ui, &mut self.doc.display),
+            DisplayMenuTab::Camera => self.display_camera(ui),
+            DisplayMenuTab::Environment => display_environment(ui, &mut self.doc.display),
+        });
+        remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
+
+        ui.add(egui::Separator::default().spacing(separator_height));
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), reset_height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(tr!("sidebar.reset_display"))
+                            .min_size(egui::vec2(0., reset_height))
+                            .truncate()
+                            .frame_when_inactive(false),
+                    )
+                    .clicked()
+                {
+                    let display = &mut self.doc.display;
+                    *display = DisplaySettings {
+                        units: display.units,
+                        tool_tooltips: display.tool_tooltips,
+                        ..DisplaySettings::default()
+                    };
+                }
+            },
+        );
+
+        before.grain_direction = self.doc.display.grain_direction;
+        before.environment_horizon = self.doc.display.environment_horizon;
+        if before != self.doc.display {
+            self.changed(ui.ctx());
+        }
+    }
+
+    fn display_camera(&mut self, ui: &mut egui::Ui) {
         let before = self.doc.camera.clone();
-        inspector_section(ui, tr!("view_controls.camera"), "view_camera", false, |ui| {
-            ui.text_label(tr!("view_controls.projection"));
-            let button_width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-            ui.horizontal(|ui| {
-                for (projection, label) in [
-                    (Projection::Perspective, tr!("view_controls.perspective")),
-                    (Projection::Parallel, tr!("view_controls.parallel")),
-                ] {
-                    let response = ui.add_sized(
-                        [button_width, ui.spacing().interact_size.y],
-                        egui::Button::new(label).selected(self.doc.camera.projection == projection),
-                    );
-                    if response.clicked() {
-                        self.doc.camera.projection = projection;
-                    }
-                    if projection == Projection::Parallel {
-                        response
-                            .on_hover_text(tr!("view_controls.orthographic_projection_parallel_lines_stay_parallel"));
-                    }
+        ui.text_label(RichText::new(tr!("view_controls.projection")).strong());
+        crate::theme::segment_group(ui, |ui| {
+            let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.)
+                .floor()
+                .max(1.);
+            for (projection, label) in [
+                (Projection::Perspective, tr!("view_controls.perspective")),
+                (Projection::Parallel, tr!("view_controls.parallel")),
+            ] {
+                let response = ui.add_sized(
+                    [width, 30.],
+                    egui::Button::new(label)
+                        .selected(self.doc.camera.projection == projection)
+                        .wrap(),
+                );
+                if response.clicked() {
+                    self.doc.camera.projection = projection;
                 }
-            });
-            ui.add_enabled_ui(
-                self.doc.camera.projection == Projection::Perspective,
-                |ui| {
-                    ui.text_label(tr!("view_controls.field_of_view"));
-                    let mut degrees = self.doc.camera.fov.to_degrees();
-                    if ui
-                        .add(egui::Slider::new(&mut degrees, 15. ..=100.).suffix(tr!("view_controls.degree_symbol")))
-                        .changed()
-                    {
-                        self.doc.camera.fov = degrees.to_radians();
-                    }
-                },
-            );
-            let button_width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-            ui.horizontal(|ui| {
-                if ui
-                    .add_sized(
-                        [button_width, ui.spacing().interact_size.y],
-                        egui::Button::new(tr!("view_controls.fit_model")),
-                    )
-                    .clicked()
-                {
-                    self.fit_viewport_bounds(self.doc.model.bounds());
+                if projection == Projection::Parallel {
+                    response.on_hover_text(tr!(
+                        "view_controls.orthographic_projection_parallel_lines_stay_parallel"
+                    ));
                 }
-                ui.add_enabled_ui(!self.selected.is_empty(), |ui| {
-                    if ui
-                        .add_sized(
-                            [button_width, ui.spacing().interact_size.y],
-                            egui::Button::new(tr!("view_controls.fit_selection")),
+            }
+        });
+        ui.add_enabled_ui(
+            self.doc.camera.projection == Projection::Perspective,
+            |ui| {
+                let mut degrees = self.doc.camera.fov.to_degrees();
+                if inspector_field(
+                    ui,
+                    "field_of_view",
+                    tr!("view_controls.field_of_view"),
+                    |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut degrees, 15. ..=100.)
+                                .suffix(tr!("view_controls.degree_symbol")),
                         )
-                        .clicked()
-                    {
-                        self.fit_selection(ui.ctx());
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
+                    },
+                )
+                .changed()
+                {
+                    self.doc.camera.fov = degrees.to_radians();
+                }
+            },
+        );
+        ui.separator();
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
+            if ui
+                .add_sized(
+                    [width, 30.],
+                    egui::Button::new(tr!("view_controls.fit_model")).wrap(),
+                )
+                .clicked()
+            {
+                self.fit_viewport_bounds(self.doc.model.bounds());
+            }
+            ui.add_enabled_ui(!self.selected.is_empty(), |ui| {
                 if ui
                     .add_sized(
-                        [button_width, ui.spacing().interact_size.y],
-                        egui::Button::new(tr!("view_controls.reset_camera")),
+                        [width, 30.],
+                        egui::Button::new(tr!("view_controls.fit_selection")).wrap(),
                     )
                     .clicked()
                 {
-                    self.doc.camera = Camera::default();
-                    self.fit_viewport_bounds(self.doc.model.bounds());
+                    self.fit_selection(ui.ctx());
                 }
             });
         });
-        if before != self.doc.camera {
-            self.changed(ui.ctx());
+        if ui
+            .add(egui::Button::new(tr!("view_controls.reset_camera")).frame_when_inactive(false))
+            .clicked()
+        {
+            self.doc.camera = Camera::default();
+            self.fit_viewport_bounds(self.doc.model.bounds());
         }
+        if before != self.doc.camera {
+            self.camera_changed(ui.ctx());
+        }
+    }
+}
+
+fn display_section(
+    ui: &mut egui::Ui,
+    label: &str,
+    key: &'static str,
+    default_open: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    ui.scope(|ui| {
+        let open = restored_header_open(ui, key, default_open);
+        let width = ui.available_width();
+        let colors = Palette::for_ui(ui);
+        let visuals = ui.visuals_mut();
+        visuals.collapsing_header_frame = true;
+        visuals.widgets.inactive.weak_bg_fill = colors.paper;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1., colors.border);
+        let section = egui::CollapsingHeader::new(RichText::new(label).strong())
+            .id_salt(key)
+            .default_open(default_open)
+            .open(open)
+            .show_unindented(ui, |ui| {
+                ui.set_width(width);
+                body(ui);
+            });
+        remember_section(ui.ctx(), section.header_response.id, key);
+    });
+}
+
+fn display_style(ui: &mut egui::Ui, display: &mut DisplaySettings) {
+    ui.text_label(RichText::new(tr!("sidebar.face_style")).strong());
+    let colors = Palette::for_ui(ui);
+    let faces = FacePalette::for_ui(ui);
+    egui::Frame::new()
+        .stroke(Stroke::new(1., colors.border))
+        .corner_radius(8)
+        .inner_margin(3)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.visuals_mut().selection.bg_fill = colors.selected;
+            ui.visuals_mut().selection.stroke.color = colors.ink;
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                for style in FaceStyle::ALL {
+                    let preview = egui::Atom::paint(egui::vec2(30., 26.), move |ui, args| {
+                        face_style_preview(ui.painter(), args.rect, style, colors, faces);
+                    });
+                    if ui
+                        .add(
+                            egui::Button::selectable(
+                                display.face_style == style,
+                                (preview, style.label()),
+                            )
+                            .gap(8.)
+                            .min_size(egui::vec2(0., 32.))
+                            .wrap(),
+                        )
+                        .clicked()
+                    {
+                        display.face_style = style;
+                    }
+                }
+            });
+        });
+    display_section(ui, tr!("sidebar.edge_style"), "edge_style", false, |ui| {
+        let mut options = [
+            (&mut display.edges, tr!("sidebar.edges")),
+            (&mut display.back_edges, tr!("sidebar.back_edges")),
+            (&mut display.profiles, tr!("sidebar.profiles")),
+            (&mut display.depth_cue, tr!("sidebar.depth_cue")),
+            (&mut display.endpoints, tr!("sidebar.endpoints")),
+            (&mut display.extensions, tr!("sidebar.extensions")),
+        ];
+        let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);
+        for (index, row) in options.chunks_mut(2).enumerate() {
+            table.row(ui, ("edge_options", index), |column, ui| {
+                let (value, label) = &mut row[column];
+                ui.checkbox(&mut **value, *label);
+            });
+        }
+        ui.add_enabled_ui(display.profiles, |ui| {
+            inspector_field(ui, "profile_width", tr!("sidebar.profile_width"), |ui| {
+                ui.add(egui::Slider::new(&mut display.profile_width, 1. ..=8.))
+            });
+        });
+    });
+}
+
+fn display_environment(ui: &mut egui::Ui, display: &mut DisplaySettings) {
+    display_section(
+        ui,
+        tr!("environment.background"),
+        "display_environment",
+        true,
+        |ui| {
+            crate::environment::controls(ui, display);
+        },
+    );
+    display_section(ui, tr!("sidebar.shadows"), "shadows", false, |ui| {
+        ui.checkbox(&mut display.shadows, tr!("sidebar.display_shadows"));
+        ui.add_enabled_ui(display.shadows, |ui| {
+            inspector_field(ui, "sun_direction", tr!("sidebar.direction"), |ui| {
+                ui.add(
+                    egui::Slider::new(&mut display.sun_angle, 0. ..=360.)
+                        .suffix(tr!("view_controls.degree_symbol")),
+                )
+            });
+            inspector_field(ui, "sun_elevation", tr!("sidebar.elevation"), |ui| {
+                ui.add(
+                    egui::Slider::new(&mut display.sun_elevation, 5. ..=85.)
+                        .suffix(tr!("view_controls.degree_symbol")),
+                )
+            });
+            inspector_field(ui, "shadow_darkness", tr!("sidebar.darkness"), |ui| {
+                ui.add(egui::Slider::new(&mut display.shadow_darkness, 0. ..=1.))
+            });
+        });
+    });
+    display_section(ui, tr!("sidebar.fog"), "fog", false, |ui| {
+        ui.checkbox(&mut display.fog, tr!("sidebar.display_fog"));
+        ui.add_enabled_ui(display.fog, |ui| {
+            inspector_field(ui, "fog_start", tr!("sidebar.start"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut display.fog_start)
+                        .speed(0.5)
+                        .range(0. ..=1e8)
+                        .suffix(" m"),
+                )
+            });
+            inspector_field(ui, "fog_end", tr!("sidebar.end"), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut display.fog_end)
+                        .speed(0.5)
+                        .range(0.1..=1e9)
+                        .suffix(" m"),
+                )
+            });
+            display.fog_end = display.fog_end.max(display.fog_start + 0.1);
+        });
+        inspector_field(ui, "fog_color", tr!("sidebar.background_fog_color"), |ui| {
+            ui.spacing_mut().interact_size.x = ui.available_width();
+            crate::environment::background_control(ui, display)
+        });
+    });
+}
+
+fn face_style_preview(
+    painter: &egui::Painter,
+    rect: Rect,
+    style: FaceStyle,
+    colors: Palette,
+    faces: FacePalette,
+) {
+    let center = rect.center();
+    let scale = rect.width().min(rect.height()) * 0.46;
+    let point = |x, y| center + egui::vec2(x * scale, y * scale);
+    let top = point(0., -1.);
+    let left = point(-0.9, -0.55);
+    let front = point(0., -0.1);
+    let right = point(0.9, -0.55);
+    let bottom_left = point(-0.9, 0.55);
+    let bottom = point(0., 1.);
+    let bottom_right = point(0.9, 0.55);
+    let outline = Stroke::new(1.2, colors.ink);
+    if style == FaceStyle::Wireframe {
+        let back = point(0., 0.1);
+        for end in [top, bottom_left, bottom_right] {
+            painter.line_segment([back, end], Stroke::new(1., colors.muted));
+        }
+    } else {
+        let fills = match style {
+            FaceStyle::HiddenLine => [colors.paper; 3],
+            FaceStyle::Monochrome => [faces.front, faces.side, faces.back],
+            FaceStyle::Materials => faces.materials,
+            FaceStyle::Shaded => [faces.front, faces.side, faces.shaded_side],
+            FaceStyle::Wireframe => unreachable!(),
+        };
+        for (points, fill) in [
+            ([top, right, front, left], fills[0]),
+            ([left, front, bottom, bottom_left], fills[1]),
+            ([front, right, bottom_right, bottom], fills[2]),
+        ] {
+            painter.add(egui::Shape::convex_polygon(
+                points.to_vec(),
+                fill,
+                Stroke::NONE,
+            ));
+        }
+    }
+    painter.add(egui::Shape::closed_line(
+        vec![top, right, bottom_right, bottom, bottom_left, left],
+        outline,
+    ));
+    for end in [left, right, bottom] {
+        painter.line_segment([front, end], outline);
     }
 }
 
