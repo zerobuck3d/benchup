@@ -210,17 +210,27 @@ impl BenchUpApp {
         let surface_bar = self.surface_view_bar(ui, rect, view_bar);
         let view_bar = surface_bar.map_or(view_bar, |bar| view_bar.union(bar));
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
-        if self.view_transition.is_some()
-            && response.enabled()
-            && response.contains_pointer()
-            && ctx.input(|input| {
-                input.pointer.any_pressed()
-                    || input.smooth_scroll_delta.y != 0.
-                    || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
-                    || self.drawing_orbit_down
-            })
-        {
-            self.interrupt_view_transition(&ctx);
+        if self.view_transition.is_some() && response.enabled() {
+            let navigation_requested = if response.contains_pointer() {
+                ctx.input(|input| {
+                    input.pointer.any_pressed()
+                        || input.smooth_scroll_delta.y != 0.
+                        || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
+                        || self.drawing_orbit_down
+                })
+            } else {
+                let (v_down, pointer) =
+                    ctx.input(|input| (input.key_down(Key::V), input.pointer.hover_pos()));
+                self.general_settings.hold_v_to_orbit
+                    && v_down
+                    && pointer.is_some_and(|pos| {
+                        rect.contains(pos)
+                            && ctx.layer_id_at(pos) == Some(selection_toolbar::layer_id())
+                    })
+            };
+            if navigation_requested {
+                self.interrupt_view_transition(&ctx);
+            }
         }
         let motion = self
             .view_transition

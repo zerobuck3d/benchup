@@ -8174,6 +8174,53 @@ fn holding_v_orbits_and_pans_from_any_tool_without_clicking() {
 }
 
 #[test]
+fn holding_v_navigates_across_the_selection_toolbar() {
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        let mut h = Harness::new();
+        let part = ui_solid_box(
+            &mut h.app.doc.model,
+            DVec3::splat(-10.),
+            DVec3::splat(10.),
+        );
+        h.app.selected = BTreeSet::from([part]);
+        h.frame(vec![], modifiers);
+        h.frame(vec![], modifiers);
+
+        let layer = selection_toolbar::layer_id();
+        let toolbar = h.ctx.memory(|memory| memory.area_rect(layer.id)).unwrap();
+        let end = toolbar.left_center() + egui::vec2(8., 0.);
+        let start = end - egui::vec2(12., 0.);
+        assert_eq!(h.ctx.layer_id_at(end), Some(layer));
+        assert_ne!(h.ctx.layer_id_at(start), Some(layer));
+
+        h.frame(vec![egui::Event::PointerMoved(start)], modifiers);
+        let before = h.app.doc.camera.clone();
+        let canvas_frame = h.frame(orbit_key_event(true, modifiers), modifiers);
+        let toolbar_frame = h.frame(vec![egui::Event::PointerMoved(end)], modifiers);
+        assert_eq!(canvas_frame.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert_eq!(toolbar_frame.platform_output.cursor_icon, egui::CursorIcon::None);
+
+        let mut expected = before;
+        if modifiers.shift {
+            expected.pan(DVec2::new(12., 0.), h.app.viewport.height() as f64);
+        } else {
+            expected.orbit_around(DVec2::new(12., 0.), DVec3::ZERO);
+        }
+        assert_eq!(h.app.doc.camera, expected);
+        assert_eq!(h.app.selected, BTreeSet::from([part]));
+
+        let compass = h.app.compass_center().unwrap();
+        let compass_frame = h.frame(vec![egui::Event::PointerMoved(compass)], modifiers);
+        assert_eq!(compass_frame.platform_output.cursor_icon, egui::CursorIcon::None);
+
+        h.frame(orbit_key_event(false, modifiers), modifiers);
+        let released = h.frame(vec![egui::Event::PointerMoved(start)], modifiers);
+        assert_ne!(released.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert_eq!(h.app.doc.camera, expected);
+    }
+}
+
+#[test]
 fn holding_v_preserves_a_pending_line_and_its_dimension_input() {
     let mut h = Harness::new();
     h.key(Key::L);

@@ -5696,9 +5696,13 @@ impl BenchUpApp {
                         .as_ref()
                         .is_some_and(|gesture| matches!(gesture.kind, GestureKind::Compass { .. }));
                     let in_viewport = self.viewport.contains(pos)
-                        && response.contains_pointer()
                         && !self.compass_contains(pos)
                         && !compass_drag;
+                    let over_canvas = in_viewport && response.contains_pointer();
+                    let over_selection_toolbar = in_viewport
+                        && !over_canvas
+                        && response.enabled()
+                        && ctx.layer_id_at(pos) == Some(selection_toolbar::layer_id());
                     let mouse_navigation = self.gesture.as_ref().is_some_and(|gesture| {
                         matches!(
                             gesture.kind,
@@ -5708,7 +5712,10 @@ impl BenchUpApp {
                     // Modifier navigation follows hover motion as well as drags.
                     // Use the last processed position, not egui's final position
                     // for this frame, so the first movement after key-down counts.
-                    if self.drawing_orbit_down && in_viewport && !mouse_navigation {
+                    if self.drawing_orbit_down
+                        && (over_canvas || (self.orbit_key_down && over_selection_toolbar))
+                        && !mouse_navigation
+                    {
                         if let Some(previous) = self.viewport_pointer {
                             let mut pivot = self.drawing_orbit_pivot;
                             self.navigate(ctx, dv(pos - previous), &mut pivot, None);
@@ -5716,7 +5723,8 @@ impl BenchUpApp {
                             self.orbit_key_moved |= self.orbit_key_down && pos != previous;
                         }
                     }
-                    self.viewport_pointer = in_viewport.then_some(pos);
+                    // Keep the motion baseline even if V is pressed over the toolbar.
+                    self.viewport_pointer = (over_canvas || over_selection_toolbar).then_some(pos);
                     if let Some(mut gesture) = self.gesture.take() {
                         self.update_compass_orbit(ctx, &mut gesture, pos);
                         match &mut gesture.kind {
@@ -5737,7 +5745,7 @@ impl BenchUpApp {
                         gesture.last = pos;
                         self.gesture = Some(gesture);
                     }
-                    if in_viewport {
+                    if over_canvas {
                         self.update_pointer(pos);
                     } else {
                         self.hover = None;
@@ -5959,6 +5967,9 @@ impl BenchUpApp {
     }
 
     fn paint_tool_cursor(&self, ctx: &egui::Context, response: &egui::Response) {
+        if self.orbit_key_down && self.drawing_orbit_down {
+            return;
+        }
         if self.tool == Tool::Walk && self.walk.person.is_some() {
             if response.hovered() {
                 ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -6043,6 +6054,10 @@ impl BenchUpApp {
                 painter.circle_stroke(pos, 4., Stroke::new(1.5, color));
             }
         }
+        Self::paint_cursor_icon(ctx, tool, pos, hotspot, offset);
+    }
+
+    fn paint_cursor_icon(ctx: &egui::Context, tool: Tool, pos: Pos2, hotspot: Vec2, offset: Vec2) {
         #[cfg(target_arch = "wasm32")]
         if crate::tool_cursor::show(ctx, tool, hotspot, offset) {
             ctx.set_cursor_icon(egui::CursorIcon::None);
@@ -6056,7 +6071,7 @@ impl BenchUpApp {
         ctx.set_cursor_icon(egui::CursorIcon::None);
         icons::tool(
             &painter,
-            Rect::from_center_size(pos - hotspot + offset, Vec2::splat(size)),
+            Rect::from_center_size(pos - hotspot + offset, Vec2::splat(28.)),
             tool,
         );
     }
@@ -7920,6 +7935,17 @@ impl eframe::App for BenchUpApp {
             if storage::is_pending() {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
+        }
+        // Held V owns the viewport cursor after overlays and window controls
+        // have chosen their hover cursors.
+        if self.orbit_key_down
+            && self.drawing_orbit_down
+            && ui.is_enabled()
+            && ctx.memory(|memory| memory.top_modal_layer().is_none())
+            && let Some(pos) = ctx.input(|input| input.pointer.hover_pos())
+            && self.viewport.contains(pos)
+        {
+            Self::paint_cursor_icon(&ctx, Tool::Orbit, pos, Vec2::ZERO, Vec2::ZERO);
         }
         self.ui_frame=None;
     }

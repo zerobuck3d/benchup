@@ -13,6 +13,13 @@ const DIMENSION_DRAFT: &str = "selection-toolbar-dimension-draft";
 const MIN_EXTENT: f64 = 1e-7;
 const FALLBACK_COLORS: [[u8; 3]; 3] = [[194, 132, 75], [148, 101, 65], [236, 231, 215]];
 
+pub(super) fn layer_id() -> egui::LayerId {
+    egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("viewport-selection-toolbar"),
+    )
+}
+
 #[derive(Default)]
 pub(super) struct SelectionToolbar {
     revision: Option<u64>,
@@ -304,8 +311,9 @@ impl BenchUpApp {
         let dark = ui.visuals().dark_mode;
         let swatches = self.selection_toolbar.colors;
 
-        egui::Area::new(egui::Id::unique("viewport-selection-toolbar"))
-            .order(egui::Order::Foreground)
+        let layer = layer_id();
+        egui::Area::new(layer.id)
+            .order(layer.order)
             .fixed_pos(position)
             .default_size(egui::vec2(width, HEIGHT))
             .constrain(false)
