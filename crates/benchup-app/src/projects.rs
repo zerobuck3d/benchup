@@ -1,6 +1,5 @@
 use benchup_core::tr;
 use super::*;
-use crate::cutting_layout::Strategy;
 use crate::project_files::{self, Outcome};
 use std::{path::PathBuf, sync::mpsc::TryRecvError};
 
@@ -76,6 +75,10 @@ pub(super) struct Project {
     pub cutting_plan_layout: crate::cutting_layout::Settings,
     pub cutting_plan_used_area_cost: bool,
     pub cut_view: super::cutting_view::Cache,
+    /// The selection the cut list covered before a click in it changed the selection.
+    /// It is kept only while the Cut list stage is open.
+    pub cut_scope: Option<BTreeSet<u64>>,
+    pub cut_list: super::cut_list_stage::State,
 }
 impl Default for Project {
     fn default() -> Self {
@@ -102,6 +105,8 @@ impl Default for Project {
             cutting_plan_layout: crate::cutting_layout::Settings::default(),
             cutting_plan_used_area_cost: false,
             cut_view: Default::default(),
+            cut_scope: None,
+            cut_list: Default::default(),
         }
     }
 }
@@ -392,8 +397,14 @@ impl BenchUpApp {
         }
     }
 
+    /// The parts a cut report limited to the selection covers. Selecting parts from the
+    /// Cut list stage keeps the scope it had, so the list does not shrink to the click.
+    pub(super) fn cut_scope(&self) -> &BTreeSet<u64> {
+        self.project.cut_scope.as_ref().unwrap_or(&self.selected)
+    }
+
     pub(super) fn cut_report_selection(&self) -> bool {
-        !self.selected.is_empty() && self.project.cutting_plan_selection_preference.unwrap_or(true)
+        !self.cut_scope().is_empty() && self.project.cutting_plan_selection_preference.unwrap_or(true)
     }
 
     pub(super) fn prepare_cut_report(&mut self, report: CutReport) {
@@ -408,7 +419,7 @@ impl BenchUpApp {
         }
     }
 
-    fn export_cut_report(&mut self, ctx: &egui::Context, report: CutReport, selection: bool) {
+    pub(super) fn export_cut_report(&mut self, ctx: &egui::Context, report: CutReport, selection: bool) {
         self.queue_pdf_export(ctx, pdf_export::Kind::CutReport(report, selection));
     }
 
@@ -427,7 +438,7 @@ impl BenchUpApp {
         let request = match kind {
             pdf_export::Kind::Estimates => pdf_export::Request::Estimates(self.estimate_pdf_input(ctx)),
             pdf_export::Kind::CutReport(report, selection) => {
-                let selected = if selection { self.selected.clone() } else { BTreeSet::new() };
+                let selected = if selection { self.cut_scope().clone() } else { BTreeSet::new() };
                 if selection && selected.is_empty() {
                     self.project.error = Some(tr!("projects.select_at_least_one_part_or_choose_the").into());
                     return;
@@ -714,8 +725,10 @@ impl BenchUpApp {
         }
     }
 
-    fn cut_report_controls(&mut self, ui: &mut egui::Ui, report: CutReport, selection: &mut bool) {
-        ui.add_enabled_ui(!self.selected.is_empty(), |ui| {
+    /// The scope of the workshop labels. The Cut list stage has its own layout options.
+    pub(super) fn cut_report_controls(&mut self, ui: &mut egui::Ui, selection: &mut bool) {
+        // Parts selected from the Cut list stage can become the new scope.
+        ui.add_enabled_ui(!self.cut_scope().is_empty() || !self.selected.is_empty(), |ui| {
             ui.radio_value(
                 selection,
                 true,
@@ -724,181 +737,9 @@ impl BenchUpApp {
         });
         ui.radio_value(selection, false, tr!("projects.whole_project_visible_only"));
         ui.add_space(10.);
-        if report == CutReport::CuttingPlan {
-            ui.horizontal_wrapped(|ui| {
-                ui.text_label(tr!("projects.saw_kerf_cut_width"));
-                ui.add(
-                    egui::DragValue::new(&mut self.project.cutting_plan_layout.kerf_mm)
-                        .speed(0.1)
-                        .range(0. ..=100.)
-                        .suffix(tr!("projects.mm")),
-                );
-            });
-            ui.checkbox(
-                &mut self.project.cutting_plan_layout.allow_rotation,
-                tr!("projects.allow_rotating_pieces_90_degrees"),
-            )
-            .on_hover_text(tr!("projects.leave_off_when_the_length_must_follow_the"));
-            ui.checkbox(
-                &mut self.project.cutting_plan_layout.respect_grain,
-                tr!("projects.respect_wood_grain_direction"),
-            )
-            .on_hover_text(tr!("projects.align_part_grain_with_stock_length"));
-            ui.checkbox(
-                &mut self.project.cutting_plan_layout.show_joinery,
-                tr!("projects.show_wood_joinery"),
-            )
-            .on_hover_text(tr!("projects.show_joinery_as_dashed_outlines"));
-            ui.text_label(tr!("projects.cut_layout_strategy"));
-            egui::ComboBox::from_id_salt("cut_layout_strategy")
-                .width(ui.available_width())
-                .selected_text(self.project.cutting_plan_layout.strategy.label())
-                .show_ui(ui, |ui| {
-                    for strategy in [
-                        Strategy::Fewest,
-                        Strategy::RipFirst,
-                        Strategy::LargestOffcut,
-                    ] {
-                        ui.selectable_value(
-                            &mut self.project.cutting_plan_layout.strategy,
-                            strategy,
-                            strategy.label(),
-                        )
-                        .on_hover_text(strategy.hint());
-                    }
-                })
-                .response
-                .on_hover_text(self.project.cutting_plan_layout.strategy.hint());
-            ui.horizontal_wrapped(|ui| {
-                ui.text_label(tr!("projects.edge_trim"));
-                ui.add(
-                    egui::DragValue::new(&mut self.project.cutting_plan_layout.edge_trim_mm)
-                        .speed(0.1)
-                        .range(0. ..=100.)
-                        .suffix(tr!("projects.mm")),
-                )
-                .on_hover_text(tr!("projects.edge_trim_hint"));
-            });
-            ui.checkbox(
-                &mut self.project.cutting_plan_used_area_cost,
-                tr!("projects.show_used_area_cost"),
-            )
-            .on_hover_text(tr!("projects.used_area_cost_hint"));
-        }
         ui.text_weak(tr!(
             "projects.only_visible_parts_with_assigned_stock_materials_are"
         ));
-        if report == CutReport::CuttingPlan {
-            ui.text_weak(tr!(
-                "projects.layouts_use_assigned_stock_dimensions_and_saw_kerf"
-            ));
-        }
-    }
-
-    fn cutting_plan_body(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        selection: &mut bool,
-        revision: u64,
-        model: &std::sync::Arc<benchup_core::Model>,
-    ) {
-        let (body, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-        let stacked = body.width() < 760.;
-        let controls = Rect::from_min_size(
-            body.min,
-            if stacked {
-                egui::vec2(body.width(), body.height() * 0.55)
-            } else {
-                egui::vec2((body.width() * 0.35).clamp(300., 420.), body.height())
-            },
-        );
-        let preview = Rect::from_min_max(
-            if stacked {
-                egui::pos2(body.left(), controls.bottom() + 1.)
-            } else {
-                egui::pos2(controls.right() + 1., body.top())
-            },
-            body.max,
-        );
-        for (rect, key, is_preview) in [
-            (controls, "cutting_plan/controls", false),
-            (preview, "cutting_plan/preview", true),
-        ] {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(rect));
-                let scroll = sidebar::restored_scroll_area(
-                    ui,
-                    key,
-                    egui::ScrollArea::vertical()
-                        .id_salt(key)
-                        .max_height(rect.height())
-                        .auto_shrink([false, false]),
-                );
-                let output = scroll.show(ui, |ui| {
-                    egui::Frame::new().inner_margin(20).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-                        if is_preview {
-                            let empty = BTreeSet::new();
-                            let scope = if *selection { &self.selected } else { &empty };
-                            let view = self.project.cut_view.view(
-                                ctx,
-                                revision,
-                                model,
-                                scope,
-                                self.project.cutting_plan_layout,
-                            );
-                            super::cutting_view::show(
-                                ui,
-                                view,
-                                &self.general_settings.stock,
-                                self.project.cutting_plan_layout.kerf_mm,
-                                self.project.cutting_plan_used_area_cost,
-                            );
-                        } else {
-                            self.cut_report_controls(ui, CutReport::CuttingPlan, selection);
-                        }
-                    });
-                });
-                sidebar::remember_scroll(ui.ctx(), key, output.state.clamped_offset());
-            });
-        }
-        let stroke = Stroke::new(1., Palette::for_ui(ui).border);
-        if stacked {
-            ui.painter()
-                .hline(body.x_range(), controls.bottom(), stroke);
-        } else {
-            ui.painter().vline(controls.right(), body.y_range(), stroke);
-        }
-    }
-
-    pub(super) fn cut_list_content(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 10)).show(ui, |ui| {
-            ui.text_heading(tr!("projects.woodworking_cutting_plan"));
-            ui.text_weak(tr!("projects.create_a_pdf_with_quantities_and_finished_cut"));
-        });
-        let generate = egui::Panel::bottom("cut_list_export")
-            .exact_size(52.)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 8)))
-            .show(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    primary_button(ui, tr!("projects.generate_pdf"), !self.project.blocked()).clicked()
-                }).inner
-            }).inner;
-
-        let initial = self.cut_report_selection();
-        let mut selection = initial;
-        let revision = self.document_revision(&ctx);
-        let model = self.document_model.shared();
-        self.cutting_plan_body(ui, &ctx, &mut selection, revision, &model);
-        if selection != initial {
-            self.project.cutting_plan_selection_preference = Some(selection);
-        }
-        if generate {
-            self.export_cut_report(&ctx, CutReport::CuttingPlan, selection);
-        }
     }
 
     pub(super) fn project_dialogs(&mut self, ctx: &egui::Context) {
@@ -910,7 +751,7 @@ impl BenchUpApp {
                     ui.text_heading(tr!("projects.workshop_labels"));
                     ui.text_weak(tr!("projects.create_one_label_per_piece_with_its_cutting"));
                 });
-                modal.body(|ui| self.cut_report_controls(ui, report, &mut selection));
+                modal.body(|ui| self.cut_report_controls(ui, &mut selection));
                 modal.footer(|ui| {
                     if ui.button(tr!("common.cancel")).clicked() { Some(false) }
                     else if primary_button(ui, tr!("projects.generate_pdf"), true).clicked() { Some(true) }

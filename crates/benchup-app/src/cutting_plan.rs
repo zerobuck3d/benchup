@@ -32,6 +32,8 @@ pub(crate) struct CutGroup {
     pub parts: Vec<String>,
     pub(crate) grain: Grain,
     pub(crate) joinery: BTreeMap<usize, Vec<JointLine>>,
+    /// The object that holds each piece, in the order of `parts`. Loose geometry has none.
+    pub(crate) objects: Vec<Option<u64>>,
 }
 
 #[derive(Debug)]
@@ -91,6 +93,10 @@ pub(crate) struct CutRow {
     pub grain: Grain,
     pub joinery: BTreeMap<usize, Vec<JointLine>>,
     pub quantity: usize,
+    /// The object of each piece, indexed like layout placements' `part_index`.
+    pub objects: Vec<Option<u64>>,
+    /// The named group path of each piece, in the same order as `objects`.
+    pub parts: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -321,6 +327,7 @@ impl CuttingPlan {
                     material: material.1.clone(), material_id: material.0,
                     dimensions: part.dimensions, rectangular: part.rectangular,
                     parts: Vec::new(), grain: part.grain, joinery: BTreeMap::new(),
+                    objects: Vec::new(),
                 });
             if let Some(segments) = scope.and_then(|id| cuts.get(&id)) {
                 let lines = project_joinery(part, segments);
@@ -329,6 +336,7 @@ impl CuttingPlan {
                 }
             }
             group.parts.push(path.clone());
+            group.objects.push(*scope);
         }
         if groups.is_empty() {
             return Err(tr!("cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock").into());
@@ -382,6 +390,8 @@ impl CuttingPlan {
                             grain: group.grain,
                             joinery: group.joinery.clone(),
                             quantity: group.parts.len(),
+                            objects: group.objects.clone(),
+                            parts: group.parts.clone(),
                         })
                         .collect();
                     MaterialSection {
@@ -543,7 +553,7 @@ impl CuttingPlan {
         for (index, group) in self.ordered_groups().into_iter().enumerate() {
             let mark = piece_mark(index);
             let [t, w, l] = group.dimensions.map(metric_length);
-            let dimensions = format!("{t} x {w} x {l}");
+            let dimensions = format!("{t} × {w} × {l}");
             for part in &group.parts {
                 if slot == rows * 2 {
                     pdf.new_page();
@@ -570,7 +580,7 @@ impl CuttingPlan {
                 if !second.is_empty() {
                     pdf.text(x + 10., top - 45., 10., &second);
                 }
-                let size = (WIDTH - 20.) / (dimensions.len() as f64 * 0.6);
+                let size = (WIDTH - 20.) / (dimensions.chars().count() as f64 * 0.6);
                 pdf.text(x + 10., top - 58., size.min(9.5), &dimensions);
                 slot += 1;
             }
@@ -636,7 +646,7 @@ fn cut_row(pdf: &mut Pdf, index: usize, group: &CutGroup, colored: bool) {
             pdf.cell(
                 330.,
                 132.,
-                &format!("{} x {}", metric_length(t), metric_length(w)),
+                &format!("{} × {}", metric_length(t), metric_length(w)),
             );
             pdf.cell(474., 79., &metric_length(l));
         } else {
@@ -876,13 +886,13 @@ fn draw_layout(
                     &label,
                 );
                 let dimensions = if sheet {
-                    format!("{} x {}", metric_length(r.length), metric_length(r.width))
+                    format!("{} × {}", metric_length(r.length), metric_length(r.width))
                 } else {
                     metric_length(r.length)
                 };
-                if h >= 30. && dimensions.len() as f64 * 4.2 + 4. <= w {
+                if h >= 30. && dimensions.chars().count() as f64 * 4.2 + 4. <= w {
                     pdf.text(
-                        x + (w - dimensions.len() as f64 * 4.2) * 0.5,
+                        x + (w - dimensions.chars().count() as f64 * 4.2) * 0.5,
                         y + h * 0.5 - 12.,
                         7.,
                         &dimensions,
@@ -906,7 +916,7 @@ fn draw_layout(
                 pdf.y,
                 9.,
                 &format!(
-                    "{} x{} - {} x {}{}",
+                    "{} ×{} - {} × {}{}",
                     piece_mark(mark),
                     quantity,
                     metric_length(group.dimensions[1]),

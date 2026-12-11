@@ -151,8 +151,8 @@ fn groups_twenty_rails_and_two_posts_with_nominal_stock_and_real_cut_lengths() {
         "22 pieces",
         "2x4 nominal",
         "4x4 nominal",
-        "38 mm x 89 mm",
-        "89 mm x 89 mm",
+        "38 mm \\327 89 mm",
+        "89 mm \\327 89 mm",
         "60 cm",
         "210 cm",
     ] {
@@ -169,10 +169,10 @@ fn groups_twenty_rails_and_two_posts_with_nominal_stock_and_real_cut_lengths() {
     assert!(cut_list_order.windows(2).all(|pair| pair[0] < pair[1]));
     assert_eq!(labels.matches("(P001) Tj").count(), 2);
     assert_eq!(labels.matches("(Post) Tj").count(), 2);
-    assert_eq!(labels.matches("(89 mm x 89 mm x 210 cm) Tj").count(), 2);
+    assert_eq!(labels.matches("(89 mm \\327 89 mm \\327 210 cm) Tj").count(), 2);
     assert_eq!(labels.matches("(P002) Tj").count(), 20);
     assert_eq!(labels.matches("(Rail) Tj").count(), 20);
-    assert_eq!(labels.matches("(38 mm x 89 mm x 60 cm) Tj").count(), 20);
+    assert_eq!(labels.matches("(38 mm \\327 89 mm \\327 60 cm) Tj").count(), 20);
     assert_eq!(labels.matches("re S Q").count(), 22);
     assert_eq!(labels.matches("/Type /Page ").count(), 2);
     assert_eq!(labels.matches("/Logo Do").count(), 2);
@@ -337,11 +337,11 @@ fn short_steps_keep_the_group_width_and_cut_direction_even_when_selected_alone()
         assert_eq!(rotated, before, "Planning must never edit the document");
         for group_stock in [false, true] {
             let pdf = String::from_utf8(plan.pdf("Steps", false, group_stock)).unwrap();
-            assert!(pdf.contains("(38 mm x 30 cm)"));
+            assert!(pdf.contains("(38 mm \\327 30 cm)"));
             assert!(pdf.contains("(20 cm)"));
             if group_stock {
                 assert!(pdf.contains("Material: Catalog oak"));
-                assert!(pdf.contains("- 30 cm x 20 cm"));
+                assert!(pdf.contains("- 30 cm \\327 20 cm"));
             }
         }
     }
@@ -496,7 +496,7 @@ fn notches_and_holes_purchase_the_same_full_blank_as_an_uncut_panel() {
             assert_eq!(required[0].quantity, 1, "{cutout}");
             assert_eq!(required[0].excluded, 0, "{cutout}");
             let pdf = String::from_utf8(plan.pdf("Panel", false, true)).unwrap();
-            assert!(pdf.contains("Stock required: 1 stock piece"), "{cutout}");
+            assert!(pdf.contains("Stock required: 1 sheet"), "{cutout}");
             assert!(!pdf.contains("DOES NOT FIT SELECTED STOCK"), "{cutout}");
         }
         assert_eq!(model, before);
@@ -534,11 +534,11 @@ fn fractional_dimensions_are_retained_and_nominal_labels_never_replace_actual_si
     for group_stock in [false, true] {
         let pdf = String::from_utf8(plan.pdf("Fractional cuts", false, group_stock)).unwrap();
         assert!(pdf.contains("Dimensions in mm or cm"));
-        assert!(pdf.contains("(38.1 mm x 88.9 mm)"));
+        assert!(pdf.contains("(38.1 mm \\327 88.9 mm)"));
         assert!(pdf.contains("(60.04 cm)"));
         if group_stock {
-            assert!(pdf.contains("Stock: 244 cm x 122 cm"));
-            assert!(pdf.contains("- 88.9 mm x 60.04 cm"));
+            assert!(pdf.contains("Stock: 244 cm \\327 122 cm"));
+            assert!(pdf.contains("- 88.9 mm \\327 60.04 cm"));
         }
     }
 }
@@ -558,6 +558,7 @@ fn pdf_escapes_names_paginates_the_summary_and_has_valid_cross_reference_offsets
                 rectangular: i % 2 == 0,
                 grain: Default::default(),
                 joinery: Default::default(),
+                objects: Vec::new(),
                 parts: vec![format!(
                     "{} (Part {}) \\ Café",
                     "LongAssemblyName".repeat(30),
@@ -777,6 +778,7 @@ fn cut_list_sorts_by_group_then_descending_quantity_and_cut_length() {
             rectangular: true,
             grain: Default::default(),
             joinery: Default::default(),
+            objects: Vec::new(),
             parts: vec![name.into(); quantity],
         })
         .collect(),
@@ -806,7 +808,7 @@ fn cut_list_sorts_by_group_then_descending_quantity_and_cut_length() {
         }
         if group_stock {
             for (index, (length, quantity)) in [(70,1), (50,3), (90,2), (60,2), (80,4)].into_iter().enumerate() {
-                assert!(pdf.contains(&format!("P{:03} x{quantity} - 89 mm x {length} cm", index + 1)));
+                assert!(pdf.contains(&format!("P{:03} \\327{quantity} - 89 mm \\327 {length} cm", index + 1)));
             }
         }
     }
@@ -822,7 +824,7 @@ fn stock_grouping_preserves_visible_only_collection() {
     let plan = CuttingPlan::collect(&model, &BTreeSet::new()).unwrap();
     let pdf = String::from_utf8(plan.pdf("Cabinet", false, true)).unwrap();
     assert!(pdf.contains("Material: Catalog oak"));
-    assert!(pdf.contains("1 piece | Net cut area: 0.18 m2"));
+    assert!(pdf.contains("1 piece | Net cut area: 0.18 m\\262"));
 }
 
 #[test]
@@ -838,6 +840,7 @@ fn stock_pdf_includes_colored_coded_diagrams_and_uses_the_selected_kerf() {
             rectangular: true,
             grain: Default::default(),
             joinery: Default::default(),
+            objects: Vec::new(),
             parts: vec!["A".into(), "B".into()],
         }],
         skipped: 0,
@@ -850,7 +853,7 @@ fn stock_pdf_includes_colored_coded_diagrams_and_uses_the_selected_kerf() {
     };
     let with_kerf =
         String::from_utf8(plan.pdf_with_layout("Bench", false, true, settings)).unwrap();
-    assert!(with_kerf.contains("Stock required: 2 stock pieces"));
+    assert!(with_kerf.contains("Stock required: 2 sheets"));
     let required = plan.material_requirements(settings);
     assert_eq!(required.len(), 1);
     assert_eq!(required[0].quantity, 2);
@@ -859,7 +862,7 @@ fn stock_pdf_includes_colored_coded_diagrams_and_uses_the_selected_kerf() {
     assert!(with_kerf.contains("STOCK 1 of 2"));
     assert!(with_kerf.contains("STOCK 2 of 2"));
     assert!(with_kerf.contains("Kerf: 3 mm"));
-    assert!(with_kerf.contains("P001 x1 - 89 mm x 50 cm"));
+    assert!(with_kerf.contains("P001 \\3271 - 89 mm \\327 50 cm"));
     assert!(
         with_kerf.contains(" re B Q"),
         "Diagrams and color swatches use vector rectangles"
@@ -874,7 +877,7 @@ fn stock_pdf_includes_colored_coded_diagrams_and_uses_the_selected_kerf() {
         },
     ))
     .unwrap();
-    assert!(no_kerf.contains("Stock required: 1 stock piece"));
+    assert!(no_kerf.contains("Stock required: 1 sheet"));
     assert!(!no_kerf.contains("STOCK 2"));
     let plain = String::from_utf8(plan.pdf_with_layout("Bench", false, false, settings)).unwrap();
     assert!(!plain.contains("STOCK 1"));
@@ -896,6 +899,7 @@ fn oversized_cuts_are_reported_without_silently_increasing_the_stock_size() {
             rectangular: true,
             grain: Default::default(),
             joinery: Default::default(),
+            objects: Vec::new(),
             parts: vec!["Too large".into()],
         }],
         skipped: 0,
@@ -903,7 +907,7 @@ fn oversized_cuts_are_reported_without_silently_increasing_the_stock_size() {
     };
     let pdf = String::from_utf8(plan.pdf("Cabinet", false, true)).unwrap();
     assert!(pdf.contains("DOES NOT FIT SELECTED STOCK"));
-    assert!(pdf.contains("P001: 1 piece, 130 cm x 300 cm"));
+    assert!(pdf.contains("P001: 1 piece, 130 cm \\327 300 cm"));
     assert!(!pdf.contains("STOCK 1"));
 }
 
@@ -973,6 +977,7 @@ fn group_column_deduplicates_paths_wraps_long_names_and_handles_unnamed_parts() 
         rectangular: true,
         grain: Default::default(),
         joinery: Default::default(),
+        objects: Vec::new(),
         parts: vec!["Bench/Frame/Leg".into(), "Bench/Frame/Leg".into()],
     };
     assert_eq!(group_lines(&group), ["Bench/Frame/Leg"]);
@@ -1020,6 +1025,7 @@ fn assigned_stock_rejects_cuts_that_exceed_thickness_or_width() {
                 rectangular,
                 grain: Default::default(),
                 joinery: Default::default(),
+                objects: Vec::new(),
                 parts: vec!["Too large".into()],
             }],
             skipped: 0,
@@ -1088,6 +1094,7 @@ fn view_agrees_with_the_estimates_and_pdf_on_sheets_and_oversized_cuts() {
         rectangular: true,
         grain: Default::default(),
         joinery: Default::default(),
+        objects: Vec::new(),
         parts: vec!["Part".into(); parts],
     };
     let plan = CuttingPlan {

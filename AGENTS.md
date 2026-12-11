@@ -3,7 +3,7 @@
 Every future user-facing option, setting, tool choice, and expandable section throughout the app must remember its last state across reloads and app restarts. This applies to toolbars, menus, dialogs, and panels as well as the right sidebar. Persistence is part of implementing a control, not a separate follow-up task.
 
 - Use the shared preferences in `crates/benchup-app/src/sidebar.rs`. Put display options in the serialized `DisplaySettings`; put other user preferences in `InspectorPreferences` and include them in capture/restore.
-- Use `inspector_section` for sidebar sections. For custom `CollapsingHeader` disclosures, use `restored_header_open` and `remember_section`; for `CollapsingState`, use `restore_section` and `remember_section`. Supply a stable, unique key. Keys must not depend on display titles, section order, or docked/floating layout.
+- Dock sidebar sections as described in Sidebar sections below, and use `inspector_section` for disclosures inside them. For custom `CollapsingHeader` disclosures, use `restored_header_open` and `remember_section`; for `CollapsingState`, use `restore_section` and `remember_section`. Supply a stable, unique key. Keys must not depend on display titles, section order, or docked/floating layout.
 - Keep preference loading compatible with older saved data using defaults for added fields. Preserve existing section order and append new sections.
 - Keep model-specific state, such as tag visibility and entity assignments, in the document; do not apply those values to unrelated projects.
 - Save changes through `persist_inspector_changes` so preferences survive immediate reloads, without requiring a model edit or waiting for framework autosave.
@@ -46,6 +46,14 @@ In every modal, place the least impactful action (usually Cancel or Close) on th
 All current and future right-sidebar tables use `crate::inspector_table::InspectorTable` with shared columns for headers and rows. Tables fill the available width, cells align to consistent column boundaries and are always vertically centered within each row, and inputs fill their cells. Use minimum column widths with the existing persisted horizontal scroll helpers for wide catalogs; do not introduce standalone `egui::Grid` layouts in the inspector.
 
 - Always vertically center the contents of every table cell, including headers, text, values, and controls. This applies to all current and future tables throughout the app. Use the shared table layout’s default centering; never opt a table into top alignment. Wrapped or multiline content must remain centered relative to the tallest cell in its row.
+
+# Sidebar sections
+
+Whenever you implement content in a sidebar, in any stage, reuse the sidebar, section and area logic from the Design stage. All sections must use the same shared components, so every stage supports reordering, expanding and collapsing, moving sections between sidebars, and custom sidebar layouts with split areas.
+
+- Give each stage its own section enum that implements `DockSection`, keep its layout in its own `SidebarLayout`, draw its contents through `SectionContents`, and show both sidebars with `SidebarLayout::show_stage_sidebars`, all from `crates/benchup-app/src/inspector_docking.rs`. Do not fill side panels with standalone `egui::Panel` contents or hand-built stacks of `inspector_section` disclosures.
+- Save each stage's layout in its own `InspectorPreferences` field, such as `cut_list_sidebar`, restored with `SidebarLayout::restore_stage` and captured with `saved()`, so that a stage's layout never changes Design's or another stage's. Section keys must be unique across the app. Add new sections at the end of `DockSection::SECTIONS` with a default side, and keep retired variants for older saved layouts, as Design does with `Fasteners`.
+- Keep the sidebar widths shared with Design through `left_inspector_width` and `inspector_width`. Docked sidebars have no fixed footer, so place actions inside the section they belong to or in its header menu.
 
 # Project names
 

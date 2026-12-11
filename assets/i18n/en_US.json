@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Finished sizes - verify before cutting",
   "cutting_plan.group": "GROUP",
   "cutting_plan.mark": "MARK",
-  "cutting_plan.material_x_x": "Material: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Material: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Net cut area: {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Net cut area: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "No visible three-dimensional parts with assigned stock materials found. Assign a material from the stock pricing table in Entity Info. Model each board as a separate group/component or disconnected solid. Select a board or assembly, or use the whole project.",
   "cutting_plan.omitted_items": {
     "one": "Omitted: {count} item without assigned stock material or usable thickness.",
     "other": "Omitted: {count} items without assigned stock material or usable thickness."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} piece, {width} x {length} - choose larger stock",
-    "other": "{mark}: {count} pieces, {width} x {length} - choose larger stock"
+    "one": "{mark}: {count} piece, {width} × {length} - choose larger stock",
+    "other": "{mark}: {count} pieces, {width} × {length} - choose larger stock"
   },
   "cutting_plan.page_number": "Page {page} / {count}",
   "cutting_plan.qty": "QTY",
   "cutting_plan.rotation_used": " (rotation used)",
-  "cutting_plan.section_t_x_w": "SECTION (T x W)",
+  "cutting_plan.section_t_x_w": "SECTION (T × W)",
   "cutting_plan.selected_parts_visible_only": "Selected parts (visible only)",
   "cutting_plan.sizes": {
     "one": "{count} size",
@@ -821,26 +821,49 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Stock count covers fitting cuts only; oversized cuts are listed separately.",
   "cutting_plan.stock_page_heading": "{} {} of {}",
   "cutting_plan.stock_required": {
-    "one": "Stock required: {count} stock piece | Saw kerf: {kerf}",
-    "other": "Stock required: {count} stock pieces | Saw kerf: {kerf}"
+    "one": "Stock required: {count} sheet | Saw kerf: {kerf}",
+    "other": "Stock required: {count} sheets | Saw kerf: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} x {} | Kerf: {} | Gray: offcut / kerf",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} × {} | Kerf: {} | Gray: offcut / kerf",
   "cutting_plan.the_project_name_is_too_long_to_fit": "The project name is too long to fit above the workshop labels.",
   "cutting_plan.unnamed_part": "Unnamed part",
   "cutting_plan.workshop_labels": "Workshop Labels",
+  "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calculating layout…",
   "cutting_view.costs": "Costs",
-  "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "The cutting layout could not be calculated.",
+  "cutting_view.layout_options": "Layout",
+  "cutting_view.lead": "Finished cut sizes for the visible parts with assigned stock. Click a row or a piece to select it in the model.",
   "cutting_view.mark": "Mark",
   "cutting_view.material": "Material",
+  "cutting_view.material_heading": "Material: {} ({})",
+  "cutting_view.material_cost": "Material cost",
+  "cutting_view.net_area": "Net cut area",
+  "cutting_view.net_area_total": "Total net cut area",
+  "cutting_view.oversized_piece": {
+    "one": "{mark}: {count} piece, {size} - choose larger stock",
+    "other": "{mark}: {count} pieces, {size} - choose larger stock"
+  },
   "cutting_view.parts": "Parts",
+  "cutting_view.percent": "{value}%",
+  "cutting_view.pieces": "Pieces",
+  "cutting_view.quantity": "Qty",
+  "cutting_view.sheet_count": {
+    "one": "{count} sheet",
+    "other": "{count} sheets"
+  },
   "cutting_view.sheets": "Sheets",
-  "cutting_view.size": "Size",
+  "cutting_view.stock_to_buy": "Stock to buy",
+  "cutting_view.summary": "Summary",
   "cutting_view.total": "Total",
   "cutting_view.used_area_amount": "Used area ({currency})",
+  "cutting_view.used_area_cost": "Used area cost",
   "cutting_view.used_area_note": "Used area prices each sheet by the area cut from it. Offcuts kept for later are not counted.",
+  "cutting_view.waste": "Waste",
   "cutting_view.whole_sheets_amount": "Whole sheets ({currency})",
+  "estimate_stage.scope_selection": "Selection",
+  "estimate_stage.scope_whole": "Whole project",
   "desktop_files.missing_project_output_path": "Missing BenchUp project output path",
   "desktop_files.missing_sketchup_file_path": "Missing SketchUp file path",
   "drawing_groups.the_drawing_could_not_be_grouped": "The drawing could not be grouped",
@@ -2083,8 +2106,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Some cuts need larger stock. Their cost is excluded.",
   "time_estimates.stain": "Stain",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} stock piece has no price. Add prices in Settings → Material.",
-    "other": "{count} stock pieces have no price. Add prices in Settings → Material."
+    "one": "{count} sheet has no price. Add prices in Settings → Material.",
+    "other": "{count} sheets have no price. Add prices in Settings → Material."
   },
   "time_estimates.task": "Task",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "The selected product is no longer in Settings → Material. Choose a replacement or clear it.",

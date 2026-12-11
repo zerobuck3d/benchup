@@ -795,7 +795,7 @@
   "cutting_plan.footer_note": "Kích thước hoàn thiện - xác minh trước khi cắt",
   "cutting_plan.group": "NHÓM",
   "cutting_plan.mark": "KÝ HIỆU",
-  "cutting_plan.material_x_x": "Vật liệu: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Vật liệu: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
   "cutting_plan.net_cut_area_m2": "{pieces} | Diện tích cắt thực: {area:.2} m²",
@@ -805,13 +805,13 @@
     "other": "Bỏ qua {count} mục vì chưa gán vật liệu phôi hoặc độ dày không phù hợp."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} chi tiết, {width} x {length} · Chọn phôi lớn hơn",
-    "other": "{mark}: {count} chi tiết, {width} x {length} · Chọn phôi lớn hơn"
+    "one": "{mark}: {count} chi tiết, {width} × {length} · Chọn phôi lớn hơn",
+    "other": "{mark}: {count} chi tiết, {width} × {length} · Chọn phôi lớn hơn"
   },
   "cutting_plan.page_number": "Trang {page} / {count}",
   "cutting_plan.qty": "SL",
   "cutting_plan.rotation_used": " (đã xoay)",
-  "cutting_plan.section_t_x_w": "TIẾT DIỆN (DÀY x RỘNG)",
+  "cutting_plan.section_t_x_w": "TIẾT DIỆN (DÀY × RỘNG)",
   "cutting_plan.selected_parts_visible_only": "Các bộ phận được chọn (chỉ hiển thị)",
   "cutting_plan.sizes": {
     "one": "{count} kích thước",
@@ -824,23 +824,46 @@
     "one": "Vật liệu phôi cần dùng: {count} tấm | Mạch cưa: {kerf}",
     "other": "Vật liệu phôi cần dùng: {count} tấm | Mạch cưa: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Phôi: {} x {} | Mạch cưa: {} | Màu xám: phần thừa / mạch cưa",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Phôi: {} × {} | Mạch cưa: {} | Màu xám: phần thừa / mạch cưa",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Tên dự án quá dài để vừa với nhãn xưởng.",
   "cutting_plan.unnamed_part": "Chi tiết chưa đặt tên",
   "cutting_plan.workshop_labels": "Nhãn xưởng",
+  "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Đang tính sơ đồ cắt…",
   "cutting_view.costs": "Chi phí",
-  "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "Không thể tính sơ đồ cắt.",
+  "cutting_view.layout_options": "Bố trí",
+  "cutting_view.lead": "Kích thước cắt hoàn thiện của các chi tiết đang hiển thị đã gán vật liệu. Nhấp vào một hàng hoặc một chi tiết để chọn nó trong mô hình.",
   "cutting_view.mark": "Ký hiệu",
   "cutting_view.material": "Vật liệu",
+  "cutting_view.material_heading": "Vật liệu: {} ({})",
+  "cutting_view.material_cost": "Chi phí vật liệu",
+  "cutting_view.net_area": "Diện tích cắt thực",
+  "cutting_view.net_area_total": "Tổng diện tích cắt thực",
+  "cutting_view.oversized_piece": {
+    "one": "{mark}: {count} chi tiết, {size} · Chọn phôi lớn hơn",
+    "other": "{mark}: {count} chi tiết, {size} · Chọn phôi lớn hơn"
+  },
   "cutting_view.parts": "Chi tiết",
+  "cutting_view.percent": "{value}%",
+  "cutting_view.pieces": "Chi tiết",
+  "cutting_view.quantity": "SL",
+  "cutting_view.sheet_count": {
+    "one": "{count} tấm",
+    "other": "{count} tấm"
+  },
   "cutting_view.sheets": "Tấm",
-  "cutting_view.size": "Kích thước",
+  "cutting_view.stock_to_buy": "Vật liệu cần mua",
+  "cutting_view.summary": "Tóm tắt",
   "cutting_view.total": "Tổng cộng",
   "cutting_view.used_area_amount": "Diện tích sử dụng ({currency})",
+  "cutting_view.used_area_cost": "Chi phí diện tích đã dùng",
   "cutting_view.used_area_note": "Chi phí theo diện tích sử dụng được tính theo diện tích cắt ra từ mỗi tấm. Không tính phần thừa giữ lại để dùng sau.",
+  "cutting_view.waste": "Hao hụt",
   "cutting_view.whole_sheets_amount": "Nguyên tấm ({currency})",
+  "estimate_stage.scope_selection": "Vùng chọn",
+  "estimate_stage.scope_whole": "Toàn bộ dự án",
   "desktop_files.missing_project_output_path": "Thiếu đường dẫn đầu ra của dự án BenchUp",
   "desktop_files.missing_sketchup_file_path": "Thiếu đường dẫn tệp SketchUp",
   "drawing_groups.the_drawing_could_not_be_grouped": "Không thể nhóm bản vẽ",
@@ -2078,8 +2101,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Một số chi tiết cần phôi lớn hơn nên chi phí của chúng không được tính.",
   "time_estimates.stain": "Nhuộm màu",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} phôi chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu.",
-    "other": "{count} phôi chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu."
+    "one": "{count} tấm chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu.",
+    "other": "{count} tấm chưa có giá. Hãy thêm giá trong Cài đặt → Vật liệu."
   },
   "time_estimates.task": "Công việc",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Sản phẩm đã chọn không còn trong Cài đặt → Vật liệu. Hãy chọn sản phẩm thay thế hoặc xóa lựa chọn.",

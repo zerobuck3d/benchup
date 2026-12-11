@@ -151,8 +151,18 @@ impl<const N: usize> InspectorTable<N> {
     }
 
     pub(crate) fn header(&mut self, ui: &mut egui::Ui, labels: [&str; N]) {
+        self.header_aligned(ui, labels, [egui::Align::Min; N]);
+    }
+
+    /// A header whose labels line up with right-aligned columns, such as numbers.
+    pub(crate) fn header_aligned(
+        &mut self,
+        ui: &mut egui::Ui,
+        labels: [&str; N],
+        align: [egui::Align; N],
+    ) {
         self.row(ui, "header", |column, cell| {
-            cell.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            cell.with_layout(egui::Layout::top_down(align[column]), |ui| {
                 // Truncated labels already show their full text on hover in egui.
                 ui.add(
                     crate::natural_text::Label::new(egui::RichText::new(labels[column]).strong())
@@ -169,6 +179,17 @@ impl<const N: usize> InspectorTable<N> {
         &mut self,
         ui: &mut egui::Ui,
         key: impl std::hash::Hash + std::fmt::Debug,
+        contents: impl FnMut(usize, &mut egui::Ui),
+    ) -> Rect {
+        self.row_filled(ui, key, None, contents)
+    }
+
+    /// A row with its own background, such as a selected row. The fill replaces the stripe.
+    pub(crate) fn row_filled(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: impl std::hash::Hash + std::fmt::Debug,
+        fill: Option<egui::Color32>,
         mut contents: impl FnMut(usize, &mut egui::Ui),
     ) -> Rect {
         let origin = ui.available_rect_before_wrap().min;
@@ -235,11 +256,11 @@ impl<const N: usize> InspectorTable<N> {
             (x - origin.x - self.column_spacing).max(0.),
             height,
         ));
-        if self.striped && self.row % 2 == 1 {
-            ui.painter().set(
-                background,
-                egui::Shape::rect_filled(row, 0., ui.visuals().faint_bg_color),
-            );
+        let fill = fill.or_else(|| {
+            (self.striped && self.row % 2 == 1).then_some(ui.visuals().faint_bg_color)
+        });
+        if let Some(fill) = fill {
+            ui.painter().set(background, egui::Shape::rect_filled(row, 0., fill));
         }
         self.row += 1;
         row

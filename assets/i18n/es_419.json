@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Medidas finales: verifica antes de cortar",
   "cutting_plan.group": "GRUPO",
   "cutting_plan.mark": "MARCA",
-  "cutting_plan.material_x_x": "Material: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Material: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Área neta de corte: {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Área neta de corte: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "No se encontraron piezas tridimensionales visibles con materiales de stock asignados. Asigna un material desde la tabla de precios de stock en Información de la entidad. Modela cada tabla como un grupo o componente independiente, o como un sólido desconectado. Selecciona una tabla o un ensamblaje, o usa todo el proyecto.",
   "cutting_plan.omitted_items": {
     "one": "Omitido: {count} elemento sin material de stock asignado ni grosor utilizable.",
     "other": "Omitidos: {count} elementos sin material de stock asignado ni grosor utilizable."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} pieza, {width} x {length} - elige un stock más grande",
-    "other": "{mark}: {count} piezas, {width} x {length} - elige un stock más grande"
+    "one": "{mark}: {count} pieza, {width} × {length} - elige un stock más grande",
+    "other": "{mark}: {count} piezas, {width} × {length} - elige un stock más grande"
   },
   "cutting_plan.page_number": "Página {page} / {count}",
   "cutting_plan.qty": "CANT.",
   "cutting_plan.rotation_used": " (con rotación)",
-  "cutting_plan.section_t_x_w": "SECCIÓN (G x A)",
+  "cutting_plan.section_t_x_w": "SECCIÓN (G × A)",
   "cutting_plan.selected_parts_visible_only": "Piezas seleccionadas (solo visibles)",
   "cutting_plan.sizes": {
     "one": "{count} tamaño",
@@ -821,26 +821,49 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "El recuento de stock solo incluye los cortes que caben; los cortes demasiado grandes se listan por separado.",
   "cutting_plan.stock_page_heading": "{} {} de {}",
   "cutting_plan.stock_required": {
-    "one": "Stock necesario: {count} pieza de stock | Ancho de corte: {kerf}",
-    "other": "Stock necesario: {count} piezas de stock | Ancho de corte: {kerf}"
+    "one": "Stock necesario: {count} placa | Ancho de corte: {kerf}",
+    "other": "Stock necesario: {count} placas | Ancho de corte: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} x {} | Ancho de corte: {} | Gris: sobrante / corte",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Stock: {} × {} | Ancho de corte: {} | Gris: sobrante / corte",
   "cutting_plan.the_project_name_is_too_long_to_fit": "El nombre del proyecto es demasiado largo para caber sobre las etiquetas de taller.",
   "cutting_plan.unnamed_part": "Pieza sin nombre",
   "cutting_plan.workshop_labels": "Etiquetas de taller",
+  "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calculando la distribución…",
   "cutting_view.costs": "Costos",
-  "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "No se pudo calcular la distribución de corte.",
+  "cutting_view.layout_options": "Distribución",
+  "cutting_view.lead": "Medidas finales de corte de las piezas visibles con material asignado. Haz clic en una fila o en una pieza para seleccionarla en el modelo.",
   "cutting_view.mark": "Marca",
   "cutting_view.material": "Material",
+  "cutting_view.material_heading": "Material: {} ({})",
+  "cutting_view.material_cost": "Costo de material",
+  "cutting_view.net_area": "Área neta de corte",
+  "cutting_view.net_area_total": "Área neta de corte total",
+  "cutting_view.oversized_piece": {
+    "one": "{mark}: {count} pieza, {size} - elige un stock más grande",
+    "other": "{mark}: {count} piezas, {size} - elige un stock más grande"
+  },
   "cutting_view.parts": "Piezas",
+  "cutting_view.percent": "{value} %",
+  "cutting_view.pieces": "Piezas",
+  "cutting_view.quantity": "Cant.",
+  "cutting_view.sheet_count": {
+    "one": "{count} placa",
+    "other": "{count} placas"
+  },
   "cutting_view.sheets": "Placas",
-  "cutting_view.size": "Medidas",
+  "cutting_view.stock_to_buy": "Material a comprar",
+  "cutting_view.summary": "Resumen",
   "cutting_view.total": "Total",
   "cutting_view.used_area_amount": "Área utilizada ({currency})",
+  "cutting_view.used_area_cost": "Costo del área usada",
   "cutting_view.used_area_note": "El costo por área utilizada se calcula según el área cortada de cada placa. No se incluyen los sobrantes guardados para después.",
+  "cutting_view.waste": "Desperdicio",
   "cutting_view.whole_sheets_amount": "Placas completas ({currency})",
+  "estimate_stage.scope_selection": "Selección",
+  "estimate_stage.scope_whole": "Todo el proyecto",
   "desktop_files.missing_project_output_path": "Falta la ruta de salida del proyecto de BenchUp",
   "desktop_files.missing_sketchup_file_path": "Falta la ruta del archivo de SketchUp",
   "drawing_groups.the_drawing_could_not_be_grouped": "No se pudo agrupar el dibujo",
@@ -2078,8 +2101,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Algunos cortes necesitan un stock más grande. Su costo está excluido.",
   "time_estimates.stain": "Tinte",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} pieza de stock no tiene precio. Agrega precios en Configuración → Material.",
-    "other": "{count} piezas de stock no tienen precio. Agrega precios en Configuración → Material."
+    "one": "{count} placa no tiene precio. Agrega precios en Configuración → Material.",
+    "other": "{count} placas no tienen precio. Agrega precios en Configuración → Material."
   },
   "time_estimates.task": "Tarea",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "El producto seleccionado ya no está en Configuración → Material. Elige un reemplazo o quítalo.",

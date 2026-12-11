@@ -15,7 +15,11 @@ pub(super) use outliner::OutlinerCache;
 
 #[path = "inspector_docking.rs"]
 mod docking;
-pub(super) use docking::{InspectorLayout, InspectorSide};
+pub(super) use docking::{
+    DockSection, InspectorLayout, InspectorSide, SectionContents, SidebarDocking, SidebarLayout,
+};
+#[cfg(test)]
+pub(super) use docking::stage_side_widths;
 
 const ORDER_PREFERENCE_KEY: &str = "benchup.inspector-order.v1";
 
@@ -60,9 +64,11 @@ pub(super) struct InspectorPreferences {
     general: settings::GeneralSettings,
     visible: bool,
     width: f32,
-    docking: Option<docking::DockLayout>,
+    docking: Option<docking::DockLayout<InspectorSection>>,
     left_width: f32,
-    left_docking: Option<docking::DockLayout>,
+    left_docking: Option<docking::DockLayout<InspectorSection>>,
+    /// The Cut list stage's own sidebar layout, separate from Design's.
+    cut_list_sidebar: SidebarDocking<cut_list_stage::CutListSection>,
     component_filter: String,
     outliner_filter: String,
     shortcut_filter: String,
@@ -136,6 +142,7 @@ impl Default for InspectorPreferences {
             docking: None,
             left_width: 300.,
             left_docking: None,
+            cut_list_sidebar: Default::default(),
             component_filter: String::new(),
             outliner_filter: String::new(),
             shortcut_filter: String::new(),
@@ -1193,6 +1200,7 @@ impl BenchUpApp {
             &self.inspector_order,
         );
         self.inspector_order = self.inspector_layout.order();
+        self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
         for position in preferences.scroll_positions.values_mut() {
             *position = valid_scroll_position(*position);
         }
@@ -1397,6 +1405,7 @@ impl BenchUpApp {
             docking: layout.dock.clone(),
             left_width: self.left_inspector_width,
             left_docking: layout.left_dock.clone(),
+            cut_list_sidebar: self.cut_list_sidebar.saved(),
             component_filter: self.component_filter.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shortcut_filter: self.shortcut_filter.clone(),
@@ -5747,6 +5756,16 @@ pub(super) fn inspector_section<R>(
     inspector_section_sized(ui, title, id, primary, None, None, contents)
 }
 
+/// How a sidebar section's header and body are drawn.
+#[derive(Clone, Copy)]
+pub(super) struct SectionStyle {
+    pub(super) default_open: bool,
+    /// Leaves room in the header for a "Section actions" menu.
+    pub(super) has_action: bool,
+    /// Draws the body without side margins, for lists that draw their own rows.
+    pub(super) flush: bool,
+}
+
 fn inspector_section_sized<R>(
     ui: &mut egui::Ui,
     title: &str,
@@ -5756,11 +5775,31 @@ fn inspector_section_sized<R>(
     sticky_viewport: Option<Rect>,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<egui::Response> {
-    let default_open = InspectorSection::ALL
-        .into_iter()
-        .find(|section| section.id() == key)
-        .map_or(primary, InspectorSection::default_open);
-    let has_action = matches!(key, "materials" | "time_cost_estimates");
+    let style = SectionStyle {
+        default_open: InspectorSection::ALL
+            .into_iter()
+            .find(|section| section.id() == key)
+            .map_or(primary, InspectorSection::default_open),
+        has_action: matches!(key, "materials" | "time_cost_estimates"),
+        flush: key == "outliner",
+    };
+    inspector_section_styled(ui, title, key, style, fill_height, sticky_viewport, contents)
+}
+
+fn inspector_section_styled<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    key: &'static str,
+    style: SectionStyle,
+    fill_height: Option<f32>,
+    sticky_viewport: Option<Rect>,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<egui::Response> {
+    let SectionStyle {
+        default_open,
+        has_action,
+        flush,
+    } = style;
     let id = ui.make_persistent_id(key);
     // A lone section fills its pane without changing its saved disclosure.
     let mut state = fill_height.is_none().then(|| {
@@ -5770,7 +5809,7 @@ fn inspector_section_sized<R>(
 
     ui.scope(|ui| {
         ui.set_min_width(ui.available_width());
-        let body_margin = if key == "outliner" {
+        let body_margin = if flush {
             ui.spacing_mut().item_spacing.y = 4.;
             egui::Margin::ZERO
         } else {
@@ -5830,6 +5869,34 @@ fn inspector_section_sized<R>(
         }
         header
     })
+}
+
+/// A compact two-way choice between the whole project and the selection, shared by
+/// the stages that cover either. `hover` explains what the whole project and the
+/// selection cover, in that order. The selection is disabled when nothing is selected.
+pub(super) fn scope_control(ui: &mut egui::Ui, selection: &mut bool, can_select: bool, hover: [&str; 2]) {
+    let colors = Palette::for_ui(ui);
+    egui::Frame::new()
+        .stroke(Stroke::new(1., colors.border))
+        .corner_radius(6)
+        .inner_margin(2)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                for (value, label, hover, enabled) in [
+                    (false, tr!("estimate_stage.scope_whole"), hover[0], true),
+                    (true, tr!("estimate_stage.scope_selection"), hover[1], can_select),
+                ] {
+                    let response = ui
+                        .add_enabled(enabled, egui::Button::selectable(*selection == value, label).corner_radius(4))
+                        .on_hover_text(hover)
+                        .on_disabled_hover_text(hover);
+                    if response.clicked() {
+                        *selection = value;
+                    }
+                }
+            });
+        });
 }
 
 fn inspector_search<'a>(ui: &egui::Ui, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {

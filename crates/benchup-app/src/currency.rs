@@ -99,7 +99,12 @@ fn decimals(value: &str) -> usize {
 
 pub(super) fn format_value(currency: &str, amount: f64) -> String {
     let precision = decimals(currency);
-    format!("{amount:.precision$}")
+    let text = format!("{amount:.precision$}");
+    // An empty sum or a tiny negative amount would otherwise read "-0.00".
+    match text.strip_prefix('-') {
+        Some(digits) if digits.chars().all(|ch| ch == '0' || ch == '.') => digits.to_owned(),
+        _ => text,
+    }
 }
 
 pub(super) fn price_input<'a>(currency: &str, value: &'a mut f64) -> egui::DragValue<'a> {

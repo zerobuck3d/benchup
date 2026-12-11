@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Cotes finies - vérifier avant de couper",
   "cutting_plan.group": "GROUPE",
   "cutting_plan.mark": "REPÈRE",
-  "cutting_plan.material_x_x": "Matériau : {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Matériau : {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Surface nette débitée : {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Surface nette débitée : {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Aucune pièce 3D visible avec un matériau de débit attribué. Attribuez un matériau depuis la table de prix des débits dans Infos sur l'entité. Modélisez chaque planche comme un groupe/composant séparé ou un solide disjoint. Sélectionnez une planche ou un ensemble, ou utilisez le projet entier.",
   "cutting_plan.omitted_items": {
     "one": "Omis : {count} élément sans matériau brut attribué ni épaisseur utilisable.",
     "other": "Omis : {count} éléments sans matériau brut attribué ni épaisseur utilisable."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark} : {count} pièce, {width} x {length} - choisir un brut plus grand",
-    "other": "{mark} : {count} pièces, {width} x {length} - choisir un brut plus grand"
+    "one": "{mark} : {count} pièce, {width} × {length} - choisir un brut plus grand",
+    "other": "{mark} : {count} pièces, {width} × {length} - choisir un brut plus grand"
   },
   "cutting_plan.page_number": "Page {page} / {count}",
   "cutting_plan.qty": "QTÉ",
   "cutting_plan.rotation_used": " (rotation utilisée)",
-  "cutting_plan.section_t_x_w": "SECTION (É x L)",
+  "cutting_plan.section_t_x_w": "SECTION (É × L)",
   "cutting_plan.selected_parts_visible_only": "Pièces sélectionnées (visibles uniquement)",
   "cutting_plan.sizes": {
     "one": "{count} format",
@@ -821,26 +821,49 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "Le nombre de bruts ne couvre que les pièces qui y tiennent ; les pièces trop grandes sont listées à part.",
   "cutting_plan.stock_page_heading": "{} {} sur {}",
   "cutting_plan.stock_required": {
-    "one": "Brut nécessaire : {count} pièce de brut | Trait de scie : {kerf}",
-    "other": "Brut nécessaire : {count} pièces de brut | Trait de scie : {kerf}"
+    "one": "Brut nécessaire : {count} panneau | Trait de scie : {kerf}",
+    "other": "Brut nécessaire : {count} panneaux | Trait de scie : {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Brut : {} x {} | Trait de scie : {} | Gris : chute / trait de scie",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Brut : {} × {} | Trait de scie : {} | Gris : chute / trait de scie",
   "cutting_plan.the_project_name_is_too_long_to_fit": "Le nom du projet est trop long pour tenir au-dessus des étiquettes d'atelier.",
   "cutting_plan.unnamed_part": "Pièce sans nom",
   "cutting_plan.workshop_labels": "Étiquettes d'atelier",
+  "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calcul du débit…",
   "cutting_view.costs": "Coûts",
-  "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "Impossible de calculer le plan de débit.",
+  "cutting_view.layout_options": "Disposition",
+  "cutting_view.lead": "Dimensions finies des pièces visibles auxquelles un matériau est attribué. Cliquez sur une ligne ou une pièce pour la sélectionner dans le modèle.",
   "cutting_view.mark": "Repère",
   "cutting_view.material": "Matériau",
+  "cutting_view.material_heading": "Matériau : {} ({})",
+  "cutting_view.material_cost": "Coût du matériau",
+  "cutting_view.net_area": "Surface nette découpée",
+  "cutting_view.net_area_total": "Surface nette découpée totale",
+  "cutting_view.oversized_piece": {
+    "one": "{mark} : {count} pièce, {size} - choisir un brut plus grand",
+    "other": "{mark} : {count} pièces, {size} - choisir un brut plus grand"
+  },
   "cutting_view.parts": "Pièces",
+  "cutting_view.percent": "{value} %",
+  "cutting_view.pieces": "Pièces",
+  "cutting_view.quantity": "Qté",
+  "cutting_view.sheet_count": {
+    "one": "{count} panneau",
+    "other": "{count} panneaux"
+  },
   "cutting_view.sheets": "Panneaux",
-  "cutting_view.size": "Format",
+  "cutting_view.stock_to_buy": "Matériau à acheter",
+  "cutting_view.summary": "Résumé",
   "cutting_view.total": "Total",
   "cutting_view.used_area_amount": "Surface utilisée ({currency})",
+  "cutting_view.used_area_cost": "Coût de la surface utilisée",
   "cutting_view.used_area_note": "La surface utilisée facture chaque panneau selon la surface qui y est découpée. Les chutes conservées ne sont pas comptées.",
+  "cutting_view.waste": "Chute",
   "cutting_view.whole_sheets_amount": "Panneaux entiers ({currency})",
+  "estimate_stage.scope_selection": "Sélection",
+  "estimate_stage.scope_whole": "Projet entier",
   "desktop_files.missing_project_output_path": "Chemin de sortie du projet BenchUp manquant",
   "desktop_files.missing_sketchup_file_path": "Chemin du fichier SketchUp manquant",
   "drawing_groups.the_drawing_could_not_be_grouped": "Impossible de grouper le dessin",
@@ -2083,8 +2106,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Certaines pièces nécessitent un brut plus grand. Leur coût est exclu.",
   "time_estimates.stain": "Teinte",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} pièce brute n'a pas de prix. Ajoutez les prix dans Paramètres → Matériau.",
-    "other": "{count} pièces brutes n'ont pas de prix. Ajoutez les prix dans Paramètres → Matériau."
+    "one": "{count} panneau n'a pas de prix. Ajoutez les prix dans Paramètres → Matériau.",
+    "other": "{count} panneaux n'ont pas de prix. Ajoutez les prix dans Paramètres → Matériau."
   },
   "time_estimates.task": "Tâche",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "Le produit sélectionné n'est plus dans Paramètres → Matériau. Choisissez un remplacement ou effacez-le.",

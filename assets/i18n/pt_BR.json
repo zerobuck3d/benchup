@@ -795,23 +795,23 @@
   "cutting_plan.footer_note": "Medidas finais - confira antes de cortar",
   "cutting_plan.group": "GRUPO",
   "cutting_plan.mark": "MARCA",
-  "cutting_plan.material_x_x": "Material: {} ({} x {} x {})",
+  "cutting_plan.material_x_x": "Material: {} ({} × {} × {})",
   "cutting_plan.mm": "{} mm",
   "cutting_plan.mm_2": "{}.{:01} mm",
-  "cutting_plan.net_cut_area_m2": "{pieces} | Área líquida de corte: {area:.2} m2",
+  "cutting_plan.net_cut_area_m2": "{pieces} | Área líquida de corte: {area:.2} m²",
   "cutting_plan.no_visible_three_dimensional_parts_with_assigned_stock": "Nenhuma peça tridimensional visível com material de matéria-prima atribuído foi encontrada. Atribua um material da tabela de preços de matéria-prima em Informações da entidade. Modele cada tábua como um grupo/componente separado ou um sólido desconectado. Selecione uma tábua ou montagem, ou use o projeto inteiro.",
   "cutting_plan.omitted_items": {
     "one": "Omitido: {count} item sem material de matéria-prima atribuído ou espessura utilizável.",
     "other": "Omitidos: {count} itens sem material de matéria-prima atribuído ou espessura utilizável."
   },
   "cutting_plan.oversized_cut": {
-    "one": "{mark}: {count} peça, {width} x {length} - escolha uma matéria-prima maior",
-    "other": "{mark}: {count} peças, {width} x {length} - escolha uma matéria-prima maior"
+    "one": "{mark}: {count} peça, {width} × {length} - escolha uma matéria-prima maior",
+    "other": "{mark}: {count} peças, {width} × {length} - escolha uma matéria-prima maior"
   },
   "cutting_plan.page_number": "Página {page} / {count}",
   "cutting_plan.qty": "QTD",
   "cutting_plan.rotation_used": " (com rotação)",
-  "cutting_plan.section_t_x_w": "SEÇÃO (E x L)",
+  "cutting_plan.section_t_x_w": "SEÇÃO (E × L)",
   "cutting_plan.selected_parts_visible_only": "Peças selecionadas (somente visíveis)",
   "cutting_plan.sizes": {
     "one": "{count} medida",
@@ -821,25 +821,46 @@
   "cutting_plan.stock_count_covers_fitting_cuts_only_oversized_cuts": "A contagem de matéria-prima considera só os cortes que cabem; cortes grandes demais são listados à parte.",
   "cutting_plan.stock_page_heading": "{} {} de {}",
   "cutting_plan.stock_required": {
-    "one": "Matéria-prima necessária: {count} peça de matéria-prima | Espessura da serra: {kerf}",
-    "other": "Matéria-prima necessária: {count} peças de matéria-prima | Espessura da serra: {kerf}"
+    "one": "Matéria-prima necessária: {count} chapa | Espessura da serra: {kerf}",
+    "other": "Matéria-prima necessária: {count} chapas | Espessura da serra: {kerf}"
   },
-  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Matéria-prima: {} x {} | Espessura do corte: {} | Cinza: sobra / espessura do corte",
+  "cutting_plan.stock_x_kerf_gray_offcut_kerf": "Matéria-prima: {} × {} | Espessura do corte: {} | Cinza: sobra / espessura do corte",
   "cutting_plan.the_project_name_is_too_long_to_fit": "O nome do projeto é longo demais para caber acima das etiquetas de oficina.",
   "cutting_plan.unnamed_part": "Peça sem nome",
   "cutting_plan.workshop_labels": "Etiquetas de oficina",
+  "cutting_view.area_m2": "{area:.2} m²",
   "cutting_view.calculating": "Calculando o plano de corte…",
   "cutting_view.costs": "Custos",
-  "cutting_view.dimensions": "{} × {} × {}",
+  "cutting_view.dimensions_mm": "{} × {} × {} mm",
   "cutting_view.layout_failed": "Não foi possível calcular o plano de corte.",
+  "cutting_view.layout_options": "Disposição",
+  "cutting_view.lead": "Medidas finais de corte das peças visíveis com material atribuído. Clique em uma linha ou peça para selecioná-la no modelo.",
   "cutting_view.mark": "Marca",
   "cutting_view.material": "Material",
+  "cutting_view.material_heading": "Material: {} ({})",
+  "cutting_view.material_cost": "Custo de material",
+  "cutting_view.net_area": "Área líquida de corte",
+  "cutting_view.net_area_total": "Área líquida de corte total",
+  "cutting_view.oversized_piece": {
+    "one": "{mark}: {count} peça, {size} - escolha uma matéria-prima maior",
+    "other": "{mark}: {count} peças, {size} - escolha uma matéria-prima maior"
+  },
   "cutting_view.parts": "Peças",
+  "cutting_view.percent": "{value}%",
+  "cutting_view.pieces": "Peças",
+  "cutting_view.quantity": "Qtd.",
+  "cutting_view.sheet_count": {
+    "one": "{count} chapa",
+    "other": "{count} chapas"
+  },
   "cutting_view.sheets": "Chapas",
-  "cutting_view.size": "Medida",
+  "cutting_view.stock_to_buy": "Material a comprar",
+  "cutting_view.summary": "Resumo",
   "cutting_view.total": "Total",
   "cutting_view.used_area_amount": "Área usada ({currency})",
+  "cutting_view.used_area_cost": "Custo da área usada",
   "cutting_view.used_area_note": "A área usada precifica cada chapa pela área cortada dela. Sobras guardadas para uso futuro não são contadas.",
+  "cutting_view.waste": "Desperdício",
   "cutting_view.whole_sheets_amount": "Chapas inteiras ({currency})",
   "drawing_groups.the_drawing_could_not_be_grouped": "Não foi possível agrupar o desenho",
   "entity_gizmo.axis_lengths": "Comprimentos nos eixos: {}. {}. {}.",
@@ -2081,8 +2102,8 @@
   "time_estimates.some_cuts_need_larger_stock_their_cost_is": "Alguns cortes precisam de matéria-prima maior. O custo deles foi excluído.",
   "time_estimates.stain": "Tingidor",
   "time_estimates.stock_pieces_without_price": {
-    "one": "{count} peça de matéria-prima está sem preço. Adicione preços em Configurações → Material.",
-    "other": "{count} peças de matéria-prima estão sem preço. Adicione preços em Configurações → Material."
+    "one": "{count} chapa está sem preço. Adicione preços em Configurações → Material.",
+    "other": "{count} chapas estão sem preço. Adicione preços em Configurações → Material."
   },
   "time_estimates.task": "Tarefa",
   "time_estimates.the_selected_product_is_no_longer_in_settings": "O produto selecionado não está mais em Configurações → Material. Escolha um substituto ou limpe o campo.",
@@ -2300,6 +2321,8 @@
   "wood_glue.estimate_label": "Cobertura de cola de madeira (projeto inteiro)",
   "wood_glue.estimate_note": "Cobertura de cola de madeira (projeto inteiro): {area}",
   "wood_glue.area_m2": "{value} m²",
+  "estimate_stage.scope_selection": "Seleção",
+  "estimate_stage.scope_whole": "Projeto inteiro",
   "desktop_files.missing_project_output_path": "Missing BenchUp project output path",
   "desktop_files.missing_sketchup_file_path": "Missing SketchUp file path",
   "settings.export_scales": "Escalas de exportação",
