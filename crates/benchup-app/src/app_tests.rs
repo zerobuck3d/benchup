@@ -204,8 +204,8 @@ fn walk_button_places_eye_on_a_face_and_movement_keys_do_not_edit() {
     h.app.doc.camera.set_standard_view(benchup_core::StandardView::Top);
     h.app.fit(&h.ctx);
     let original_camera = h.app.doc.camera.clone();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Walk"));
+    let walk_button = accessible_control_position(&mut h, "Walk");
+    h.click(walk_button);
     assert_eq!(h.app.tool, Tool::Walk);
     assert!(h.app.walk.person.is_none());
     h.click(h.at(DVec3::ZERO));
@@ -240,19 +240,19 @@ fn walk_toggle_restores_original_camera_for_each_session() {
         h.app.doc.camera.fov = 60_f64.to_radians();
         h.app.fit(&h.ctx);
         let original = h.app.doc.camera.clone();
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Walk"));
+        let walk_button = accessible_control_position(&mut h, "Walk");
+        h.click(walk_button);
         h.click(h.at(DVec3::ZERO));
         h.key(Key::W);
         assert_ne!(h.app.doc.camera, original);
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Walk"));
+        let walk_button = accessible_control_position(&mut h, "Walk");
+        h.click(walk_button);
         assert_eq!(h.app.tool, Tool::Select);
         assert!(h.app.walk.person.is_none());
         assert_eq!(h.app.doc.camera, original);
         // Canceling placement also leaves the original view intact.
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, "Walk"));
+        let walk_button = accessible_control_position(&mut h, "Walk");
+        h.click(walk_button);
         h.key(Key::Escape);
         assert_eq!(h.app.doc.camera, original);
     }
@@ -539,18 +539,37 @@ impl Harness {
         // control access and cached row positions do not depend on defaults.
         // Fresh-layout defaults and restoration have separate preference tests.
         use sidebar::InspectorSection::*;
-        let order = [Outliner, EntityInfo, Units, Components, Tags, Display, View,
-            TimeCostEstimates, Materials, History, Appearance, Router];
+        let order = [Outliner, EntityInfo,
+            TimeCostEstimates, Materials, History, Router, Joints];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
-        for key in ["outliner", "entity_info", "units", "components", "tags",
-            "display", "view", "time_cost_estimates", "materials", "history"] {
+        for key in ["outliner", "entity_info",
+            "time_cost_estimates", "materials", "history"] {
             sidebar::set_section_open(&harness.ctx, key, true);
         }
         harness.frame(vec![], egui::Modifiers::NONE);
         harness.frame(vec![], egui::Modifiers::NONE);
         harness
     }
+
+    fn open_viewport_display_menu(&mut self) -> egui::FullOutput {
+        if !self.app.display_menu_open {
+            let button = accessible_control_position(self, "Display");
+            self.click(button);
+        }
+        let output = self.frame(vec![], egui::Modifiers::NONE);
+        assert!(self.app.display_menu_open);
+        output
+    }
+
+    fn open_viewport_units_menu(&mut self) -> egui::FullOutput {
+        let button = accessible_control_position(self, "Units");
+        self.click(button);
+        let output = self.frame(vec![], egui::Modifiers::NONE);
+        assert!(self.app.units_menu_open);
+        output
+    }
+
     fn frame(
         &mut self,
         mut events: Vec<egui::Event>,
@@ -574,6 +593,7 @@ impl Harness {
             .unwrap()
             .maximized = Some(self.maximized);
         let app = &mut self.app;
+        app.raw_input_hook(&self.ctx, &mut input);
         let mut output = self
             .ctx
             .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
@@ -803,6 +823,32 @@ fn toolbar_window_actions_remain_accessible_at_minimum_width() {
             assert_eq!(window_commands(&output), &[command], "width {width}");
             assert!(h.app.doc.model.edges.is_empty());
         }
+    }
+}
+
+#[test]
+fn theme_toggle_applies_before_the_next_frame() {
+    let mut h = Harness::new();
+    h.ctx.set_theme(egui::Theme::Light);
+    for (label, before, after) in [
+        ("Switch to dark mode", egui::Theme::Light, egui::Theme::Dark),
+        ("Switch to light mode", egui::Theme::Dark, egui::Theme::Light),
+    ] {
+        let button = accessible_control_position(&mut h, label);
+        h.click(button);
+        assert_eq!(h.ctx.theme(), before);
+
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        assert_eq!(h.ctx.theme(), after);
+        let toolbar_fill = match after {
+            egui::Theme::Dark => Palette::new(true).canvas,
+            egui::Theme::Light => Color32::from_gray(235),
+        };
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.rect.width() == h.size.x && rect.rect.height() == 64.
+                    && rect.fill == toolbar_fill)
+        }));
     }
 }
 
@@ -3470,7 +3516,28 @@ fn dropdown_position(output: &egui::FullOutput, includes: impl Fn(Pos2) -> bool)
         .expect("Missing vector dropdown indicator")
 }
 
-fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+fn accessible_control_position(h: &mut Harness, label: &str) -> Pos2 {
+    h.ctx.enable_accesskit();
+    let mut nodes = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        if let Some(update) = output.platform_output.accesskit_update {
+            nodes.extend(update.nodes);
+        }
+    }
+    let bounds = nodes
+        .values()
+        .find(|node| node.label() == Some(label))
+        .unwrap_or_else(|| panic!("Missing accessible control: {label}"))
+        .bounds()
+        .unwrap();
+    Pos2::new(
+        ((bounds.x0 + bounds.x1) * 0.5) as f32,
+        ((bounds.y0 + bounds.y1) * 0.5) as f32,
+    )
+}
+
+fn find_text_position(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
     fn locate(shape: &egui::Shape, label: &str) -> Option<Pos2> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text == label => {
@@ -3484,7 +3551,10 @@ fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
         .shapes
         .iter()
         .find_map(|shape| locate(&shape.shape, label))
-        .unwrap_or_else(|| panic!("Missing UI text: {label}"))
+}
+
+fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+    find_text_position(output, label).unwrap_or_else(|| panic!("Missing UI text: {label}"))
 }
 
 fn menu_text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
@@ -3542,6 +3612,26 @@ fn open_context_menu(h: &mut Harness, point: Pos2) -> egui::FullOutput {
     h.pointer(point, egui::PointerButton::Secondary, true, false);
     h.pointer(point, egui::PointerButton::Secondary, false, false);
     h.frame(vec![], egui::Modifiers::NONE)
+}
+
+#[test]
+fn hovering_the_logo_opens_the_main_menu_and_escape_dismisses_it() {
+    let mut h = Harness::new();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let hover_logo = vec![egui::Event::PointerMoved(Harness::MAIN_MENU_BUTTON)];
+    h.frame(hover_logo.clone(), egui::Modifiers::NONE);
+    assert!(egui::Popup::is_any_open(&h.ctx));
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&menu, tr!("app.file"));
+
+    h.key(Key::Escape);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    h.frame(
+        vec![egui::Event::PointerMoved(h.app.viewport.center())],
+        egui::Modifiers::NONE,
+    );
+    h.frame(hover_logo, egui::Modifiers::NONE);
+    assert!(egui::Popup::is_any_open(&h.ctx));
 }
 
 #[test]
@@ -3850,9 +3940,6 @@ fn context_menu_lock_protects_delete_and_hide_can_be_reversed_from_outliner() {
     h.click(text_position(&menu, "Hide"));
     assert!(h.app.selected.is_empty());
     assert!(h.app.doc.model.hidden.contains(&id));
-    let tree = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&tree, "Geometry (1)"));
-    h.frame(vec![], egui::Modifiers::NONE);
     let tree = h.frame(vec![], egui::Modifiers::NONE);
     let row = text_position(&tree, &format!("#{id}"));
     let menu = open_context_menu(&mut h, row);
@@ -5370,6 +5457,56 @@ fn properties_output(h: &mut Harness) -> egui::FullOutput {
     })
 }
 
+#[test]
+fn fit_commands_frame_geometry_above_the_tools_toolbar() {
+    let mut h = Harness::new();
+    let lo = DVec3::new(-2., -1., 0.);
+    let hi = DVec3::new(2., 1., 9.);
+    let object = ui_solid_box(&mut h.app.doc.model, lo, hi);
+    h.app.selected.insert(object);
+    let center = (lo + hi) * 0.5;
+    for viewport_size in [
+        egui::vec2(1400., 250.),
+        egui::vec2(420., 220.),
+        egui::vec2(480., 90.),
+    ] {
+        let viewport = Rect::from_min_size(egui::pos2(25., 60.), viewport_size);
+        h.app.viewport = viewport;
+        let mut usable = viewport;
+        if let Some(rail) = h.app.tool_rail_rect(viewport) {
+            usable.max.y = rail.top();
+        }
+        for projection in [
+            benchup_core::Projection::Perspective,
+            benchup_core::Projection::Parallel,
+        ] {
+            h.app.doc.camera.projection = projection;
+            for fit_selection in [false, true] {
+                if fit_selection {
+                    h.app.fit_selection(&h.ctx);
+                } else {
+                    h.app.fit(&h.ctx);
+                }
+                let view = h.app.doc.camera.view(dv(viewport_size));
+                let project = |point| viewport.min + pv(view.project(point).unwrap());
+                assert!(project(center).distance(usable.center()) < 0.001);
+                for [x, y, z] in [
+                    [lo.x, lo.y, lo.z],
+                    [lo.x, lo.y, hi.z],
+                    [lo.x, hi.y, lo.z],
+                    [lo.x, hi.y, hi.z],
+                    [hi.x, lo.y, lo.z],
+                    [hi.x, lo.y, hi.z],
+                    [hi.x, hi.y, lo.z],
+                    [hi.x, hi.y, hi.z],
+                ] {
+                    assert!(usable.contains(project(DVec3::new(x, y, z))));
+                }
+            }
+        }
+    }
+}
+
 fn properties_outline(model: &mut Model, points: &[DVec3]) -> u64 {
     let before: BTreeSet<_> = model.faces.keys().copied().collect();
     for i in 0..points.len() {
@@ -5379,6 +5516,92 @@ fn properties_outline(model: &mut Model, points: &[DVec3]) -> u64 {
         }
     }
     *model.faces.keys().find(|id| !before.contains(id)).unwrap()
+}
+
+#[test]
+fn properties_display_compact_part_dimensions() {
+    let mut h = Harness::new();
+    let id = ui_solid_box(
+        &mut h.app.doc.model,
+        DVec3::ZERO,
+        DVec3::new(1.234, 0.28, 0.06),
+    );
+    h.app.doc.display.units.length = benchup_core::LengthUnit::Meters;
+    h.app.doc.display.units.precision.length = Some(3);
+    h.app.selected = BTreeSet::from([id]);
+
+    let output = properties_output(&mut h);
+    for value in ["1.2", "0.3", "0.1"] {
+        text_position(&output, value);
+    }
+    assert!(find_text_position(&output, "Solid box").is_none());
+    assert!(find_text_position(&output, "Duplicate").is_none());
+    assert!(find_text_position(&output, "Hide").is_none());
+    text_position(&output, "Surface area");
+
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let hide = text_position(&output, "Hide");
+    assert!(hide.y > h.size.y - 70.);
+    assert!(text_position(&output, "Duplicate").x < hide.x);
+
+    sidebar::set_section_open(&h.ctx, "entity_info", false);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let name = text_position(&output, "Solid box");
+    let category = text_position(&output, "Boards");
+    assert!(name.y < category.y);
+    assert!(category.y < text_position(&output, "SELECTION").y);
+    assert!(category.y < text_position(&output, "Parts").y);
+    assert_eq!(text_position(&output, "Hide"), hide);
+
+    h.click(text_position(&output, "Duplicate"));
+    let copy = *h.app.selected.first().unwrap();
+    assert_ne!(copy, id);
+    assert!(h.app.doc.model.objects.contains_key(&copy));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let identical_parts = text_position(&output, "2 identical parts");
+    assert!(identical_parts.y < text_position(&output, "SELECTION").y);
+    h.click(hide);
+    assert!(h.app.doc.model.hidden.contains(&copy));
+}
+
+#[test]
+fn joints_section_opens_the_selected_parts_saved_joint() {
+    use benchup_core::{
+        connections::{Connection, ConnectionOperation},
+        joinery::JointSettings,
+    };
+
+    let mut h = Harness::new();
+    h.size.y = 1400.;
+    h.app.doc.display.face_style = benchup_core::FaceStyle::Shaded;
+    sidebar::set_section_open(&h.ctx, "joints", true);
+    let model = &mut h.app.doc.model;
+    let top = ui_solid_box(model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+    let leg = ui_solid_box(model, DVec3::X * 0.25, DVec3::new(0.55, 0.1, 0.04));
+    model.objects.get_mut(&leg).unwrap().name = "Leg".into();
+    let joint = model
+        .add_connection(Connection {
+            members: [top, leg],
+            entry_face: None,
+            operation: ConnectionOperation::Joinery(JointSettings::default()),
+        })
+        .unwrap();
+    let before = model.clone();
+    let pair = BTreeSet::from([top, leg]);
+    h.app.selected = pair.clone();
+    assert_eq!(h.app.selected_joint_ids(), vec![joint]);
+    h.app.selected.clear();
+    assert!(h.app.selected_joint_ids().is_empty());
+    h.app.selected.insert(top);
+
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let row = text_position(&output, "Mortise and tenon\nWith Leg");
+    assert!(text_position(&output, "JOINTS").y < row.y);
+    h.click(row);
+    assert_eq!(h.app.selected, pair);
+    assert!(h.app.joinery.open);
+    assert_eq!(h.app.doc.model, before);
+    assert!(!h.app.project.modified);
 }
 
 #[test]
@@ -6083,7 +6306,7 @@ fn fractional_unit_controls_update_tape_measurements_without_model_edits() {
 
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
-    h.size.y = 2000.;
+    h.open_viewport_units_menu();
     let model = h.app.doc.model.clone();
     for (current, choice) in [
         ("Meters (m)", "Inches (in)"),
@@ -6097,6 +6320,8 @@ fn fractional_unit_controls_update_tape_measurements_without_model_edits() {
     }
     assert_eq!(h.app.doc.display.units.length_format, LengthFormat::Fractional);
     assert_eq!(h.app.doc.display.units.fraction_denominator, 32);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    menu_text_position(&output, "18 3/4 in");
     h.app.set_tool(Tool::TapeMeasure);
     h.app.measurement = Some(measurement_tools::Measurement {
         points: vec![DVec3::ZERO, DVec3::X * (5.5 * 0.0254)],
@@ -6111,15 +6336,17 @@ fn fractional_unit_controls_update_tape_measurements_without_model_edits() {
 }
 
 #[test]
-fn units_section_controls_change_measurements_without_editing_geometry() {
+fn units_menu_controls_change_measurements_without_editing_geometry() {
     use benchup_core::{AngleUnit, AreaUnit, LengthUnit, UnitSettings, VolumeUnit};
 
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
-    h.size.y = 2000.;
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "Properties").y < text_position(&output, "Units").y);
-    assert!(text_position(&output, "Units").y < text_position(&output, "Components").y);
+    h.open_viewport_display_menu();
+    let display = accessible_control_position(&mut h, "Display");
+    let units = accessible_control_position(&mut h, "Units");
+    assert!(units.x > display.x && (units.y - display.y).abs() < 4.);
+    h.open_viewport_units_menu();
+    assert!(!h.app.display_menu_open);
     let model = h.app.doc.model.clone();
     for (current, choice) in [
         ("Meters (m)", "Feet (ft)"),
@@ -6144,6 +6371,9 @@ fn units_section_controls_change_measurements_without_editing_geometry() {
     );
     assert_eq!(h.app.doc.model, model);
     assert!(!h.app.project.modified);
+    h.open_viewport_display_menu();
+    assert!(!h.app.units_menu_open);
+    h.key(Key::Escape);
 
     let solid = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
     h.app.selected = BTreeSet::from([solid]);
@@ -6184,13 +6414,13 @@ fn precision_controls_independently_update_measurement_displays() {
 
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
-    h.size.y = 2000.;
+    h.open_viewport_units_menu();
     let model = h.app.doc.model.clone();
     for (label, choice) in [
-        ("Length precision", "0"),
-        ("Area precision", "0.0"),
-        ("Volume precision", "0.0000"),
-        ("Angle precision", "0.000000"),
+        ("Meters (m)", "0"),
+        ("Square meters (m²)", "0.0"),
+        ("Cubic meters (m³)", "0.0000"),
+        ("Degrees (°)", "0.000000"),
     ] {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         let y = text_position(&output, label).y;
@@ -6214,6 +6444,7 @@ fn precision_controls_independently_update_measurement_displays() {
     );
     assert_eq!(h.app.doc.model, model);
     assert!(!h.app.project.modified);
+    h.key(Key::Escape);
 
     let solid = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
     h.app.selected = BTreeSet::from([solid]);
@@ -6244,33 +6475,42 @@ fn sidebar_sections_collapse_and_display_controls_change_saved_settings() {
     // Make all sections accessible in the viewport without scrolling.
     h.size.y = 2600.;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    for title in ["Components", "Tags", "Display"] {
+    for title in ["SELECTION", "MATERIALS"] {
         text_position(&output, title);
     }
-    h.click(text_position(&output, "Properties"));
-    for _ in 0..30 {
-        h.frame(vec![], egui::Modifiers::NONE);
-    }
+
     let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Axes"));
     h.key(Key::Escape);
     assert!(!h.app.doc.display.axes);
     assert!(h.app.project.modified);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let display_y = text_position(&output, "Display").y;
-    h.click(text_position(&output, "Components"));
+    let materials_y = text_position(&output, "MATERIALS").y;
+    h.click(text_position(&output, "SELECTION"));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    // The next section moves up when Components is collapsed.
-    assert!(text_position(&output, "Display").y < display_y - 30.);
-    h.click(text_position(&output, "Components"));
+    // The next section moves up when Properties is collapsed.
+    assert!(text_position(&output, "MATERIALS").y < materials_y - 30.);
+    assert!(text_position(&output, "Nothing selected").y < text_position(&output, "SELECTION").y);
+    assert!(find_text_position(&output, "Select an entity to see its details.").is_none());
+    h.click(text_position(&output, "SELECTION"));
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "No components yet");
+    text_position(&output, "Select an entity to see its details.");
+    assert!(find_text_position(&output, "JOINTS").is_none());
+    h.app.doc.display.face_style = benchup_core::FaceStyle::Shaded;
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&output, "MATERIALS").is_none());
+    h.click(text_position(&output, "JOINTS"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(
+        text_position(&output, "JOINTS").y
+            < text_position(&output, "Select a part to see its joints.").y
+    );
     let saved = Document::from_json(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
     assert!(!saved.display.axes);
 }
@@ -6283,24 +6523,24 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
     h.size.y = 3000.;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Components"));
+    h.click(text_position(&output, "SELECTION"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "Components");
-    let to = text_position(&output, "Outliner") - egui::vec2(0., 12.);
+    let from = text_position(&output, "SELECTION");
+    let to = text_position(&output, "Parts") - egui::vec2(0., 12.);
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
     h.pointer(to, egui::PointerButton::Primary, false, false);
-    assert_eq!(h.app.inspector_order[0], InspectorSection::Components);
+    assert_eq!(h.app.inspector_order[0], InspectorSection::EntityInfo);
     assert!(!h.app.project.modified);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "Components").y < text_position(&output, "Outliner").y);
+    assert!(text_position(&output, "SELECTION").y < text_position(&output, "Parts").y);
     // A section alone in its area opens automatically and cannot collapse.
-    h.click(text_position(&output, "Components"));
+    h.click(text_position(&output, "SELECTION"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "No components yet");
+    text_position(&output, "Select an entity to see its details.");
 
-    let from = text_position(&output, "Components");
-    let mut to = text_position(&output, "Display") + egui::vec2(0., 8.);
+    let from = text_position(&output, "SELECTION");
+    let mut to = text_position(&output, "MATERIALS") + egui::vec2(0., 8.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
@@ -6309,17 +6549,12 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
         h.app.inspector_order,
         [
             InspectorSection::Outliner,
-            InspectorSection::EntityInfo,
-            InspectorSection::Units,
-            InspectorSection::Tags,
-            InspectorSection::Components,
-            InspectorSection::Display,
-            InspectorSection::View,
             InspectorSection::TimeCostEstimates,
+            InspectorSection::EntityInfo,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
+            InspectorSection::Joints,
         ]
     );
     let order = h.app.inspector_order;
@@ -6343,45 +6578,50 @@ fn sidebar_drag_moves_the_entire_panel_and_snaps_its_neighbors_and_drop() {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "Components");
-    let body_offset = text_position(&output, "No components yet") - from;
-    let neighbor_start = text_position(&output, "Tags").y;
-    let mut to = text_position(&output, "Display") + egui::vec2(0., 8.);
+    h.click(text_position(&output, "MATERIALS"));
+    for _ in 0..30 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let from = text_position(&output, "SELECTION");
+    let body_offset = text_position(&output, "Select an entity to see its details.") - from;
+    let neighbor_start = text_position(&output, "MATERIALS").y;
+    let mut to = text_position(&output, "MATERIALS") + egui::vec2(0., 30.);
     to.x = h.size.x - h.app.inspector_width * 0.5;
     let viewport = h.app.viewport;
     let order = h.app.inspector_order;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "Components").distance(to) < 1.);
-    assert!((text_position(&output, "No components yet") - to - body_offset).length() < 1.);
-    let neighbor_first = text_position(&output, "Tags").y;
+    assert!(text_position(&output, "SELECTION").distance(to) < 1.);
+    assert!((text_position(&output, "Select an entity to see its details.") - to - body_offset).length() < 1.);
+    let neighbor_first = text_position(&output, "MATERIALS").y;
     for _ in 0..8 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_middle = text_position(&output, "Tags").y;
+    let neighbor_middle = text_position(&output, "MATERIALS").y;
     for _ in 0..25 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let neighbor_end = text_position(&output, "Tags").y;
+    let neighbor_end = text_position(&output, "MATERIALS").y;
     assert!(neighbor_first < neighbor_start - 1.);
     assert!((neighbor_middle - neighbor_first).abs() < 0.01);
     assert!((neighbor_end - neighbor_first).abs() < 0.01);
-    assert!(text_position(&output, "Components").distance(to) < 1.);
+    assert!(text_position(&output, "SELECTION").distance(to) < 1.);
     assert_eq!(h.app.inspector_order, order);
     assert_eq!(h.app.viewport, viewport);
     h.pointer(to, egui::PointerButton::Primary, false, false);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let dropping = text_position(&output, "Components");
+    let dropping = text_position(&output, "SELECTION");
     for _ in 0..30 {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let dropped = text_position(&output, "Components");
+    let dropped = text_position(&output, "SELECTION");
     assert!(dropping.distance(dropped) < 0.01);
-    assert!(dropped.y > text_position(&output, "Tags").y);
+    assert!(dropped.y > text_position(&output, "MATERIALS").y);
     assert!((dropped.x - from.x).abs() < 1.);
     assert!(!h.app.project.modified);
 }
@@ -6391,8 +6631,8 @@ fn sidebar_header_drag_cancels_on_escape_or_release_outside_the_inspector() {
     let mut h = Harness::new();
     h.size.y = 2000.;
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "Components");
-    let to = text_position(&output, "Outliner") - egui::vec2(0., 50.);
+    let from = text_position(&output, "SELECTION");
+    let to = text_position(&output, "Parts") - egui::vec2(0., 50.);
     let order = h.app.inspector_order;
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(vec![egui::Event::PointerMoved(to)], egui::Modifiers::NONE);
@@ -6404,7 +6644,7 @@ fn sidebar_header_drag_cancels_on_escape_or_release_outside_the_inspector() {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let from = text_position(&output, "Components");
+    let from = text_position(&output, "SELECTION");
     let outside = h.app.viewport.center();
     h.pointer(from, egui::PointerButton::Primary, true, false);
     h.frame(
@@ -6451,7 +6691,7 @@ fn inspector_toggle_slides_both_sidebars_and_restores_their_widths() {
 }
 
 #[test]
-fn expanding_edge_style_keeps_the_inspector_width_stable() {
+fn expanding_edge_style_in_the_display_menu_keeps_the_viewport_width_stable() {
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
     h.size.y = 2600.;
@@ -6459,6 +6699,7 @@ fn expanding_edge_style_keeps_the_inspector_width_stable() {
         h.frame(vec![], egui::Modifiers::NONE);
     }
     let right = h.app.viewport.right();
+    h.open_viewport_display_menu();
     for _ in 0..2 {
         let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(&output, "Edge style"));
@@ -6480,7 +6721,14 @@ fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
         .make_object(&BTreeSet::from([edge]), true, "Beam")
         .unwrap();
     let before = h.app.doc.model.clone();
-    h.app.begin_component_placement(component, &h.ctx);
+    let add = accessible_control_position(&mut h, tr!("outliner.place_component"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let title = text_position(&output, tr!("cutting_view.parts"));
+    assert!(add.x > title.x && (add.y - title.y).abs() < 4.);
+    h.click(add);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&output, tr!("sidebar.place_instance")));
+    assert!(!h.app.component_library_open);
     assert!(h.app.paste_preview.is_some());
     h.key(Key::Escape);
     assert!(h.app.paste_preview.is_none());
@@ -6503,13 +6751,93 @@ fn library_placement_creates_linked_instance_supports_cancel_and_undo() {
 }
 
 #[test]
-fn view_sidebar_buttons_set_projection_without_resizing() {
+fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
+    fn popup_height(output: &egui::FullOutput, label: &str) -> f32 {
+        let anchor = menu_text_position(output, label);
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(10)
+                        && rect.rect.contains(anchor) =>
+                {
+                    Some(rect.rect.height())
+                }
+                _ => None,
+            })
+            .min_by(f32::total_cmp)
+            .expect("popup frame")
+    }
+
+    let mut h = Harness::new();
+    h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
+    h.size.y = 400.;
+    h.app.display_menu_open = true;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let short_display = popup_height(&output, "Style");
+    assert!(short_display <= h.size.y * 0.66 + 1.);
+
+    h.size.y = 900.;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let tall_display = popup_height(&output, "Style");
+    assert!(tall_display > short_display);
+    assert!(tall_display < h.size.y * 0.66);
+
+    h.click(menu_text_position(&output, "Camera"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let camera_height = popup_height(&output, "Camera");
+    assert!(camera_height < tall_display);
+
+    sidebar::set_section_open(&h.ctx, "display_environment", false);
+    h.click(menu_text_position(&output, "Environment"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(popup_height(&output, "Environment") < camera_height);
+    h.click(menu_text_position(&output, "Style"));
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!((popup_height(&output, "Style") - tall_display).abs() <= 2.);
+
+    h.app.display_menu_open = false;
+    h.app.tags_menu_open = true;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let empty_tags = popup_height(&output, "Add tag");
+    h.app.doc.model.add_tag("Sample").unwrap();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let single_tag = popup_height(&output, "Add tag");
+    assert!(single_tag < 220., "A single tag should fit in a compact menu");
+    let color = accessible_control_position(&mut h, "Color: Sample");
+    h.click(color);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let color_editor = popup_height(&output, "Add tag");
+    assert!(color_editor > single_tag + 100.);
+    assert!(color_editor <= h.size.y * 0.66 + 1.);
+    let close = accessible_control_position(&mut h, "Close color editor");
+    h.click(close);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    assert!((popup_height(&output, "Add tag") - single_tag).abs() <= 2.);
+
+    for index in 0..40 {
+        h.app.doc.model.add_tag(&format!("Tag {index}")).unwrap();
+    }
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let full_tags = popup_height(&output, "Add tag");
+    assert!(empty_tags < full_tags);
+    assert!((full_tags - h.size.y * 0.66).abs() <= 2.);
+}
+
+#[test]
+fn display_menu_camera_buttons_set_projection_without_resizing() {
     let mut h = Harness::new();
     h.ctx.style_mut_of(h.ctx.theme(), |s| s.animation_time = 0.);
     h.size.y = 4000.;
     h.frame(vec![], egui::Modifiers::NONE);
     let width = h.app.viewport.right();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.open_viewport_display_menu();
     h.click(text_position(&output, "Camera"));
     for (label, projection) in [
         ("Parallel", benchup_core::Projection::Parallel),
@@ -6521,10 +6849,12 @@ fn view_sidebar_buttons_set_projection_without_resizing() {
     }
     assert!((h.app.viewport.right() - width).abs() < 0.1);
     assert!(h.app.project.modified);
+    h.key(Key::Escape);
+    assert!(!h.app.display_menu_open);
 }
 
 #[test]
-fn tools_menu_opens_cutting_plan_in_its_section() {
+fn tools_menu_shows_only_screenshot() {
     let mut h = Harness::new();
     let output = h.open_main_menu();
     let edit = menu_text_position(&output, "Edit");
@@ -6533,16 +6863,16 @@ fn tools_menu_opens_cutting_plan_in_its_section() {
     assert!(edit.y < tools.y && tools.y < help.y);
     h.click(tools);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Prepare cutting plan…"));
-    assert_eq!(h.app.main_section, MainSection::CutList);
-    assert!(!h.app.cut_report_selection());
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "Woodworking cutting plan");
-    text_position(&output, tr!("projects.generate_pdf"));
-    assert!(!h.app.project.blocked());
-    assert!(h.app.project.pending.is_none());
-    assert!(!h.app.project.modified);
-    assert!(h.app.doc.history.undo_label().is_none());
+    menu_text_position(&output, tr!("app.screenshot"));
+    for label in [
+        tr!("app.wood_joinery"),
+        tr!("wood_glue.automatic"),
+        tr!("app.generate_time_cost_estimates"),
+        tr!("app.print_workshop_labels"),
+        tr!("app.prepare_cutting_plan"),
+    ] {
+        assert!(find_text_position(&output, label).is_none(), "Unexpected menu entry: {label}");
+    }
 }
 
 #[test]
@@ -6550,8 +6880,7 @@ fn workshop_labels_use_the_shared_cut_report_scope() {
     let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
     h.app.selected.insert(edge);
-    let output = h.open_main_menu_section("Tools");
-    h.click(text_position(&output, "Print Workshop Labels…"));
+    h.app.prepare_cut_report(CutReport::WorkshopLabels);
     assert_eq!(h.app.project.workshop_labels_selection, Some(true));
 
     let output = h.frame(vec![], egui::Modifiers::NONE);
@@ -6622,9 +6951,9 @@ fn materials_section_assigns_catalog_material_as_an_undoable_document_edit() {
             appearance_color: None,
         });
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Properties"));
+    h.click(text_position(&output, "SELECTION"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(text_position(&output, "Materials").y < text_position(&output, "Stock material").y);
+    assert!(text_position(&output, "MATERIALS").y < text_position(&output, "Stock material").y);
     for label in ["Sanding", "Finishing", "Revert to defaults"] {
         assert!(!output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label)
@@ -6763,7 +7092,7 @@ fn shared_finishing_editor_selects_products_for_defaults_and_objects() {
             h.app.general_settings.stock.wood.push(stock);
             h.app.selected = BTreeSet::from([id]);
             let output = h.frame(vec![], egui::Modifiers::NONE);
-            h.click(text_position(&output, "Properties"));
+            h.click(text_position(&output, "SELECTION"));
             Some(id)
         };
         // Let the newly opened settings modal complete its sizing pass.
@@ -7049,7 +7378,7 @@ fn materials_revert_button_clears_only_selected_treatment_overrides_and_is_undoa
     let catalog = h.app.general_settings.stock.clone();
     let customized = h.app.doc.model.clone();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "Properties"));
+    h.click(text_position(&output, "SELECTION"));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     assert!(text_position(&output, "Revert to defaults").y > text_position(&output, "Finishing").y);
     assert!(
@@ -7579,14 +7908,10 @@ fn wood_glue_pointer_clicks_and_automatic_selection_record_one_edit_each() {
     assert_eq!(h.app.doc.history.position(), initial + 3);
     h.app.set_tool(Tool::Select);
     h.app.selected = BTreeSet::from([a, b]);
-    let apply_automatic = |h: &mut Harness| {
-        let output = h.open_main_menu_section(tr!("app.tools"));
-        h.click(menu_text_position(&output, tr!("wood_glue.automatic")));
-    };
-    apply_automatic(&mut h);
+    h.app.glue_selection(&h.ctx);
     assert_eq!(h.app.tool, Tool::Select);
     assert!((h.app.doc.model.wood_glue_area() - 1.0).abs() < 1e-9);
-    apply_automatic(&mut h);
+    h.app.glue_selection(&h.ctx);
     assert_eq!(h.app.doc.history.position(), initial + 4);
     // Clicking a face with automatic partial coverage also toggles it off,
     // even when the pointer is outside the coated contact patch.
@@ -8085,6 +8410,53 @@ fn holding_v_orbits_and_pans_from_any_tool_without_clicking() {
             h.frame(vec![egui::Event::PointerMoved(end + egui::vec2(6., 4.))], egui::Modifiers::NONE);
             assert_eq!(h.app.doc.camera, expected);
         }
+    }
+}
+
+#[test]
+fn holding_v_navigates_across_the_selection_toolbar() {
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        let mut h = Harness::new();
+        let part = ui_solid_box(
+            &mut h.app.doc.model,
+            DVec3::splat(-10.),
+            DVec3::splat(10.),
+        );
+        h.app.selected = BTreeSet::from([part]);
+        h.frame(vec![], modifiers);
+        h.frame(vec![], modifiers);
+
+        let layer = selection_toolbar::layer_id();
+        let toolbar = h.ctx.memory(|memory| memory.area_rect(layer.id)).unwrap();
+        let end = toolbar.left_center() + egui::vec2(8., 0.);
+        let start = end - egui::vec2(12., 0.);
+        assert_eq!(h.ctx.layer_id_at(end), Some(layer));
+        assert_ne!(h.ctx.layer_id_at(start), Some(layer));
+
+        h.frame(vec![egui::Event::PointerMoved(start)], modifiers);
+        let before = h.app.doc.camera.clone();
+        let canvas_frame = h.frame(orbit_key_event(true, modifiers), modifiers);
+        let toolbar_frame = h.frame(vec![egui::Event::PointerMoved(end)], modifiers);
+        assert_eq!(canvas_frame.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert_eq!(toolbar_frame.platform_output.cursor_icon, egui::CursorIcon::None);
+
+        let mut expected = before;
+        if modifiers.shift {
+            expected.pan(DVec2::new(12., 0.), h.app.viewport.height() as f64);
+        } else {
+            expected.orbit_around(DVec2::new(12., 0.), DVec3::ZERO);
+        }
+        assert_eq!(h.app.doc.camera, expected);
+        assert_eq!(h.app.selected, BTreeSet::from([part]));
+
+        let compass = h.app.compass_center().unwrap();
+        let compass_frame = h.frame(vec![egui::Event::PointerMoved(compass)], modifiers);
+        assert_eq!(compass_frame.platform_output.cursor_icon, egui::CursorIcon::None);
+
+        h.frame(orbit_key_event(false, modifiers), modifiers);
+        let released = h.frame(vec![egui::Event::PointerMoved(start)], modifiers);
+        assert_ne!(released.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert_eq!(h.app.doc.camera, expected);
     }
 }
 

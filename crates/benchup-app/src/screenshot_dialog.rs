@@ -272,7 +272,7 @@ fn screenshot_controls(
         ui.radio_value(&mut settings.combined, true, tr!("screenshot_dialog.all_views_in_one_image"));
         ui.add_space(6.);
         ui.text_label(tr!("screenshot_dialog.paper_size"));
-        egui::ComboBox::from_id_salt("screenshot_paper")
+        crate::theme::select_box("screenshot_paper")
             .width(ui.available_width())
             .selected_text(settings.paper.label())
             .show_ui(ui, |ui| {
@@ -280,15 +280,24 @@ fn screenshot_controls(
                     ui.selectable_value(&mut settings.paper, paper, paper.label());
                 }
             });
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut settings.landscape, false, tr!("screenshot_dialog.portrait"));
-            ui.selectable_value(&mut settings.landscape, true, tr!("screenshot_dialog.landscape"));
+        crate::theme::segment_group(ui, |ui| {
+            for (landscape, label) in [
+                (false, tr!("screenshot_dialog.portrait")),
+                (true, tr!("screenshot_dialog.landscape")),
+            ] {
+                if ui
+                    .add(egui::Button::new(label).selected(settings.landscape == landscape))
+                    .clicked()
+                {
+                    settings.landscape = landscape;
+                }
+            }
         });
         screenshot_group_divider(ui);
         ui.text_strong(tr!("screenshot_dialog.export"));
         ui.columns(2, |columns| {
             columns[0].text_label(tr!("screenshot_dialog.format"));
-            egui::ComboBox::from_id_salt("screenshot_format")
+            crate::theme::select_box("screenshot_format")
                 .width(columns[0].available_width())
                 .selected_text(settings.format.label())
                 .show_ui(&mut columns[0], |ui| {
@@ -297,7 +306,7 @@ fn screenshot_controls(
                     }
                 });
             columns[1].text_label(tr!("screenshot_dialog.resolution"));
-            egui::ComboBox::from_id_salt("screenshot_dpi")
+            crate::theme::select_box("screenshot_dpi")
                 .width(columns[1].available_width())
                 .selected_text(tr!("screenshot_dialog.dpi", settings.dpi))
                 .show_ui(&mut columns[1], |ui| {
@@ -368,11 +377,21 @@ fn screenshot_preview(
             ui.text_weak(tr!("screenshot_dialog.mm",
                 if settings.landscape { tr!("screenshot_dialog.landscape") } else { tr!("screenshot_dialog.portrait") }, width = width, height = height));
             if !settings.combined {
-                ui.horizontal_wrapped(|ui| {
-                    for (index, &view) in settings.selected().iter().enumerate() {
-                        ui.selectable_value(page, index, view_labels()[view]);
-                    }
-                });
+                let selected_views = settings.selected();
+                if !selected_views.is_empty() {
+                    crate::theme::segment_group(ui, |ui| {
+                        for (index, view) in selected_views.into_iter().enumerate() {
+                            if ui
+                                .add(
+                                    egui::Button::new(view_labels()[view]).selected(*page == index),
+                                )
+                                .clicked()
+                            {
+                                *page = index;
+                            }
+                        }
+                    });
+                }
             }
         });
     let viewport = Rect::from_min_max(egui::pos2(bounds.left(), ui.cursor().top()), bounds.max);

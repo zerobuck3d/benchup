@@ -41,6 +41,7 @@ fn apply_draft(model: &mut Model, draft: &BTreeMap<u64, Settings>) {
 
 #[derive(Default)]
 pub(super) struct Editor {
+    pub(super) active: bool,
     pub(super) reveal: bool,
     pub(super) scroll_to: bool,
     selection: BTreeSet<u64>,
@@ -511,6 +512,7 @@ impl BenchUpApp {
             })
             .collect();
         self.router_editor = Editor {
+            active: self.router_editor.active,
             reveal: self.router_editor.reveal,
             scroll_to: self.router_editor.scroll_to,
             selection: self.selected.clone(),
@@ -576,13 +578,14 @@ impl BenchUpApp {
         });
     }
 
-    /// Reveal Router once per tool activation or edge click. Disclosure
+    /// Reveal Router on tool activation or when the Router tool inspects an edge. Disclosure
     /// state is then owned by the shared, immediately persisted preferences.
     pub(super) fn reveal_router_section(&mut self, ctx: &egui::Context) {
         if !std::mem::take(&mut self.router_editor.reveal) {
             return;
         }
         self.inspector = true;
+        self.router_editor.active = true;
         self.fasteners.open = false;
         self.joinery.open = false;
         sidebar::set_section_open(ctx, "router", true);
@@ -603,7 +606,7 @@ impl BenchUpApp {
         self.reveal_router_section(ctx);
     }
 
-    pub(super) fn router_selection_click(&mut self, ctx: &egui::Context, pos: Pos2, hit: u64) {
+    pub(super) fn router_selection_click(&mut self, pos: Pos2, hit: u64) {
         // Selection still resolves grouped geometry to its normal selectable
         // owner. Keep the actual clicked edge only in the transient editor.
         let edge = if self.doc.model.edges.contains_key(&hit) {
@@ -622,8 +625,6 @@ impl BenchUpApp {
         {
             let board = Target::for_edge(&self.doc.model, edge).unwrap();
             self.load_route_edges(board, BTreeSet::from([edge]));
-            self.router_editor.reveal = true;
-            self.reveal_router_section(ctx);
         } else {
             self.router_editor = Default::default();
         }
@@ -634,6 +635,7 @@ impl BenchUpApp {
             || self.router_editor.selection != self.selected
         {
             self.router_editor = Editor {
+                active: self.router_editor.active,
                 scroll_to: self.router_editor.scroll_to,
                 ..Default::default()
             };
@@ -934,6 +936,21 @@ mod tests {
             assert!(app.doc.history.undo(&mut app.doc.model));
             assert!(app.doc.model.routes.is_empty());
         }
+    }
+
+    #[test]
+    fn ordinary_selection_updates_router_targets_without_revealing_the_inspector() {
+        let mut model = Model::default();
+        let edge = model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+        let doc = Document { model, ..Default::default() };
+        let mut app = BenchUpApp::with_document(doc, None, true);
+        app.inspector = false;
+        app.selected.insert(edge);
+        app.router_selection_click(Pos2::ZERO, edge);
+        app.reveal_router_section(&egui::Context::default());
+        assert!(app.router_editor.draft.contains_key(&edge));
+        assert!(!app.inspector);
+        assert!(!app.router_editor.scroll_to);
     }
 
     #[test]

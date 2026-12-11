@@ -1,6 +1,7 @@
 use benchup_core::tr;
 use super::*;
 use crate::cutting_layout::Strategy;
+use crate::cutting_plan::CutReport;
 use crate::project_files::{self, Outcome};
 use std::{path::PathBuf, sync::mpsc::TryRecvError};
 
@@ -251,6 +252,7 @@ impl BenchUpApp {
         self.object_rename = None;
         self.new_tag_name.clear();
         self.tag_rename = None;
+        self.tag_color_edit = None;
         self.help = false;
         self.about = false;
         self.entity_cache = renderer::EntityCache::default();
@@ -396,6 +398,7 @@ impl BenchUpApp {
         !self.selected.is_empty() && self.project.cutting_plan_selection_preference.unwrap_or(true)
     }
 
+    #[allow(dead_code, reason = "Retained after removing its Tools menu entry")]
     pub(super) fn prepare_cut_report(&mut self, report: CutReport) {
         if self.project.blocked() {
             return;
@@ -750,7 +753,7 @@ impl BenchUpApp {
             )
             .on_hover_text(tr!("projects.show_joinery_as_dashed_outlines"));
             ui.text_label(tr!("projects.cut_layout_strategy"));
-            egui::ComboBox::from_id_salt("cut_layout_strategy")
+            crate::theme::select_box("cut_layout_strategy")
                 .width(ui.available_width())
                 .selected_text(self.project.cutting_plan_layout.strategy.label())
                 .show_ui(ui, |ui| {

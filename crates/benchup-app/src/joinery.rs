@@ -385,7 +385,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
         tr!("joinery.depth_width", ["X", "Y", "Z"][depth], ["X", "Y", "Z"][width], axis_prefix = axis_prefix);
     inspector_field(ui, "joint_orientation", tr!("joinery.orientation"), |ui| {
         ui.add_enabled_ui(!supported.is_empty(), |ui| {
-            egui::ComboBox::from_id_salt("joint_orientation")
+            crate::theme::select_box("joint_orientation")
                 .selected_text(if supported.is_empty() { tr!("joinery.no_supported_orientation").to_owned() } else { label(selected) })
                 .show_ui(ui, |ui| {
                     for pair in supported { ui.selectable_value(&mut selected, *pair, label(*pair)); }
@@ -484,7 +484,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
         settings.clearance = mm / 1000.;
     }
     inspector_field(ui, "joint_trim_board", tr!("joinery.trim_excess"), |ui| {
-        egui::ComboBox::from_id_salt("joint_trim_board").selected_text(settings.trim.label())
+        crate::theme::select_box("joint_trim_board").selected_text(settings.trim.label())
             .show_ui(ui, |ui| {
                 for choice in [TrimBoard::None, TrimBoard::First, TrimBoard::Second] {
                     ui.selectable_value(&mut settings.trim, choice, choice.label());
@@ -495,7 +495,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
     if settings.trim != TrimBoard::None {
         inspector_field(ui, "joint_trim_axis", tr!("joinery.trim_direction"), |ui| {
             let label = |axis: Option<usize>| axis.map_or(tr!("joinery.automatic_longest_axis"), |axis| [tr!("joinery.board_x"), tr!("joinery.board_y"), tr!("joinery.board_z")][axis]);
-            egui::ComboBox::from_id_salt("joint_trim_axis").selected_text(label(settings.trim_axis))
+            crate::theme::select_box("joint_trim_axis").selected_text(label(settings.trim_axis))
                 .show_ui(ui, |ui| {
                     for choice in [None, Some(0), Some(1), Some(2)] {
                         ui.selectable_value(&mut settings.trim_axis, choice, label(choice));
@@ -503,7 +503,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
                 }).response.on_hover_text(tr!("joinery.direction_in_the_selected_board_s_local_axes"))
         });
         inspector_field(ui, "joint_trim_keep_end", tr!("joinery.keep_end"), |ui| {
-            egui::ComboBox::from_id_salt("joint_trim_keep_end").selected_text(settings.keep_end.label())
+            crate::theme::select_box("joint_trim_keep_end").selected_text(settings.keep_end.label())
                 .show_ui(ui, |ui| {
                     for choice in [KeepEnd::Lower, KeepEnd::Upper] {
                         ui.selectable_value(&mut settings.keep_end, choice, choice.label());
@@ -527,6 +527,146 @@ pub(super) fn warning(ui: &mut egui::Ui, message: impl Into<String>) {
     });
 }
 impl BenchUpApp {
+    pub(super) fn selected_joint_ids(&self) -> Vec<u64> {
+        let model = &self.doc.model;
+        if model.connections.is_empty()
+            || !self.selected.iter().any(|id| model.objects.contains_key(id))
+        {
+            return Vec::new();
+        }
+        let included = model.expand_entities(&self.selected);
+        model.connections
+            .iter()
+            .filter(|(_, connection)| connection.members.iter().any(|id| included.contains(id)))
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    pub(super) fn selected_joint_contents(&mut self, ui: &mut egui::Ui, joints: &[u64]) {
+        if joints.is_empty() {
+            let (title, description) = if self.selected.is_empty() {
+                (
+                    tr!("app.nothing_selected"),
+                    tr!("sidebar.select_parts_to_see_joints"),
+                )
+            } else if self
+                .selected
+                .iter()
+                .any(|id| self.doc.model.objects.contains_key(id))
+            {
+                (
+                    tr!("sidebar.no_joints"),
+                    tr!("sidebar.no_selected_part_joints"),
+                )
+            } else {
+                (
+                    tr!("sidebar.no_joints"),
+                    tr!("sidebar.select_parts_to_see_joints"),
+                )
+            };
+            crate::empty_state::EmptyState::new(title, description).show(ui);
+            return;
+        }
+
+        let colors = crate::theme::ControlPalette::for_ui(ui);
+        let secondary = crate::theme::PartsTextColors::for_ui(ui);
+        let border = Stroke::new(1., Palette::for_ui(ui).border);
+        let family = crate::theme::sidebar_title_font(ui.style()).family;
+        ui.spacing_mut().item_spacing.y = 0.;
+        ui.spacing_mut().button_padding.x = 0.;
+        let mut edit = None;
+        for (index, id) in joints.iter().enumerate() {
+            let Some(connection) = self.doc.model.connections.get(id) else {
+                continue;
+            };
+            let [first, second] = connection.members;
+            let part_name = |id| {
+                self.doc
+                    .model
+                    .objects
+                    .get(&id)
+                    .map(|part| part.name.trim())
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| tr!("outliner.entity_number", id = id))
+            };
+            let names = match (
+                self.selected.contains(&first),
+                self.selected.contains(&second),
+            ) {
+                (true, false) => tr!("sidebar.joint_with_part", part = part_name(second)),
+                (false, true) => tr!("sidebar.joint_with_part", part = part_name(first)),
+                _ => [part_name(first), part_name(second)].join(tr!("app.selection_separator")),
+            };
+            let (title, icon, editable) = match &connection.operation {
+                ConnectionOperation::Joinery(settings) => {
+                    (settings.kind.label(), "connections/wood_joinery", true)
+                }
+                ConnectionOperation::Fasteners(settings) => {
+                    (settings.kind.label(), "connections/fasteners", false)
+                }
+            };
+            let mut text = egui::text::LayoutJob::default();
+            text.append(
+                title,
+                0.,
+                egui::TextFormat {
+                    font_id: FontId::new(13., family.clone()),
+                    color: colors.ink,
+                    ..Default::default()
+                },
+            );
+            text.append(
+                &format!("\n{names}"),
+                0.,
+                egui::TextFormat {
+                    font_id: FontId::new(11., family.clone()),
+                    color: secondary.muted,
+                    ..Default::default()
+                },
+            );
+            let badge = egui::Atom::paint(Vec2::splat(28.), move |ui, args| {
+                ui.painter().rect_filled(args.rect, 7, colors.subtle);
+                icons::sized_line_icon(
+                    ui.painter(),
+                    args.rect.center(),
+                    icon,
+                    secondary.muted,
+                    20.,
+                );
+            });
+            let button = egui::Button::new((badge, egui::WidgetText::from(text)))
+                .min_size(egui::vec2(ui.available_width(), 46.))
+                .gap(10.)
+                .wrap()
+                .frame_when_inactive(false);
+            let button = if editable {
+                button.right_text(egui::Atom::paint(Vec2::splat(12.), move |ui, args| {
+                    let center = args.rect.center();
+                    ui.painter().add(egui::Shape::line(
+                        [(-1.5, -3.), (1.5, 0.), (-1.5, 3.)]
+                            .map(|(x, y)| center + egui::vec2(x, y))
+                            .to_vec(),
+                        Stroke::new(1., colors.ink),
+                    ));
+                }))
+            } else {
+                button.sense(Sense::hover())
+            };
+            let row = ui.add(button);
+            if index + 1 < joints.len() {
+                ui.painter()
+                    .hline(row.rect.x_range(), row.rect.bottom(), border);
+            }
+            if row.clicked() {
+                edit = Some(*id);
+            }
+        }
+        if let Some(id) = edit {
+            self.edit_joint_from_marker(id, ui.ctx());
+        }
+    }
+
     pub(super) fn joinery_edit_members(&self) -> Option<[u64; 2]> {
         if !self.joinery.open || self.history_preview.is_some() { return None; }
         let mut members = self.joinery_dialog.members?;
@@ -914,6 +1054,28 @@ impl BenchUpApp {
 mod tests {
     use super::*;
     use crate::test_ui::ContextExt;
+
+    #[test]
+    fn selected_assembly_lists_joints_in_nested_parts_once() {
+        let (mut app, _, members) = fixture();
+        let model = &mut app.doc.model;
+        let joint = model
+            .add_connection(Connection {
+                members,
+                entry_face: None,
+                operation: ConnectionOperation::Joinery(JointSettings::default()),
+            })
+            .unwrap();
+        let inner = model
+            .make_object(&BTreeSet::from(members), false, "Inner assembly")
+            .unwrap();
+        let outer = model
+            .make_object(&BTreeSet::from([inner]), false, "Outer assembly")
+            .unwrap();
+        app.selected = BTreeSet::from([outer]);
+        assert_eq!(app.selected_joint_ids(), vec![joint]);
+    }
+
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn background_gesture_previews_settle_to_the_latest_source_and_cancel_cleanly() {

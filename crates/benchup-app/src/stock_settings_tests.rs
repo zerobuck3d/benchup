@@ -88,6 +88,7 @@ fn frame(
             let picker = material_selector(
                 ui,
                 "Stock material",
+                None,
                 selected,
                 wood,
                 &Default::default(),

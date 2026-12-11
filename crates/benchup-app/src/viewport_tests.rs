@@ -86,7 +86,7 @@ impl UiHarness {
 }
 
 #[test]
-fn viewport_shows_only_the_four_view_buttons_and_keeps_the_model_breadcrumb() {
+fn shape_and_materials_have_a_separate_group_before_camera_buttons() {
     let mut harness = UiHarness::new();
     let viewport = harness.app.viewport;
     let output = harness.frame(vec![]);
@@ -102,18 +102,44 @@ fn viewport_shows_only_the_four_view_buttons_and_keeps_the_model_breadcrumb() {
     for removed in ["Current", "+", "Custom views"] {
         assert!(!labels.contains(&removed));
     }
-    let mut previous_x = viewport.left();
-    for label in ["3D", "Front", "Side", "Top"] {
-        let pos = harness.label_in(label, viewport);
-        assert!(pos.x > previous_x);
-        assert!(pos.y < viewport.top() + 40.);
-        previous_x = pos.x;
-    }
+    let [shape, materials, cube, front, side, top] =
+        ["Shape", "Materials", "3D", "Front", "Side", "Top"]
+            .map(|label| harness.label_in(label, viewport));
+    let group_rect = |point| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(9)
+                        && rect.rect.contains(point) =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .expect("view control group")
+    };
+    let appearance = group_rect(shape);
+    let camera = group_rect(cube);
+    assert!(appearance.contains(materials));
+    assert!(
+        [front, side, top]
+            .into_iter()
+            .all(|pos| camera.contains(pos))
+    );
+    assert!(appearance.right() < camera.left());
+    assert!((appearance.top() - camera.top()).abs() < 1.);
 }
 
 #[test]
-fn quick_view_buttons_stay_opaque_during_an_orbit_drag() {
+fn quick_view_and_surface_controls_work_during_an_orbit_drag() {
+    use egui::accesskit::{Action, ActionRequest, TreeId};
+
     let mut harness = UiHarness::new();
+    harness.ctx.enable_accesskit();
+    harness.app.set_tool(Tool::Orbit);
+    harness.frame(vec![]);
     harness.time += 1.;
     let viewport = harness.app.viewport;
     let start = viewport.center();
@@ -125,22 +151,32 @@ fn quick_view_buttons_stay_opaque_during_an_orbit_drag() {
     assert!(harness.app.navigating());
     assert_ne!(harness.app.doc.camera.yaw, yaw);
 
-    for label in ["3D", "Front", "Side", "Top"] {
-        let opacity = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text)
-                if text.galley.job.text == label && viewport.contains(text.pos) =>
-            {
-                text.galley
-                    .rows
-                    .iter()
-                    .flat_map(|row| &row.visuals.mesh.vertices)
-                    .map(|vertex| vertex.color.a())
-                    .max()
-            }
-            _ => None,
-        });
-        assert_eq!(opacity, Some(255), "{label}");
-    }
+    let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+    let control = |label| {
+        let (id, node) = nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .unwrap_or_else(|| panic!("missing {label}"));
+        assert!(!node.is_disabled(), "{label}");
+        *id
+    };
+    control(tr!("orbit.set_focus"));
+    let top = control("Top");
+    let x_ray = control("X-Ray");
+    let activate = |target_node| {
+        egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        })
+    };
+    harness.frame(vec![activate(top), activate(x_ray)]);
+    assert_eq!(harness.app.doc.camera.standard_view(), Some(benchup_core::StandardView::Top));
+    assert!(harness.app.doc.display.x_ray);
+    assert!(harness.app.view_transition.is_none());
+    harness.pointer(start + egui::vec2(40., 12.), egui::PointerButton::Middle, false);
+    assert!(harness.app.gesture.is_none());
 }
 
 #[test]
@@ -179,6 +215,85 @@ fn quick_view_buttons_switch_projection_and_restore_through_preferences() {
     let button = harness.label_in("3D", rect);
     harness.click(button);
     assert_eq!(harness.app.doc.camera, camera);
+}
+
+#[test]
+fn orbit_options_are_inline_before_surface_modes() {
+    let mut harness = UiHarness::new();
+    harness.app.set_tool(Tool::Orbit);
+    harness.frame(vec![]);
+    harness.frame(vec![]);
+    let viewport = harness.app.viewport;
+    let focus = harness.label_in(tr!("orbit.set_focus"), viewport);
+    let origin = harness.label_in(harness.app.orbit_origin.label(), viewport);
+    let wood = harness.label_in(tr!("design.wood"), viewport);
+    assert!(focus.x < origin.x && origin.x < wood.x);
+    assert!((focus.y - wood.y).abs() <= 1.);
+    assert!((origin.y - wood.y).abs() <= 1.);
+    let output = harness.frame(vec![]);
+    let outline = |point| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.contains(point)
+                        && rect.stroke.width > 0.
+                        && [8, 9].iter().any(|&radius| {
+                            rect.corner_radius == egui::CornerRadius::same(radius)
+                        }) =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .expect("viewport control outline")
+    };
+    let strip = outline(wood);
+    for point in [focus, origin] {
+        let control = outline(point);
+        assert!((control.top() - strip.top()).abs() <= 1.);
+        assert!((control.bottom() - strip.bottom()).abs() <= 1.);
+    }
+}
+
+#[test]
+fn appearance_buttons_save_without_editing_the_project() {
+    use benchup_core::FaceStyle;
+
+    let mut harness = UiHarness::new();
+    let rect = harness.app.viewport;
+    let revision = harness.app.document_model.revision();
+    let mut storage = MemoryStorage::default();
+
+    let shape = harness.label_in("Shape", rect);
+    harness.click(shape);
+    assert_eq!(harness.app.doc.display.face_style, FaceStyle::Shaded);
+    for (label, grain, x_ray) in [
+        ("Wood", false, false),
+        ("X-Ray", false, true),
+        ("Grain", true, false),
+    ] {
+        let button = harness.label_in(label, rect);
+        harness.click(button);
+        assert_eq!(harness.app.doc.display.grain_direction, grain);
+        assert_eq!(harness.app.doc.display.x_ray, x_ray);
+        assert_eq!(harness.app.document_model.revision(), revision);
+        assert!(!harness.app.project.modified);
+
+        let before = storage.flushes;
+        harness
+            .app
+            .persist_inspector_changes(&harness.ctx, Some(&mut storage), false);
+        assert!(storage.flushes > before);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(restored.doc.display, harness.app.doc.display);
+    }
+
+    let materials = harness.label_in("Materials", rect);
+    harness.click(materials);
+    assert_eq!(harness.app.doc.display.face_style, FaceStyle::Materials);
 }
 
 #[test]

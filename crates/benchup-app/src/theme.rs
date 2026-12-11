@@ -43,7 +43,11 @@ pub struct Palette {
 impl Palette {
     pub fn sidebar_fill(ui: &egui::Ui) -> Color32 {
         let colors = Self::for_ui(ui);
-        if ui.visuals().dark_mode { colors.paper } else { colors.surface }
+        if ui.visuals().dark_mode {
+            colors.paper
+        } else {
+            colors.surface
+        }
     }
 
     pub fn for_ui(ui: &egui::Ui) -> Self {
@@ -83,6 +87,110 @@ impl Palette {
             }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PartsTextColors {
+    pub muted: Color32,
+    pub faint: Color32,
+}
+
+impl PartsTextColors {
+    pub(crate) fn for_ui(ui: &egui::Ui) -> Self {
+        let colors = Palette::for_ui(ui);
+        let background = Palette::sidebar_fill(ui);
+        // Match the prototype's secondary text contrast using BenchUp's palette.
+        let (muted, faint) = if ui.visuals().dark_mode { (0.67, 0.56) } else { (0.63, 0.43) };
+        Self {
+            muted: background.lerp_to_gamma(colors.ink, muted),
+            faint: background.lerp_to_gamma(colors.ink, faint),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ControlPalette {
+    pub ink: Color32,
+    pub muted: Color32,
+    pub surface: Color32,
+    pub border: Color32,
+    pub subtle: Color32,
+    pub hover: Color32,
+    pub focus: Color32,
+    pub primary_hover: Color32,
+}
+
+impl ControlPalette {
+    pub(crate) fn for_ui(ui: &egui::Ui) -> Self {
+        Self::new(ui.visuals().dark_mode)
+    }
+
+    fn new(dark: bool) -> Self {
+        let colors = Palette::new(dark);
+        Self {
+            ink: colors.ink,
+            muted: if dark {
+                colors.muted
+            } else {
+                colors.muted.lerp_to_gamma(colors.ink, 0.22)
+            },
+            surface: colors.surface,
+            border: colors.border.lerp_to_gamma(colors.muted, 0.15),
+            subtle: if dark {
+                colors.canvas.lerp_to_gamma(colors.hovered, 0.65)
+            } else {
+                colors.canvas
+            },
+            hover: colors.hovered,
+            focus: colors.accent,
+            primary_hover: if dark {
+                colors.ink.lerp_to_gamma(Color32::WHITE, 0.18)
+            } else {
+                colors.ink.lerp_to_gamma(colors.muted, 0.22)
+            },
+        }
+    }
+}
+
+pub(crate) fn select_box<'a>(id_salt: impl egui::AsIdSalt) -> egui::ComboBox<'a> {
+    egui::ComboBox::from_id_salt(id_salt).icon(|ui, rect, _, _| {
+        crate::icons::dropdown_chevron(
+            ui.painter(),
+            rect.center(),
+            ControlPalette::for_ui(ui).muted,
+        );
+    })
+}
+
+/// Give related choices one border and a soft inset selection.
+pub(crate) fn segment_group<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let colors = ControlPalette::for_ui(ui);
+    egui::Frame::new()
+        .fill(colors.surface)
+        .stroke(Stroke::new(1., colors.border))
+        .corner_radius(8)
+        .inner_margin(2)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2., 2.);
+            ui.spacing_mut().button_padding = egui::vec2(7., 3.);
+            ui.spacing_mut().interact_size.y = 26.;
+            let visuals = ui.visuals_mut();
+            visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            visuals.widgets.inactive.fg_stroke.color = colors.muted;
+            visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+            visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+            for button in [
+                &mut visuals.widgets.inactive,
+                &mut visuals.widgets.hovered,
+                &mut visuals.widgets.active,
+            ] {
+                button.corner_radius = egui::CornerRadius::same(6);
+            }
+            visuals.selection.bg_fill = colors.subtle;
+            visuals.selection.stroke.color = colors.ink;
+            ui.horizontal_wrapped(contents).inner
+        })
+        .inner
 }
 
 /// Grid lines stay visible against each theme's environment without competing
@@ -180,11 +288,17 @@ pub fn apply(ctx: &egui::Context) {
     );
     fonts.font_data.insert(
         "benchup.chinese".into(),
-        egui::FontData::from_static(include_bytes!("../../../assets/fonts/NotoSansSC-Regular.otf")).into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../../assets/fonts/NotoSansSC-Regular.otf"
+        ))
+        .into(),
     );
     fonts.font_data.insert(
         ROBOTO_FONT.into(),
-        egui::FontData::from_static(include_bytes!("../../../assets/fonts/Roboto[wdth,wght].ttf")).into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../../assets/fonts/Roboto[wdth,wght].ttf"
+        ))
+        .into(),
     );
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         fonts
@@ -210,7 +324,8 @@ pub fn apply(ctx: &egui::Context) {
 }
 
 pub fn restore_preference(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) {
-    let saved = storage.and_then(|storage| crate::identity::preference_string(storage, PREFERENCE_KEY));
+    let saved =
+        storage.and_then(|storage| crate::identity::preference_string(storage, PREFERENCE_KEY));
     let preference = match saved.as_deref() {
         Some("light") => egui::ThemePreference::Light,
         Some("dark") => egui::ThemePreference::Dark,
@@ -219,14 +334,14 @@ pub fn restore_preference(ctx: &egui::Context, storage: Option<&dyn eframe::Stor
     ctx.set_theme(preference);
 }
 
-pub fn save_preference(ctx: &egui::Context, storage: &mut dyn eframe::Storage) {
-    let preference = ctx.options(|options| options.theme_preference);
+pub fn save_preference(preference: egui::ThemePreference, storage: &mut dyn eframe::Storage) {
     storage.set_string(PREFERENCE_KEY, preference.name().to_owned());
     storage.flush();
 }
 
 fn style(dark: bool) -> egui::Style {
     let colors = Palette::new(dark);
+    let controls = ControlPalette::new(dark);
     let mut style = egui::Style::default();
     style.interaction.tooltip_delay = 1.0;
     // Each newly hovered tool should wait, even after another tooltip was shown.
@@ -237,29 +352,43 @@ fn style(dark: bool) -> egui::Style {
         egui::Visuals::light()
     };
     visuals.override_text_color = Some(colors.ink);
+    visuals.weak_text_color = Some(controls.muted);
     visuals.panel_fill = colors.paper;
     visuals.window_fill = colors.paper;
     visuals.faint_bg_color = colors.canvas;
     visuals.extreme_bg_color = colors.surface;
+    visuals.text_edit_bg_color = Some(controls.surface);
     visuals.selection.bg_fill = colors.selected;
-    visuals.selection.stroke = Stroke::new(1., colors.accent);
+    visuals.selection.stroke = Stroke::new(1., controls.focus);
+    visuals.menu_corner_radius = egui::CornerRadius::same(10);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., colors.border);
-    visuals.widgets.inactive.bg_fill = colors.canvas;
-    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1., colors.border);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1., colors.ink);
-    visuals.widgets.hovered.bg_fill = colors.hovered;
-    visuals.widgets.hovered.weak_bg_fill = colors.hovered;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1., colors.muted);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1., colors.ink);
-    visuals.widgets.active.bg_fill = colors.selected;
-    visuals.widgets.active.weak_bg_fill = colors.selected;
-    visuals.widgets.active.bg_stroke = Stroke::new(1., colors.accent);
-    visuals.widgets.active.fg_stroke = Stroke::new(1., colors.ink);
+    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
+    for (state, fill, border) in [
+        (
+            &mut visuals.widgets.inactive,
+            controls.surface,
+            controls.border,
+        ),
+        (
+            &mut visuals.widgets.hovered,
+            controls.hover,
+            controls.border,
+        ),
+        (&mut visuals.widgets.active, controls.subtle, controls.focus),
+        (&mut visuals.widgets.open, controls.subtle, controls.focus),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.bg_stroke = Stroke::new(1., border);
+        state.fg_stroke = Stroke::new(1., controls.ink);
+        state.corner_radius = egui::CornerRadius::same(8);
+        state.expansion = 0.;
+    }
     style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(8., 8.);
-    style.spacing.button_padding = egui::vec2(10., 7.);
-    style.spacing.interact_size = egui::vec2(32., 30.);
+    style.spacing.button_padding = egui::vec2(10., 5.);
+    style.spacing.interact_size = egui::vec2(32., 32.);
+    style.spacing.icon_spacing = 6.;
     style
         .text_styles
         .insert(TextStyle::Body, FontId::new(13., FontFamily::Proportional));
@@ -283,4 +412,52 @@ fn style(dark: bool) -> egui::Style {
         FontId::new(12., FontFamily::Monospace),
     );
     style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_ui::ContextExt as _;
+
+    #[test]
+    fn native_controls_share_the_outline_and_segment_selection_in_both_themes() {
+        for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+            let ctx = egui::Context::default();
+            ctx.set_style_of(theme, style(dark));
+            ctx.set_theme(theme);
+            let colors = ControlPalette::new(dark);
+            let mut text = "Board".to_owned();
+            let mut centers = [egui::Pos2::ZERO; 4];
+            let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                centers[0] = ui.button("Save").rect.center();
+                centers[1] = ui.text_edit_singleline(&mut text).rect.center();
+                centers[2] = select_box("material")
+                    .selected_text("Oak")
+                    .show_ui(ui, |_| ())
+                    .response
+                    .rect
+                    .center();
+                centers[3] = segment_group(ui, |ui| {
+                    let selected = ui.add(egui::Button::new("Along length").selected(true));
+                    ui.button("Across");
+                    selected.rect.center()
+                });
+            });
+            for center in centers {
+                assert!(
+                    output.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::Rect(rect)
+                        if rect.rect.contains(center)
+                            && rect.corner_radius == egui::CornerRadius::same(8)
+                            && rect.stroke.color == colors.border)
+                    }),
+                    "Missing control outline in {theme:?}"
+                );
+            }
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.rect.contains(centers[3]) && rect.fill == colors.subtle)
+            }));
+        }
+    }
 }

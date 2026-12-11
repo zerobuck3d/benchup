@@ -44,6 +44,7 @@ pub struct DisplaySettings {
     #[serde(alias = "antialiasing")]
     pub shadow_antialiasing: bool,
     pub grid: bool,
+    pub grid_fade_beyond_model: bool,
     pub grid_auto_size: bool,
     pub grid_spacing: f64,
     pub grid_infinite: bool,
@@ -112,6 +113,7 @@ impl Default for DisplaySettings {
             units: crate::UnitSettings::default(),
             shadow_antialiasing: true,
             grid: true,
+            grid_fade_beyond_model: true,
             grid_auto_size: true,
             grid_spacing: 1.,
             grid_infinite: true,

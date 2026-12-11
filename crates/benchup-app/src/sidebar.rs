@@ -2,16 +2,19 @@ use benchup_core::tr;
 #[cfg(test)]
 use crate::test_ui::ContextExt as _;
 use super::*;
-use benchup_core::{
-    AngleUnit, AreaUnit, DisplaySettings, FaceStyle, LengthUnit, Projection, VolumeUnit,
-};
+use benchup_core::{DisplaySettings, FaceStyle, Projection};
+#[cfg(test)]
+use benchup_core::{AngleUnit, AreaUnit, LengthUnit, VolumeUnit};
 
 #[path = "view_controls.rs"]
 mod view_controls;
+pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
-pub(super) use outliner::OutlinerCache;
+pub(super) use outliner::{
+    OutlinerCache, PartSize, format_compact_length, format_row_size, part_shape_label,
+};
 
 #[path = "inspector_docking.rs"]
 mod docking;
@@ -90,6 +93,11 @@ pub(super) struct InspectorPreferences {
     wood_type_filters: std::collections::BTreeMap<String, String>,
     last_seen_release_notes: Option<String>,
     display: Option<DisplaySettings>,
+    display_menu_open: bool,
+    display_menu_tab: DisplayMenuTab,
+    units_menu_open: bool,
+    tags_menu_open: bool,
+    component_library_open: bool,
     camera: Option<CameraPreferences>,
     screenshot: crate::screenshots::Settings,
     recent_projects: Vec<projects::RecentProject>,
@@ -130,6 +138,11 @@ impl Default for InspectorPreferences {
             sharing: Default::default(),
             account_open: false,
             account_menu_open: false,
+            display_menu_open: false,
+            display_menu_tab: DisplayMenuTab::default(),
+            units_menu_open: false,
+            tags_menu_open: false,
+            component_library_open: false,
             general: Default::default(),
             visible: true,
             width: 300.,
@@ -1199,6 +1212,11 @@ impl BenchUpApp {
         self.sharing.preferences = preferences.sharing.clone();
         self.account.open = preferences.account_open;
         self.account.menu_open = preferences.account_menu_open;
+        self.display_menu_open = preferences.display_menu_open;
+        self.display_menu_tab = preferences.display_menu_tab;
+        self.units_menu_open = preferences.units_menu_open;
+        self.tags_menu_open = preferences.tags_menu_open;
+        self.component_library_open = preferences.component_library_open;
         self.general_settings = preferences.general.clone();
         self.agent_link.setup_tab = preferences.agent_setup_tab;
         self.main_section = if preferences.main_section.enabled() {
@@ -1276,7 +1294,8 @@ impl BenchUpApp {
         self.joinery = preferences.joinery.clone();
         self.joinery.sanitize();
         self.router = preferences.router;
-        // Tool restoration must honor the saved Properties/Router disclosures.
+        // Tool restoration must honor the saved Selection/Router disclosures.
+        self.router_editor.active = false;
         self.router_editor.reveal = false;
         if !self.router.settings.valid() {
             self.router.settings = Default::default();
@@ -1391,6 +1410,11 @@ impl BenchUpApp {
             sharing: self.sharing.preferences.clone(),
             account_open: self.account.open,
             account_menu_open: self.account.menu_open,
+            display_menu_open: self.display_menu_open,
+            display_menu_tab: self.display_menu_tab,
+            units_menu_open: self.units_menu_open,
+            tags_menu_open: self.tags_menu_open,
+            component_library_open: self.component_library_open,
             general: self.general_settings.clone(),
             visible: self.inspector,
             width: self.inspector_width,
@@ -1508,18 +1532,25 @@ impl BenchUpApp {
 pub(super) enum InspectorSection {
     Outliner,
     EntityInfo,
-    Components,
-    Tags,
-    Display,
-    View,
-    Units,
     TimeCostEstimates,
     Materials,
     History,
-    Appearance,
     Router,
-    // Legacy serialized section retained only to migrate saved layouts.
+    Joints,
+    // Legacy serialized sections retained only to migrate saved layouts.
+    Components,
+    Units,
+    Tags,
+    Display,
+    View,
     Fasteners,
+    Appearance,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SectionVisibility {
+    face_style: FaceStyle,
+    show_router: bool,
 }
 
 pub(super) fn restore_order(
@@ -1537,7 +1568,9 @@ pub(super) fn restore_order(
     };
     let mut order = Vec::new();
     for section in saved {
-        if section==InspectorSection::Fasteners {continue;}
+        if InspectorSection::LEGACY.contains(&section) {
+            continue;
+        }
         if order.contains(&section) {
             return InspectorSection::ALL;
         }
@@ -1547,16 +1580,11 @@ pub(super) fn restore_order(
     for section in [
         InspectorSection::Outliner,
         InspectorSection::EntityInfo,
-        InspectorSection::Components,
-        InspectorSection::Tags,
-        InspectorSection::Display,
-        InspectorSection::View,
-        InspectorSection::Units,
         InspectorSection::TimeCostEstimates,
         InspectorSection::Materials,
         InspectorSection::History,
-        InspectorSection::Appearance,
         InspectorSection::Router,
+        InspectorSection::Joints,
     ] {
         if !order.contains(&section) {
             order.push(section);
@@ -1674,7 +1702,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn router_first_launch_is_collapsed_with_none_selected() {
+    fn router_first_launch_is_hidden_with_none_selected() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, None);
@@ -1685,7 +1713,7 @@ mod preference_tests {
         let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
             app.inspector_contents(ui, InspectorSide::Right);
         });
-        assert!(!app.current_inspector_preferences(&ctx).sections["router"]);
+        assert!(!app.current_inspector_preferences(&ctx).sections.contains_key("router"));
         assert!(app.doc.model.routes.is_empty());
         assert!(!app.project.modified);
     }
@@ -1702,7 +1730,6 @@ mod preference_tests {
             app.reveal_router_section(&ctx);
             set_section_open(&ctx, "entity_info", properties_open);
             set_section_open(&ctx, "router", router_open);
-            set_section_open(&ctx, "entity_appearance", !router_open);
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
                 app.begin_inspector_layout(ui);
                 app.inspector_contents(ui, InspectorSide::Right);
@@ -1718,7 +1745,6 @@ mod preference_tests {
             let preferences = restored.current_inspector_preferences(&restored_ctx);
             assert_eq!(preferences.sections["entity_info"], properties_open);
             assert_eq!(preferences.sections["router"], router_open);
-            assert_eq!(preferences.sections["entity_appearance"], !router_open);
             assert_eq!(restored.tool, Tool::Router);
             assert!(!restored.project.modified);
         }
@@ -1955,6 +1981,7 @@ mod preference_tests {
                         "time_cost_estimates",
                         true,
                         None,
+                        None,
                         Some(viewport),
                         |ui| {
                             ui.text_label("Estimate contents");
@@ -2017,31 +2044,152 @@ mod preference_tests {
     }
 
     #[test]
-    fn outliner_search_fills_section_width_below_header() {
-        let ctx = egui::Context::default();
-        let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        let mut header = Rect::NOTHING;
-        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            ui.set_width(400.);
-            let viewport = ui.clip_rect();
-            let panel = inspector_section_sized(
-                ui,
-                "Outliner",
-                "outliner",
-                true,
-                None,
-                Some(viewport),
+    fn part_categories_open_by_default_and_restore_a_collapsed_heading() {
+        let mut doc = Document::default();
+        let edge = doc.model.add_edge(DVec3::ZERO, DVec3::X).unwrap();
+        let rail = doc
+            .model
+            .make_object(&BTreeSet::from([edge]), false, "Rail")
+            .unwrap();
+        let material = benchup_core::MaterialId::new_v4();
+        doc.model.stock_materials.insert(
+            material,
+            benchup_core::StockMaterial {
+                name: "White oak".into(),
+                dimensions: [200, 800, 20000],
+            },
+        );
+        doc.model.objects.get_mut(&rail).unwrap().stock_material_id = Some(material);
+
+        let frame = |app: &mut BenchUpApp, ctx: &egui::Context, events| {
+            ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300., 600.))),
+                    events,
+                    ..Default::default()
+                },
                 |ui| app.outliner_contents(ui, false),
+            )
+        };
+        let text_position = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+        };
+        let double_click = |app: &mut BenchUpApp, ctx: &egui::Context, pos| {
+            for pressed in [true, false, true, false] {
+                frame(
+                    app,
+                    ctx,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        for (style, mut heading) in [
+            (
+                FaceStyle::Shaded,
+                tr!("design.parts_other_shapes").to_uppercase(),
+            ),
+            (FaceStyle::Materials, "White oak".to_owned()),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(doc.clone(), None, true);
+            app.doc.display.face_style = style;
+            let output = frame(&mut app, &ctx, vec![]);
+            assert!(text_position(&output, "Rail").is_some());
+            double_click(&mut app, &ctx, text_position(&output, &heading).unwrap());
+            assert!(text_position(&frame(&mut app, &ctx, vec![]), "Rail").is_none());
+
+            let mut storage = SavedPreferences::default();
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+
+            let restored_ctx = egui::Context::default();
+            let mut restored = BenchUpApp::with_document(doc.clone(), None, true);
+            restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+            assert!(text_position(&frame(&mut restored, &restored_ctx, vec![]), "Rail").is_none());
+            restored.outliner_filter = "rail".into();
+            assert!(text_position(&frame(&mut restored, &restored_ctx, vec![]), "Rail").is_some());
+            restored.outliner_filter.clear();
+            if style == FaceStyle::Materials {
+                heading = "Oak".into();
+                restored
+                    .doc
+                    .model
+                    .stock_materials
+                    .get_mut(&material)
+                    .unwrap()
+                    .name = heading.clone();
+            }
+            let output = frame(&mut restored, &restored_ctx, vec![]);
+            assert!(text_position(&output, "Rail").is_none());
+            double_click(
+                &mut restored,
+                &restored_ctx,
+                text_position(&output, &heading).unwrap(),
             );
-            header = panel.inner.rect;
-        });
-        let search = ctx
-            .read_response(egui::Id::unique(OUTLINER_SEARCH_ID))
-            .unwrap()
-            .rect;
-        assert!((search.left() - header.left()).abs() <= 1.);
-        assert!((search.right() - header.right()).abs() <= 1.);
-        assert!((search.top() - header.bottom() - 4.).abs() <= 1.);
+            assert!(text_position(&frame(&mut restored, &restored_ctx, vec![]), "Rail").is_some());
+        }
+    }
+
+    #[test]
+    fn parts_search_fills_the_section_with_a_borderless_field_in_both_themes() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            ctx.set_theme(theme);
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            let mut header = Rect::NOTHING;
+            let mut placeholder_color = Color32::TRANSPARENT;
+            let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                placeholder_color = crate::theme::PartsTextColors::for_ui(ui).muted;
+                ui.set_width(400.);
+                let viewport = ui.clip_rect();
+                let panel = inspector_section_sized(
+                    ui,
+                    "Parts",
+                    "outliner",
+                    true,
+                    None,
+                    None,
+                    Some(viewport),
+                    |ui| app.outliner_contents(ui, false),
+                );
+                header = panel.inner.rect;
+            });
+            let search = ctx
+                .read_response(egui::Id::unique(OUTLINER_SEARCH_ID))
+                .unwrap()
+                .rect;
+            assert!((search.left() - header.left() - 4.).abs() <= 1.);
+            assert!((header.right() - search.right() - 4.).abs() <= 1.);
+            assert!((search.top() - header.bottom() - 6.).abs() <= 1.);
+            assert!((search.height() - 32.).abs() <= 1.);
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.rect == search
+                        && rect.corner_radius == egui::CornerRadius::same(8)
+                        && rect.fill != Color32::TRANSPARENT
+                        && rect.stroke == Stroke::NONE)
+            }));
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.job.text == tr!("design.find_part")
+                        && text.galley.job.sections[0].format.color == placeholder_color)
+            }));
+        }
     }
     use eframe::Storage;
 
@@ -2327,6 +2475,7 @@ mod preference_tests {
                                         id,
                                         true,
                                         None,
+                                        None,
                                         Some(viewport),
                                         |ui| {
                                             ui.allocate_space(egui::vec2(180., 500.));
@@ -2342,6 +2491,7 @@ mod preference_tests {
                                         "Next",
                                         ["sticky_left_next", "sticky_right_next"][index],
                                         true,
+                                        None,
                                         None,
                                         Some(viewport),
                                         |ui| {
@@ -2532,9 +2682,7 @@ mod preference_tests {
         }
         let group = doc.model.make_object(&grouped, false, "Group").unwrap();
         let child_key = format!("outliner_geometry_rows/{:?}", Some(group));
-        set_section_open(&ctx, "outliner_geometry/None", true);
         set_section_open(&ctx, &format!("outliner_object/{group}"), true);
-        set_section_open(&ctx, &format!("outliner_geometry/{:?}", Some(group)), true);
         remember_scroll(&ctx, "outliner_geometry_rows/None", egui::vec2(0., 120.));
         remember_scroll(&ctx, &child_key, egui::vec2(0., 240.));
         let mut app = BenchUpApp::with_document(doc.clone(), None, true);
@@ -2592,6 +2740,7 @@ mod preference_tests {
                         "Components",
                         "components",
                         true,
+                        None,
                         fill.then_some(size.y),
                         Some(Rect::from_min_size(Pos2::ZERO, size + Vec2::splat(48.))),
                         |ui| {
@@ -2874,12 +3023,14 @@ mod preference_tests {
     fn grid_and_wood_joinery_save_without_model_edits_and_default_on() {
         let old: DisplaySettings = serde_json::from_str("{}").unwrap();
         assert!(old.grid);
+        assert!(old.grid_fade_beyond_model);
         assert!(old.wood_joinery);
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         for enabled in [true, false] {
             app.doc.display.grid = enabled;
+            app.doc.display.grid_fade_beyond_model = enabled;
             app.doc.display.wood_joinery = enabled;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -2889,9 +3040,11 @@ mod preference_tests {
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
             assert_eq!(restored.doc.display.grid, enabled);
+            assert_eq!(restored.doc.display.grid_fade_beyond_model, enabled);
             assert_eq!(restored.doc.display.wood_joinery, enabled);
             restored.new_model(&ctx);
             assert_eq!(restored.doc.display.grid, enabled);
+            assert_eq!(restored.doc.display.grid_fade_beyond_model, enabled);
             assert_eq!(restored.doc.display.wood_joinery, enabled);
         }
     }
@@ -3637,7 +3790,7 @@ mod preference_tests {
         eframe::set_value(
             &mut storage,
             ORDER_PREFERENCE_KEY,
-            &[InspectorSection::Tags; 5],
+            &[InspectorSection::Materials; 5],
         );
         assert_eq!(restore_order(Some(&storage)), InspectorSection::ALL);
         eframe::set_value(
@@ -4814,13 +4967,14 @@ mod preference_tests {
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
-        assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(&restored[previous.len()..], &[
+        assert_eq!(restored, [
+            InspectorSection::EntityInfo,
+            InspectorSection::Outliner,
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
+            InspectorSection::Joints,
         ]);
     }
 
@@ -4834,18 +4988,13 @@ mod preference_tests {
             InspectorSection::Components,
         ];
         let expected = [
-            InspectorSection::Tags,
-            InspectorSection::Display,
             InspectorSection::Outliner,
             InspectorSection::EntityInfo,
-            InspectorSection::Components,
-            InspectorSection::View,
-            InspectorSection::Units,
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
+            InspectorSection::Joints,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &original);
@@ -4866,6 +5015,7 @@ mod preference_tests {
                         section.title(),
                         section.id(),
                         true,
+                        None,
                         None,
                         sticky.then_some(viewport),
                         |_| visible = true,
@@ -4916,36 +5066,66 @@ mod preference_tests {
     }
 
     #[test]
-    fn properties_and_outliner_default_first_and_units_append_to_existing_layouts() {
+    fn joint_count_leaves_the_chevron_in_the_rightmost_slot() {
+        let ctx = egui::Context::default();
+        let mut header = Rect::NOTHING;
+        let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(300.);
+            header = inspector_section_sized(
+                ui,
+                InspectorSection::Joints.title(),
+                InspectorSection::Joints.id(),
+                false,
+                Some(12),
+                None,
+                None,
+                |_| {},
+            )
+            .inner
+            .rect;
+        });
+        let expected = egui::pos2(
+            header.right() - HEADER_CHEVRON_WIDTH / 2. + 2.,
+            header.center().y,
+        );
+        assert!(output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Path(path)
+                if path.points.len() == 3 && path.points[1].distance(expected) < 0.1)
+        }));
+    }
+
+    #[test]
+    fn properties_and_outliner_default_first_and_legacy_sections_are_removed() {
         let defaults = restore_order(None);
         assert_eq!(
-            &defaults[..3],
+            &defaults[..2],
             &[
                 InspectorSection::EntityInfo,
                 InspectorSection::Outliner,
-                InspectorSection::Units,
             ]
         );
 
         let previous = vec![
             InspectorSection::View,
             InspectorSection::Tags,
+            InspectorSection::Units,
             InspectorSection::Display,
             InspectorSection::Outliner,
             InspectorSection::EntityInfo,
+            InspectorSection::Appearance,
             InspectorSection::Components,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
         let restored = restore_order(Some(&storage));
-        assert_eq!(&restored[..previous.len()], previous.as_slice());
-        assert_eq!(&restored[previous.len()..], &[
-            InspectorSection::Units,
+        assert_eq!(restored, [
+            InspectorSection::Outliner,
+            InspectorSection::EntityInfo,
             InspectorSection::TimeCostEstimates,
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
+            InspectorSection::Joints,
         ]);
     }
 
@@ -5080,7 +5260,7 @@ mod preference_tests {
     }
 
     #[test]
-    fn unit_choices_and_disclosure_save_immediately_without_a_model_edit() {
+    fn unit_choices_and_menu_state_save_immediately_without_a_model_edit() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         let model = app.doc.model.clone();
@@ -5094,7 +5274,8 @@ mod preference_tests {
             ..Default::default()
         };
         app.doc.display.units = units;
-        set_section_open(&ctx, "units", false);
+        app.units_menu_open = true;
+        remember_scroll(&ctx, "viewport/units", egui::vec2(0., 40.));
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -5105,26 +5286,23 @@ mod preference_tests {
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);
         restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
         assert_eq!(restored.doc.display.units, units);
-        let id = egui::Id::unique("restored_units");
-        restore_section(&restored_ctx, id, "units", true);
-        assert!(
-            !egui::collapsing_header::CollapsingState::load(&restored_ctx, id)
-                .unwrap()
-                .is_open()
+        assert!(restored.units_menu_open);
+        assert_eq!(
+            restored.current_inspector_preferences(&restored_ctx).scroll_positions["viewport/units"],
+            [0., 40.]
         );
-        set_section_open(&restored_ctx, "units", true);
+        restored.units_menu_open = false;
+        storage.flushed = false;
         restored.persist_inspector_changes(&restored_ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
         let reloaded_ctx = egui::Context::default();
         restored.restore_inspector_preferences(&reloaded_ctx, Some(&storage));
-        restore_section(&reloaded_ctx, id, "units", false);
-        assert!(
-            egui::collapsing_header::CollapsingState::load(&reloaded_ctx, id)
-                .unwrap()
-                .is_open()
-        );
+        assert!(!restored.units_menu_open);
+        assert_eq!(restored.doc.display.units, units);
 
         let older: InspectorPreferences =
             serde_json::from_str(r#"{"display":{"axes":false}}"#).unwrap();
+        assert!(!older.units_menu_open);
         assert_eq!(
             older.display.unwrap().units,
             benchup_core::UnitSettings::default()
@@ -5183,18 +5361,13 @@ mod preference_tests {
         assert_eq!(
             restore_order(Some(&storage)),
             [
-                InspectorSection::Tags,
-                InspectorSection::Display,
                 InspectorSection::Outliner,
                 InspectorSection::EntityInfo,
-                InspectorSection::Components,
-                InspectorSection::View,
-                InspectorSection::Units,
                 InspectorSection::TimeCostEstimates,
                 InspectorSection::Materials,
                 InspectorSection::History,
-                InspectorSection::Appearance,
                 InspectorSection::Router,
+                InspectorSection::Joints,
             ]
         );
     }
@@ -5217,12 +5390,12 @@ mod preference_tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.restore_inspector_preferences(&ctx, Some(&storage));
         let mut expected = previous;
-        expected.retain(|s| *s != InspectorSection::Outliner);
+        expected.retain(|s| *s != InspectorSection::Outliner && !InspectorSection::LEGACY.contains(s));
         expected.extend([
             InspectorSection::Materials,
             InspectorSection::History,
-            InspectorSection::Appearance,
             InspectorSection::Router,
+            InspectorSection::Joints,
             InspectorSection::Outliner,
         ]);
         assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
@@ -5342,9 +5515,59 @@ mod preference_tests {
     }
 
     #[test]
-    fn view_preferences_restore_groups_without_copying_another_models_framing() {
+    fn parts_component_library_restores_without_a_model_edit() {
+        let defaults: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!defaults.component_library_open);
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.component_library_open = true;
+        app.component_filter = "Leg".into();
+        let mut storage = SavedPreferences::default();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert!(restored.component_library_open);
+        assert_eq!(restored.component_filter, "Leg");
+    }
+
+    #[test]
+    fn tags_menu_saves_open_state_and_scroll_without_model_edits() {
+        let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.tags_menu_open);
+
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let tag = app.doc.model.add_tag("Original project").unwrap();
+        app.doc.model.tags.get_mut(&tag).unwrap().visible = false;
+        app.tags_menu_open = true;
+        remember_scroll(&ctx, "toolbar_tags/results", egui::vec2(0., 45.));
+        let mut storage = SavedPreferences::default();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed);
+        assert!(!app.project.modified);
+
+        let restored_ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+        assert!(restored.tags_menu_open);
+        assert!(restored.doc.model.tags.is_empty());
+        assert_eq!(
+            restored.current_inspector_preferences(&restored_ctx).scroll_positions["toolbar_tags/results"],
+            [0., 45.],
+        );
+    }
+
+    #[test]
+    fn display_menu_restores_camera_preferences_without_copying_another_models_framing() {
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let legacy = serde_json::from_str::<InspectorPreferences>("{}").unwrap();
+        assert!(!legacy.display_menu_open);
+        assert_eq!(legacy.display_menu_tab, DisplayMenuTab::Style);
+        app.display_menu_open = true;
+        app.display_menu_tab = DisplayMenuTab::Camera;
         app.doc.camera.projection = Projection::Parallel;
         app.doc.camera.fov = 70_f64.to_radians();
         app.doc
@@ -5352,12 +5575,10 @@ mod preference_tests {
             .set_standard_view(benchup_core::StandardView::Top);
         app.doc.camera.target = DVec3::splat(500.);
         app.doc.camera.distance = 300.;
-        for (key, open) in [
-            ("view", false),
-            ("view_camera", true),
-        ] {
-            set_section_open(&ctx, key, open);
-        }
+        set_section_open(&ctx, "display_environment", false);
+        set_section_open(&ctx, "edge_style", true);
+        remember_scroll(&ctx, "viewport/display/style", egui::vec2(0., 40.));
+        remember_scroll(&ctx, "viewport/display/environment", egui::vec2(0., 100.));
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         assert!(storage.flushed);
@@ -5368,6 +5589,8 @@ mod preference_tests {
         let refreshed_ctx = egui::Context::default();
         let mut refreshed = BenchUpApp::with_document(doc.clone(), None, true);
         refreshed.restore_inspector_preferences(&refreshed_ctx, Some(&storage));
+        assert!(refreshed.display_menu_open);
+        assert_eq!(refreshed.display_menu_tab, DisplayMenuTab::Camera);
         assert_eq!(refreshed.doc.camera.target, doc.camera.target);
         assert_eq!(refreshed.doc.camera.distance, doc.camera.distance);
         assert_eq!(
@@ -5375,12 +5598,14 @@ mod preference_tests {
             CameraPreferences::capture(&app.doc.camera)
         );
         let _ = refreshed_ctx.run_test_ui(egui::RawInput::default(), |ui| {
-            ui.push_id("floating_view", |ui| {
-                assert_eq!(restored_header_open(ui, "view", true), Some(false));
-                assert_eq!(restored_header_open(ui, "view_camera", false), Some(true));
+            ui.push_id("viewport/display", |ui| {
+                assert_eq!(restored_header_open(ui, "display_environment", true), Some(false));
+                assert_eq!(restored_header_open(ui, "edge_style", false), Some(true));
             });
         });
         let mut preferences = refreshed.current_inspector_preferences(&refreshed_ctx);
+        assert_eq!(preferences.scroll_positions["viewport/display/style"], [0., 40.]);
+        assert_eq!(preferences.scroll_positions["viewport/display/environment"], [0., 100.]);
         preferences.camera.as_mut().unwrap().fov = f64::NAN;
         // Exercise validation directly: JSON/RON need not preserve non-finite values.
         let before = refreshed.doc.camera.clone();
@@ -5424,30 +5649,52 @@ mod preference_tests {
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 12;
-
-    pub(super) const ALL: [Self; Self::COUNT] = [
-        Self::EntityInfo,
-        Self::Appearance,
-        Self::Outliner,
-        Self::Units,
+    pub(super) const COUNT: usize = 7;
+    const LEGACY: [Self; 7] = [
         Self::Components,
+        Self::Units,
         Self::Tags,
         Self::Display,
         Self::View,
+        Self::Fasteners,
+        Self::Appearance,
+    ];
+
+    pub(super) const ALL: [Self; Self::COUNT] = [
+        Self::EntityInfo,
+        Self::Outliner,
         Self::TimeCostEstimates,
         Self::Materials,
         Self::History,
         Self::Router,
+        Self::Joints,
     ];
 
     fn default_open(self) -> bool {
         matches!(self, Self::EntityInfo | Self::Outliner)
     }
 
+    fn visible(self, visibility: SectionVisibility) -> bool {
+        match self {
+            Self::History
+            | Self::Components
+            | Self::TimeCostEstimates
+            | Self::Units
+            | Self::Tags
+            | Self::Display
+            | Self::View
+            | Self::Fasteners
+            | Self::Appearance => false,
+            Self::Joints => visibility.face_style == FaceStyle::Shaded,
+            Self::Materials => visibility.face_style == FaceStyle::Materials,
+            Self::Router => visibility.show_router,
+            _ => true,
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
-            Self::Outliner => tr!("sidebar.outliner"),
+            Self::Outliner => tr!("cutting_view.parts"),
             Self::EntityInfo => tr!("sidebar.properties"),
             Self::Components => tr!("sidebar.components"),
             Self::Tags => tr!("sidebar.tags"),
@@ -5458,6 +5705,7 @@ impl InspectorSection {
             Self::Materials => tr!("sidebar.materials"),
             Self::Appearance => tr!("app.appearance"),
             Self::Router => tr!("router.router"),
+            Self::Joints => tr!("sidebar.joints"),
             Self::History => tr!("sidebar.history"),
             Self::Fasteners => tr!("sidebar.automatic_fasteners"),
         }
@@ -5477,6 +5725,7 @@ impl InspectorSection {
             Self::History => "history",
             Self::Appearance => "entity_appearance",
             Self::Router => "router",
+            Self::Joints => "joints",
             Self::Fasteners => "connections/fasteners",
         }
     }
@@ -5486,130 +5735,40 @@ impl InspectorSection {
     }
 }
 
-fn face_style_preview(
-    painter: &egui::Painter,
-    rect: Rect,
-    style: FaceStyle,
-    colors: Palette,
-    faces: FacePalette,
-) {
-    let center = rect.center();
-    let scale = rect.width().min(rect.height()) * 0.46;
-    let point = |x, y| center + egui::vec2(x * scale, y * scale);
-    let top = point(0., -1.);
-    let left = point(-0.9, -0.55);
-    let front = point(0., -0.1);
-    let right = point(0.9, -0.55);
-    let bottom_left = point(-0.9, 0.55);
-    let bottom = point(0., 1.);
-    let bottom_right = point(0.9, 0.55);
-    let outline = Stroke::new(1.2, colors.ink);
-    if style == FaceStyle::Wireframe {
-        let back = point(0., 0.1);
-        for end in [top, bottom_left, bottom_right] {
-            painter.line_segment([back, end], Stroke::new(1., colors.muted));
-        }
-    } else {
-        let fills = match style {
-            FaceStyle::HiddenLine => [colors.paper; 3],
-            FaceStyle::Monochrome => [faces.front, faces.side, faces.back],
-            FaceStyle::Materials => faces.materials,
-            FaceStyle::Shaded => [faces.front, faces.side, faces.shaded_side],
-            FaceStyle::Wireframe => unreachable!(),
-        };
-        for (points, fill) in [
-            ([top, right, front, left], fills[0]),
-            ([left, front, bottom, bottom_left], fills[1]),
-            ([front, right, bottom_right, bottom], fills[2]),
-        ] {
-            painter.add(egui::Shape::convex_polygon(
-                points.to_vec(),
-                fill,
-                Stroke::NONE,
-            ));
-        }
-    }
-    painter.add(egui::Shape::closed_line(
-        vec![top, right, bottom_right, bottom, bottom_left, left],
-        outline,
-    ));
-    for end in [left, right, bottom] {
-        painter.line_segment([front, end], outline);
-    }
-}
-
-fn face_style_picker(ui: &mut egui::Ui, current: &mut FaceStyle) {
-    let colors = Palette::for_ui(ui);
-    let faces = FacePalette::for_ui(ui);
-    let spacing = ui.spacing().item_spacing.x;
-    let columns = ((ui.available_width() + spacing) / (96. + spacing))
-        .floor()
-        .clamp(1., FaceStyle::ALL.len() as f32) as usize;
-    ui.push_id("face_style", |ui| {
-        for row in FaceStyle::ALL.chunks(columns) {
-            let width =
-                (ui.available_width() - spacing * (row.len() - 1) as f32) / row.len() as f32;
-            ui.horizontal(|ui| {
-                for &style in row {
-                    let selected = *current == style;
-                    let mut response = ui
-                        .add_sized(
-                            egui::vec2(width, 100.),
-                            egui::Button::new("").selected(selected).corner_radius(5),
-                        )
-                        .on_hover_text(style.label());
-                    if response.clicked() && !selected {
-                        *current = style;
-                        response.mark_changed();
-                    }
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::Role::RadioButton,
-                            ui.is_enabled(),
-                            *current == style,
-                            style.label(),
-                        )
-                    });
-                    if ui.is_rect_visible(response.rect) {
-                        let rect = response.rect;
-                        face_style_preview(
-                            ui.painter(),
-                            Rect::from_center_size(
-                                egui::pos2(rect.center().x, rect.top() + 33.),
-                                egui::vec2(width - 16., 50.),
-                            ),
-                            style,
-                            colors,
-                            faces,
-                        );
-                        let mut label = egui::text::LayoutJob::simple(
-                            style.label().to_owned(),
-                            FontId::proportional(11.),
-                            colors.ink,
-                            width - 12.,
-                        );
-                        label.halign = egui::Align::Center;
-                        let galley = ui.fonts_mut(|fonts| fonts.layout_job(label));
-                        let pos = egui::pos2(
-                            rect.center().x,
-                            rect.bottom() - 21. - galley.size().y * 0.5,
-                        );
-                        ui.painter().galley(pos, galley, colors.ink);
-                    }
-                }
-            });
-        }
-    });
-}
-
 pub(super) const INSPECTOR_MARGIN: i8 = 10;
 
 const HEADER_CHEVRON_WIDTH: f32 = 36.;
 const HEADER_ACTION_SIZE: f32 = 32.;
+const INSPECTOR_BODY: &str = "inspector_section_body";
+
+fn inspector_body<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope_builder(
+        egui::UiBuilder::new().ui_stack_info(egui::UiStackInfo::default().with_tag(INSPECTOR_BODY)),
+        contents,
+    )
+    .inner
+}
+
+fn nested_inspector_header(ui: &egui::Ui) -> bool {
+    ui.stack()
+        .iter()
+        .any(|stack| stack.tags().contains(INSPECTOR_BODY))
+}
 
 fn inspector_header_rect(ui: &mut egui::Ui) -> Rect {
-    let height = (ui.text_style_height(&egui::TextStyle::Button) + 16.).max(36.);
-    ui.allocate_space(egui::vec2(ui.available_width(), height)).1
+    let nested = nested_inspector_header(ui);
+    let padding = if nested { 8. } else { 16. };
+    let indent = if nested { 10. } else { 0. };
+    let height = (ui.text_style_height(&egui::TextStyle::Button) + padding).max(if nested {
+        28.
+    } else {
+        36.
+    });
+    let mut rect = ui
+        .allocate_space(egui::vec2(ui.available_width(), height))
+        .1;
+    rect.min.x = (rect.min.x + indent).min(rect.max.x);
+    rect
 }
 
 fn inspector_header_action_rect(header: Rect) -> Rect {
@@ -5622,13 +5781,22 @@ fn inspector_header_action_rect(header: Rect) -> Rect {
     )
 }
 
+#[derive(Clone, Copy)]
+enum InspectorHeaderAction {
+    None,
+    BeforeChevron,
+    AtRight,
+}
+
 fn inspector_header(
     ui: &egui::Ui,
     rect: Rect,
     title: &str,
+    count: Option<usize>,
     id: egui::Id,
     state: Option<&mut egui::collapsing_header::CollapsingState>,
-    has_action: bool,
+    action: InspectorHeaderAction,
+    compact: bool,
     sticky: bool,
 ) -> egui::Response {
     let colors = Palette::for_ui(ui);
@@ -5653,7 +5821,8 @@ fn inspector_header(
         });
         Some(state.openness(ui.ctx()))
     } else {
-        header.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, ui.is_enabled(), title));
+        header
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, ui.is_enabled(), title));
         None
     };
 
@@ -5663,33 +5832,102 @@ fn inspector_header(
         painter.rect_filled(rect, 0, Palette::sidebar_fill(ui));
     }
     let visuals = ui.style().interact(&header);
-    painter.rect_filled(rect, 6, visuals.weak_bg_fill);
+    let nested = nested_inspector_header(ui);
+    let fill = if !header.hovered() && (compact || ui.visuals().dark_mode) {
+        Color32::TRANSPARENT
+    } else if !header.hovered() && nested {
+        colors.hovered
+    } else {
+        visuals.weak_bg_fill
+    };
+    painter.rect_filled(rect, 6, fill);
 
-    let title_left = rect.left() + 2.;
-    let title_right = if has_action {
-        inspector_header_action_rect(rect).left()
-    } else if openness.is_some() {
-        rect.right() - HEADER_CHEVRON_WIDTH
+    let title_left = rect.left()
+        + if nested {
+            8.
+        } else if compact {
+            6.
+        } else {
+            2.
+        };
+    let trailing_edge = if matches!(action, InspectorHeaderAction::AtRight) {
+        rect.right() - HEADER_ACTION_SIZE
     } else {
         rect.right()
     };
-    let title = RichText::new(title)
-        .font(crate::theme::sidebar_title_font(ui.style()))
-        .variation(b"wght", 600.);
+    let title_right = if matches!(action, InspectorHeaderAction::BeforeChevron) {
+        inspector_header_action_rect(rect).left()
+    } else if openness.is_some() {
+        trailing_edge - HEADER_CHEVRON_WIDTH
+    } else {
+        trailing_edge
+    };
+    let mut font = if nested {
+        egui::TextStyle::Button.resolve(ui.style())
+    } else {
+        crate::theme::sidebar_title_font(ui.style())
+    };
+    if compact {
+        font.size = 11.;
+    }
+    let display_title = if compact {
+        title.to_uppercase()
+    } else {
+        title.to_owned()
+    };
+    let title = RichText::new(display_title)
+        .font(font.clone())
+        .variation(b"wght", 600.)
+        .extra_letter_spacing(if compact { 0.5 } else { 0. });
+    let secondary = crate::theme::PartsTextColors::for_ui(ui);
+    if compact && count.is_some() {
+        painter.hline(rect.x_range(), rect.top(), Stroke::new(1., colors.border));
+    }
+    let count_color = if compact { secondary.muted } else { secondary.faint };
+    let count_galley = count.map(|count| {
+        painter.layout_no_wrap(
+            count.to_string(),
+            if compact {
+                font
+            } else {
+                egui::TextStyle::Small.resolve(ui.style())
+            },
+            count_color,
+        )
+    });
     let galley = egui::WidgetText::from(title).into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
-        (title_right - title_left).max(0.),
+        (title_right
+            - title_left
+            - count_galley
+                .as_ref()
+                .map_or(0., |count| count.size().x + 6.))
+        .max(0.),
         egui::TextStyle::Button,
     );
+    if let Some(count) = count_galley {
+        let count_left = if compact {
+            title_right - count.size().x
+        } else {
+            title_left + galley.size().x + 6.
+        };
+        let position = egui::pos2(count_left, rect.center().y - count.size().y * 0.5);
+        painter
+            .with_clip_rect(
+                Rect::from_min_max(rect.min, egui::pos2(title_right, rect.bottom()))
+                    .intersect(ui.clip_rect()),
+            )
+            .galley(position, count, count_color);
+    }
     painter.galley(
         egui::pos2(title_left, rect.center().y - galley.size().y * 0.5),
         galley,
-        colors.ink,
+        if compact { secondary.muted } else { colors.ink },
     );
 
     if let Some(openness) = openness {
-        let center = egui::pos2(rect.right() - HEADER_CHEVRON_WIDTH / 2., rect.center().y);
+        let center = egui::pos2(trailing_edge - HEADER_CHEVRON_WIDTH / 2., rect.center().y);
         let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
         let points = [
             egui::vec2(-2., -4.),
@@ -5697,7 +5935,10 @@ fn inspector_header(
             egui::vec2(-2., 4.),
         ]
         .map(|point| center + rotation * point);
-        painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.5, colors.muted)));
+        painter.add(egui::Shape::line(
+            points.to_vec(),
+            Stroke::new(1.5, colors.muted),
+        ));
     }
     header
 }
@@ -5714,7 +5955,17 @@ pub(super) fn inspector_section_with_remove(
         let mut state =
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
         let rect = inspector_header_rect(ui);
-        inspector_header(ui, rect, title, id, Some(&mut state), true, false);
+        inspector_header(
+            ui,
+            rect,
+            title,
+            None,
+            id,
+            Some(&mut state),
+            InspectorHeaderAction::BeforeChevron,
+            false,
+            false,
+        );
         let remove_rect = inspector_header_action_rect(rect);
         let colors = Palette::for_ui(ui);
         let remove = ui
@@ -5728,8 +5979,13 @@ pub(super) fn inspector_section_with_remove(
             .clicked();
         state.show_body_unindented(ui, |ui| {
             egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(4, 0))
-                .show(ui, contents);
+                .inner_margin(egui::Margin {
+                    left: 18,
+                    right: 4,
+                    top: 4,
+                    bottom: 4,
+                })
+                .show(ui, |ui| inspector_body(ui, contents));
         });
         remember_section(ui.ctx(), id, key);
         remove
@@ -5744,7 +6000,7 @@ pub(super) fn inspector_section<R>(
     primary: bool,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<egui::Response> {
-    inspector_section_sized(ui, title, id, primary, None, None, contents)
+    inspector_section_sized(ui, title, id, primary, None, None, None, contents)
 }
 
 fn inspector_section_sized<R>(
@@ -5752,6 +6008,7 @@ fn inspector_section_sized<R>(
     title: &str,
     key: &'static str,
     primary: bool,
+    count: Option<usize>,
     fill_height: Option<f32>,
     sticky_viewport: Option<Rect>,
     contents: impl FnOnce(&mut egui::Ui) -> R,
@@ -5760,7 +6017,12 @@ fn inspector_section_sized<R>(
         .into_iter()
         .find(|section| section.id() == key)
         .map_or(primary, InspectorSection::default_open);
-    let has_action = matches!(key, "materials" | "time_cost_estimates");
+    let action = match key {
+        "materials" | "time_cost_estimates" => InspectorHeaderAction::BeforeChevron,
+        "outliner" => InspectorHeaderAction::AtRight,
+        _ => InspectorHeaderAction::None,
+    };
+    let compact = matches!(key, "entity_info" | "joints" | "materials");
     let id = ui.make_persistent_id(key);
     // A lone section fills its pane without changing its saved disclosure.
     let mut state = fill_height.is_none().then(|| {
@@ -5770,9 +6032,18 @@ fn inspector_section_sized<R>(
 
     ui.scope(|ui| {
         ui.set_min_width(ui.available_width());
-        let body_margin = if key == "outliner" {
+        let body_margin = if nested_inspector_header(ui) {
+            egui::Margin {
+                left: 18,
+                right: 4,
+                top: 4,
+                bottom: 4,
+            }
+        } else if key == "outliner" {
             ui.spacing_mut().item_spacing.y = 4.;
-            egui::Margin::ZERO
+            egui::Margin::symmetric(4, 2)
+        } else if compact {
+            egui::Margin::symmetric(6, 4)
         } else {
             egui::Margin::symmetric(4, 0)
         };
@@ -5780,10 +6051,11 @@ fn inspector_section_sized<R>(
         let body = |ui: &mut egui::Ui| {
             egui::Frame::NONE.inner_margin(body_margin).show(ui, |ui| {
                 if let Some(height) = fill_height {
-                    let bottom = natural_rect.top() + height;
+                    // The frame adds its bottom margin after measuring the body.
+                    let bottom = natural_rect.top() + height - body_margin.bottomf();
                     ui.set_min_height((bottom - ui.cursor().min.y).max(0.));
                 }
-                contents(ui)
+                inspector_body(ui, contents)
             });
         };
 
@@ -5813,15 +6085,33 @@ fn inspector_section_sized<R>(
                     .max_rect(rect),
             );
             header_ui.set_clip_rect(viewport.intersect(ui.clip_rect()));
-            let header =
-                inspector_header(&header_ui, rect, title, id, state.as_mut(), has_action, true);
+            let header = inspector_header(
+                &header_ui,
+                rect,
+                title,
+                count,
+                id,
+                state.as_mut(),
+                action,
+                compact,
+                true,
+            );
             if let Some(state) = &state {
                 state.store(ui.ctx());
             }
             header
         } else {
-            let header =
-                inspector_header(ui, natural_rect, title, id, state.as_mut(), has_action, false);
+            let header = inspector_header(
+                ui,
+                natural_rect,
+                title,
+                count,
+                id,
+                state.as_mut(),
+                action,
+                compact,
+                false,
+            );
             show_body(ui, state.as_mut());
             header
         };
@@ -5832,22 +6122,28 @@ fn inspector_section_sized<R>(
     })
 }
 
-fn inspector_search<'a>(ui: &egui::Ui, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+fn inspector_search<'a>(
+    ui: &egui::Ui,
+    text: &'a mut String,
+    hint: &str,
+    icon_size: f32,
+    icon_color: Color32,
+) -> egui::TextEdit<'a> {
     use egui::AtomExt as _;
 
-    let colors = Palette::for_ui(ui);
     egui::TextEdit::singleline(text)
-        .frame(
-            egui::Frame::NONE
-                .fill(colors.canvas)
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(10, 5)),
-        )
+        .background_color(crate::theme::ControlPalette::for_ui(ui).subtle)
         .align(egui::Align2::LEFT_CENTER)
         .min_size(egui::vec2(0., 32.))
         .prefix(
             egui::Atom::paint(egui::vec2(16., 16.), move |ui, args| {
-                icons::line_icon(ui.painter(), args.rect.center(), "search", colors.muted);
+                icons::sized_line_icon(
+                    ui.painter(),
+                    args.rect.center(),
+                    "search",
+                    icon_color,
+                    icon_size,
+                );
             })
             .atom_align(egui::Align2::CENTER_CENTER),
         )
@@ -5908,7 +6204,8 @@ impl BenchUpApp {
                 tr!("sidebar.select_geometry_and_choose_create_component_from_the")).show(ui);
         } else {
             let hint = tr!("sidebar.search_components");
-            ui.add(inspector_search(ui, &mut self.component_filter, hint))
+            let icon_color = Palette::for_ui(ui).muted;
+            ui.add(inspector_search(ui, &mut self.component_filter, hint, 32., icon_color))
                 .accessible_name(hint);
             let query = self.component_filter.to_lowercase();
             let mut rows: Vec<_> = definitions
@@ -5946,193 +6243,12 @@ impl BenchUpApp {
                                 .clicked()
                             {
                                 self.begin_component_placement(id, ui.ctx());
+                                ui.close();
                             }
                         });
                 });
             }
         }
-        if ui
-            .add_enabled(
-                !self.selected.is_empty() && !self.doc.model.selection_protected(&self.selected),
-                egui::Button::new(tr!("sidebar.make_component")).min_size(egui::vec2(
-                    ui.available_width(),
-                    ui.spacing().interact_size.y,
-                )),
-            )
-            .clicked()
-        {
-            self.context_action(ui.ctx(), ContextAction::Component);
-        }
-    }
-
-    fn units_contents(&mut self, ui: &mut egui::Ui) {
-        Self::unit_settings_contents(ui, &mut self.doc.display.units);
-    }
-
-    pub(super) fn unit_settings_contents(
-        ui: &mut egui::Ui,
-        units: &mut benchup_core::UnitSettings,
-    ) {
-        fn precision_picker(
-            ui: &mut egui::Ui,
-            id: &'static str,
-            label: &str,
-            precision: &mut Option<u8>,
-            default: u8,
-        ) {
-            let name = |digits: u8| format!("{:.*}", digits as usize, 0.);
-            let current = precision
-                .unwrap_or(default)
-                .min(benchup_core::units::MAX_DECIMAL_PLACES);
-            crate::inspector_table::inspector_field(ui, id, label, |ui| {
-                egui::ComboBox::from_id_salt(id)
-                    .selected_text(name(current))
-                    .width(ui.available_width())
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        for digits in 0..=benchup_core::units::MAX_DECIMAL_PLACES {
-                            if ui
-                                .selectable_label(current == digits, name(digits))
-                                .clicked()
-                            {
-                                *precision = Some(digits);
-                            }
-                        }
-                    })
-                    .response
-            });
-        }
-
-        fn picker<T: Copy + PartialEq>(
-            ui: &mut egui::Ui,
-            id: &'static str,
-            label: &str,
-            selected: &mut T,
-            choices: &[T],
-            name: impl Fn(T) -> &'static str,
-        ) {
-            let label = ui.text_label(label);
-            egui::ComboBox::from_id_salt(id)
-                .selected_text(name(*selected))
-                .width(ui.available_width())
-                .truncate()
-                .show_ui(ui, |ui| {
-                    for &choice in choices {
-                        ui.selectable_value(selected, choice, name(choice));
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-        }
-
-        picker(
-            ui,
-            "units_length",
-            tr!("sidebar.length"),
-            &mut units.length,
-            LengthUnit::ALL,
-            LengthUnit::label,
-        );
-        if matches!(units.length, LengthUnit::Inches | LengthUnit::Feet) {
-            picker(
-                ui,
-                "units_length_format",
-                tr!("sidebar.length_format"),
-                &mut units.length_format,
-                benchup_core::LengthFormat::ALL,
-                benchup_core::LengthFormat::label,
-            );
-        }
-        if units.length_format == benchup_core::LengthFormat::Fractional
-            && matches!(units.length, LengthUnit::Inches | LengthUnit::Feet)
-        {
-            let current = units.fraction_denominator();
-            crate::inspector_table::inspector_field(
-                ui,
-                "units_fraction_precision",
-                tr!("sidebar.length_precision"),
-                |ui| {
-                    let name = |denominator| {
-                        if denominator == 1 { "1 in".to_owned() }
-                        else { format!("1/{denominator} in") }
-                    };
-                    egui::ComboBox::from_id_salt("units_fraction_precision")
-                        .selected_text(name(current))
-                        .width(ui.available_width())
-                        .truncate()
-                        .show_ui(ui, |ui| {
-                            for denominator in [1, 2, 4, 8, 16, 32, 64] {
-                                if ui
-                                    .selectable_label(current == denominator, name(denominator))
-                                    .clicked()
-                                {
-                                    units.fraction_denominator = denominator;
-                                }
-                            }
-                        })
-                        .response
-                },
-            );
-        } else {
-            precision_picker(
-                ui,
-                "units_length_precision",
-                tr!("sidebar.length_precision"),
-                &mut units.precision.length,
-                3,
-            );
-        }
-        picker(
-            ui,
-            "units_area",
-            tr!("sidebar.area"),
-            &mut units.area,
-            AreaUnit::ALL,
-            AreaUnit::label,
-        );
-        precision_picker(
-            ui,
-            "units_area_precision",
-            tr!("sidebar.area_precision"),
-            &mut units.precision.area,
-            3,
-        );
-        picker(
-            ui,
-            "units_volume",
-            tr!("sidebar.volume"),
-            &mut units.volume,
-            VolumeUnit::ALL,
-            VolumeUnit::label,
-        );
-        precision_picker(
-            ui,
-            "units_volume_precision",
-            tr!("sidebar.volume_precision"),
-            &mut units.precision.volume,
-            3,
-        );
-        picker(
-            ui,
-            "units_angle",
-            tr!("sidebar.angle"),
-            &mut units.angle,
-            AngleUnit::ALL,
-            AngleUnit::label,
-        );
-        precision_picker(
-            ui,
-            "units_angle_precision",
-            tr!("sidebar.angle_precision"),
-            &mut units.precision.angle,
-            units.angle.default_precision(),
-        );
-        ui.add_space(4.);
-        ui.text_label(
-            RichText::new(tr!("sidebar.precision_controls_displayed_decimal_places_lengths_entered_without"))
-                .small()
-                .color(Palette::for_ui(ui).muted),
-        );
     }
 
     pub(super) fn view_menu(&mut self, ui: &mut egui::Ui) {
@@ -6203,99 +6319,6 @@ impl BenchUpApp {
             &mut self.doc.display.tool_tooltips,
             tr!("app.show_tool_tooltips"),
         );
-    }
-
-    fn display_contents(&mut self, ui: &mut egui::Ui) {
-        let mut before = self.doc.display.clone();
-        let d = &mut self.doc.display;
-        ui.text_label(RichText::new(tr!("sidebar.face_style")).strong());
-        face_style_picker(ui, &mut d.face_style);
-        inspector_section(ui, tr!("sidebar.edge_style"), "edge_style", false, |ui| {
-            for (value, label) in [
-                (&mut d.edges, tr!("sidebar.edges")),
-                (&mut d.back_edges, tr!("sidebar.back_edges")),
-                (&mut d.profiles, tr!("sidebar.profiles")),
-                (&mut d.depth_cue, tr!("sidebar.depth_cue")),
-                (&mut d.endpoints, tr!("sidebar.endpoints")),
-                (&mut d.extensions, tr!("sidebar.extensions")),
-            ] {
-                ui.checkbox(value, label);
-            }
-            ui.add_enabled_ui(d.profiles, |ui| {
-                // Keep the label above the slider so this nested section fits
-                // even at the inspector's minimum width.
-                let label = ui.text_label(tr!("sidebar.profile_width"));
-                ui.add(egui::Slider::new(&mut d.profile_width, 1. ..=8.))
-                    .labelled_by(label.id);
-            });
-        });
-        inspector_section(ui, tr!("sidebar.shadows"), "shadows", false, |ui| {
-            ui.checkbox(&mut d.shadows, tr!("sidebar.display_shadows"));
-            ui.add_enabled_ui(d.shadows, |ui| {
-                crate::inspector_table::inspector_field(ui, "sun_direction", tr!("sidebar.direction"), |ui| {
-                    ui.add(egui::Slider::new(&mut d.sun_angle, 0. ..=360.).suffix("°"))
-                });
-                crate::inspector_table::inspector_field(ui, "sun_elevation", tr!("sidebar.elevation"), |ui| {
-                    ui.add(egui::Slider::new(&mut d.sun_elevation, 5. ..=85.).suffix("°"))
-                });
-                crate::inspector_table::inspector_field(ui, "shadow_darkness", tr!("sidebar.darkness"), |ui| {
-                    ui.add(egui::Slider::new(&mut d.shadow_darkness, 0. ..=1.))
-                });
-            });
-        });
-        inspector_section(ui, tr!("sidebar.fog"), "fog", false, |ui| {
-            ui.checkbox(&mut d.fog, tr!("sidebar.display_fog"));
-            ui.add_enabled_ui(d.fog, |ui| {
-                crate::inspector_table::inspector_field(ui, "fog_start", tr!("sidebar.start"), |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut d.fog_start)
-                            .speed(0.5)
-                            .range(0. ..=1e8)
-                            .suffix(" m"),
-                    )
-                });
-                crate::inspector_table::inspector_field(ui, "fog_end", tr!("sidebar.end"), |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut d.fog_end)
-                            .speed(0.5)
-                            .range(0.1..=1e9)
-                            .suffix(" m"),
-                    )
-                });
-                d.fog_end = d.fog_end.max(d.fog_start + 0.1);
-            });
-            crate::inspector_table::inspector_field(
-                ui,
-                "fog_color",
-                tr!("sidebar.background_fog_color"),
-                |ui| {
-                    ui.spacing_mut().interact_size.x = ui.available_width();
-                    crate::environment::background_control(ui, d)
-                },
-            );
-        });
-        inspector_section(ui, tr!("sidebar.environment"), "display_environment", false, |ui| {
-            crate::environment::controls(ui, d);
-        });
-        ui.checkbox(&mut d.grain_direction, tr!("grain_direction.show"));
-        if ui
-            .add_sized(
-                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                egui::Button::new(tr!("sidebar.reset_display")),
-            )
-            .clicked()
-        {
-            *d = DisplaySettings {
-                units: d.units,
-                tool_tooltips: d.tool_tooltips,
-                ..DisplaySettings::default()
-            };
-        }
-        before.grain_direction = self.doc.display.grain_direction;
-        before.environment_horizon = self.doc.display.environment_horizon;
-        if before != self.doc.display {
-            self.changed(ui.ctx());
-        }
     }
 }
 

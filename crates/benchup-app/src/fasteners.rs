@@ -45,7 +45,7 @@ pub(super) enum PickTarget {
 
 fn fields(ui: &mut egui::Ui, settings: &mut FastenerSettings) {
     inspector_field(ui, "fastener_kind", tr!("fasteners.fastener"), |ui| {
-        egui::ComboBox::from_id_salt("kind")
+        crate::theme::select_box("kind")
             .selected_text(settings.kind.label())
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut settings.kind, FastenerKind::Screw, tr!("fasteners.screw"));
@@ -59,7 +59,7 @@ fn fields(ui: &mut egui::Ui, settings: &mut FastenerSettings) {
             .response
     });
     inspector_field(ui, "fastener_pattern", tr!("fasteners.pattern"), |ui| {
-        egui::ComboBox::from_id_salt("pattern")
+        crate::theme::select_box("pattern")
             .selected_text(match settings.pattern {
                 Pattern::Single => tr!("fasteners.single"),
                 Pattern::Row => tr!("fasteners.row"),
@@ -300,7 +300,7 @@ impl BenchUpApp {
                         }
                     });
                     let faces = connection.entry_faces(&self.doc.model);
-                    egui::ComboBox::from_id_salt("entry")
+                    crate::theme::select_box("entry")
                         .selected_text(
                             connection
                                 .entry_face

@@ -138,6 +138,7 @@ pub struct ModelSnapshot {
     evaluated_source: Option<(u64, Option<u64>)>,
     assigned_stock: bool,
     bounds: Option<(DVec3, DVec3)>,
+    visible_bounds: Option<Option<(DVec3, DVec3)>>,
 }
 
 pub(crate) struct GroupMarker {
@@ -176,6 +177,10 @@ impl ModelSnapshot {
 
     pub(crate) fn bounds(&self) -> Option<(DVec3, DVec3)> { self.bounds }
 
+    pub(crate) fn visible_bounds(&mut self) -> Option<(DVec3, DVec3)> {
+        *self.visible_bounds.get_or_insert_with(|| self.model.as_deref().and_then(Model::bounds))
+    }
+
     fn set_model(&mut self, model: Arc<Model>) {
         // Include hidden geometry: display preferences can reveal it without
         // changing this snapshot, and its faces must remain inside the slab.
@@ -187,6 +192,7 @@ impl ModelSnapshot {
         self.assigned_stock = !model.stock_materials.is_empty() || model.objects.values().any(|object| {
             object.stock_material_id.is_some() || object.stock_material.is_some()
         });
+        self.visible_bounds = None;
         self.model = Some(model);
         self.revision = self.revision.wrapping_add(1);
     }
@@ -1880,15 +1886,33 @@ impl Mesh {
     pub fn world_line(&mut self, _camera: &Camera, a: DVec3, b: DVec3, width: f64, color: Color32) {
         self.styled_line(a, b, width, color, false, false);
     }
+
+    pub(crate) fn world_axes(&mut self, camera: &Camera, display: &benchup_core::DisplaySettings) {
+        if !display.axes {
+            return;
+        }
+        let fade = ReferenceFade::new(camera);
+        let length = fade.axis_length();
+        for (direction, [r, g, b]) in [DVec3::X, DVec3::Y, DVec3::Z]
+            .into_iter()
+            .zip(display.axis_colors)
+        {
+            let end = direction * length;
+            let color = Color32::from_rgb(r, g, b);
+            // Keep both halves distinct from the subpixel grid strokes.
+            self.axis_line(&fade, -end, DVec3::ZERO, 1.5, color.gamma_multiply(0.6));
+            self.axis_line(&fade, DVec3::ZERO, end, 2., color.gamma_multiply(0.95));
+        }
+    }
+
     /// Reference axes have world depth, but remain visible reference geometry
     /// when model section cuts and fog are enabled.
-    pub fn axis_line(&mut self, camera: &Camera, a: DVec3, b: DVec3, width: f64, color: Color32) {
-        let fade = ReferenceFade::new(camera);
+    fn axis_line(&mut self, fade: &ReferenceFade, a: DVec3, b: DVec3, width: f64, color: Color32) {
         let inverse = self.view.matrix().inverse();
         let depths = [fade.depth(a), fade.depth(b)];
         let mut cuts = vec![0., 1.];
-        // Match the grid's short depth bands, anchoring full opacity at origin
-        // depth. This also gives parallel views a smooth reciprocal-depth fade.
+        // Short depth bands anchor full opacity at origin depth and give
+        // parallel views a smooth reciprocal-depth fade.
         if (depths[1] - depths[0]).abs() > 1e-12 {
             let mut depth = fade.origin_depth;
             while depth < fade.origin_depth * 257. {
@@ -8347,6 +8371,23 @@ mod reference_axis_tests {
     use super::*;
 
     #[test]
+    fn default_world_axes_draw_each_configured_color_and_can_be_hidden() {
+        let camera = Camera::default();
+        let size = DVec2::new(1200., 800.);
+        let mut display = benchup_core::DisplaySettings::default();
+        let mut mesh = Mesh::new(&camera, size);
+        mesh.world_axes(&camera, &display);
+        for [r, g, b] in display.axis_colors {
+            let color = Color32::from_rgb(r, g, b).gamma_multiply(0.95).to_array();
+            assert!(mesh.vertices.iter().any(|vertex| vertex.color == color));
+        }
+        display.axes = false;
+        let mut mesh = Mesh::new(&camera, size);
+        mesh.world_axes(&camera, &display);
+        assert!(mesh.indices.is_empty());
+    }
+
+    #[test]
     fn axes_fade_without_changing_projected_depth_or_direction_colors() {
         for projection in [
             benchup_core::Projection::Perspective,
@@ -8368,7 +8409,7 @@ mod reference_axis_tests {
                     let b = a + (direction + side * 0.1) * distance * 8.;
                     for color in [Color32::RED, Color32::GREEN, Color32::BLUE] {
                         let mut faded = Mesh::new(&camera, size);
-                        faded.axis_line(&camera, a, b, 1.1, color);
+                        faded.axis_line(&fade, a, b, 1.1, color);
                         assert!(!faded.vertices.is_empty());
                         let alpha: Vec<_> = faded.vertices.iter().map(|v| v.color[3]).collect();
                         assert!(alpha.windows(2).all(|v| v[0] >= v[1]));

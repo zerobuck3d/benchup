@@ -566,14 +566,27 @@ impl ModalSlots<'_> {
 }
 
 pub(crate) fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
-    let colors = Palette::for_ui(ui);
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(egui::RichText::new(label).color(colors.paper).strong())
-            .fill(colors.ink)
-            .stroke(Stroke::NONE)
-            .corner_radius(7),
-    )
+    let colors = crate::theme::ControlPalette::for_ui(ui);
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for (state, fill, border) in [
+            (&mut widgets.inactive, colors.ink, colors.ink),
+            (
+                &mut widgets.hovered,
+                colors.primary_hover,
+                colors.primary_hover,
+            ),
+            (&mut widgets.active, colors.primary_hover, colors.focus),
+        ] {
+            state.weak_bg_fill = fill;
+            state.bg_stroke = Stroke::new(1., border);
+        }
+        ui.add_enabled(
+            enabled,
+            egui::Button::new(egui::RichText::new(label).color(colors.surface).strong()),
+        )
+    })
+    .inner
 }
 
 #[cfg(test)]

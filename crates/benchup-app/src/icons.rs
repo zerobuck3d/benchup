@@ -16,7 +16,6 @@ struct ToolPalette {
     face: Color32,
     metal: Color32,
     warm_face: Color32,
-    paint_fill: Option<Color32>,
 }
 
 impl ToolPalette {
@@ -33,7 +32,6 @@ impl ToolPalette {
                 face: Color32::from_rgb(65, 82, 95),
                 metal: Color32::from_rgb(90, 106, 113),
                 warm_face: Color32::from_rgb(98, 76, 44),
-                paint_fill: None,
             }
         } else {
             Self {
@@ -47,7 +45,6 @@ impl ToolPalette {
                 face: Color32::from_rgb(211, 225, 238),
                 metal: Color32::from_rgb(226, 231, 233),
                 warm_face: Color32::from_rgb(249, 219, 166),
-                paint_fill: None,
             }
         }
     }
@@ -55,15 +52,13 @@ impl ToolPalette {
 
 /// Font-independent indicator shared by toolbar dropdown buttons.
 pub fn dropdown_chevron(p: &egui::Painter, center: Pos2, color: Color32) {
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            center + egui::vec2(-4., -2.),
-            center + egui::vec2(4., -2.),
-            center + egui::vec2(0., 2.),
-        ],
-        color,
-        Stroke::NONE,
-    ));
+    let points = [
+        egui::vec2(-3.5, -1.5),
+        egui::vec2(0., 2.),
+        egui::vec2(3.5, -1.5),
+    ]
+    .map(|offset| center + offset);
+    p.add(egui::Shape::line(points.to_vec(), Stroke::new(1.2, color)));
 }
 
 /// A fixed pivot: center dot, target ring, and four axis ticks.
@@ -136,7 +131,6 @@ struct IconMeshCache {
 enum IconKind {
     Tool(Tool),
     RailTool(Tool, Color32),
-    PaintBucket(Color32),
     Line(String, Color32),
     Logo,
     Face(Color32, Color32),
@@ -179,7 +173,6 @@ pub fn rail_tool(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32) {
             face: fill,
             metal: fill,
             warm_face: fill,
-            paint_fill: None,
         };
         paint_tool(p, rect, tool, colors);
     });
@@ -247,14 +240,6 @@ fn paint_workshop_glyph(p: &egui::Painter, rect: Rect, tool: Tool, ink: Color32)
     true
 }
 
-pub fn paint_bucket(p: &egui::Painter, rect: Rect, color: Color32) {
-    cached_icon(p, rect, IconKind::PaintBucket(color), |p, rect| {
-        let mut colors = ToolPalette::for_painter(p);
-        colors.paint_fill = Some(color);
-        paint_tool(p, rect, Tool::Paint, colors);
-    });
-}
-
 fn cached_icon(
     p: &egui::Painter,
     rect: Rect,
@@ -316,6 +301,14 @@ fn cached_icon(
     }
 }
 
+fn scale_icon_shapes(p: &egui::Painter, center: Pos2, scale: f32) {
+    // Each cached icon has its own vector layer. Scale geometry and strokes before tessellation.
+    p.ctx().transform_layer_shapes(
+        p.layer_id(),
+        egui::emath::TSTransform::new(center.to_vec2() * (1. - scale), scale),
+    );
+}
+
 fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
     let ToolPalette {
         outline,
@@ -328,7 +321,6 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
         face,
         metal,
         warm_face,
-        paint_fill,
     } = colors;
     let c = rect.center();
     let r = rect.width().min(rect.height()) * 0.36;
@@ -631,7 +623,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                     bucket(0.48, 0.65),
                     bucket(-0.48, 0.65),
                 ],
-                paint_fill.unwrap_or(metal),
+                metal,
                 stroke,
             ));
             p.add(egui::Shape::convex_polygon(
@@ -641,7 +633,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                         bucket(0.64 * angle.cos(), -0.48 + 0.16 * angle.sin())
                     })
                     .collect(),
-                paint_fill.unwrap_or(blue),
+                blue,
                 Stroke::new(1.1, blue),
             ));
             p.add(egui::Shape::line(
@@ -659,7 +651,7 @@ fn paint_tool(p: &egui::Painter, rect: Rect, tool: Tool, colors: ToolPalette) {
                     xy(0.78, 0.79),
                     xy(0.84, 0.63),
                 ],
-                paint_fill.unwrap_or(blue),
+                blue,
                 Stroke::NONE,
             ));
         }
@@ -774,9 +766,13 @@ pub fn axis_lock(
 ) {
     cached_icon(
         p,
-        Rect::from_center_size(c, egui::Vec2::splat(40.)),
+        Rect::from_center_size(c, egui::Vec2::splat(32.)),
         IconKind::Axis(axis, locked, color, muted),
-        |p, rect| paint_axis_lock(p, rect.center(), axis, locked, color, muted),
+        |p, rect| {
+            let center = rect.center();
+            paint_axis_lock(p, center, axis, locked, color, muted);
+            scale_icon_shapes(p, center, 0.75);
+        },
     );
 }
 
@@ -907,7 +903,7 @@ pub fn menu_icon(p: &egui::Painter, c: Pos2, kind: &str) {
     sized_line_icon(p, c, kind, color, 26.);
 }
 
-fn sized_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32, size: f32) {
+pub(super) fn sized_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32, size: f32) {
     let kind = section_icon(kind);
     cached_icon(
         p,
@@ -916,21 +912,10 @@ fn sized_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32, size:
         |p, rect| {
             paint_line_icon(p, rect.center(), kind, color);
             if size != 32. {
-                // The cache gives each icon its own vector layer. Scale before
-                // tessellation to keep the geometry and strokes crisp together.
-                let scale = size / 32.;
-                p.ctx().transform_layer_shapes(
-                    p.layer_id(),
-                    egui::emath::TSTransform::new(rect.center().to_vec2() * (1. - scale), scale),
-                );
+                scale_icon_shapes(p, rect.center(), size / 32.);
             }
         },
     );
-}
-
-#[cfg(test)]
-pub(crate) fn line_icon_vectors(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
-    paint_line_icon(p, c, section_icon(kind), color);
 }
 
 fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
@@ -1168,27 +1153,38 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             p.add(egui::Shape::closed_line(points, s));
             p.circle_stroke(c, 3., s);
         }
-        "settings_stock"
-        | "settings/stock/wood"
-        | "materials"
-        | "material_none"
-        | "material_partial"
-        | "material_full" => {
+        "settings_stock" | "settings/stock/wood" | "materials" => {
             let at = |x: f32, y: f32| c + egui::vec2(x, y);
             for y in [-4., 3.] {
                 let rect = Rect::from_center_size(at(0., y), egui::vec2(18., 5.));
-                let filled = kind == "material_full" || kind == "material_partial" && y < 0.;
-                if filled {
-                    p.rect_filled(rect, 1, color);
-                }
                 p.rect_stroke(rect, 1, s, egui::StrokeKind::Inside);
-                let grain = if filled {
-                    Stroke::new(1., crate::theme::Palette::for_painter(p).paper)
-                } else {
-                    s
-                };
-                p.line_segment([at(-5., y), at(4., y)], grain);
+                p.line_segment([at(-5., y), at(4., y)], s);
             }
+        }
+        "material_drop" => {
+            // The prototype's Assign icon uses a semicircle at the base.
+            let at = |x: f32, y: f32| c + egui::vec2(x - 12., y - 12.) * 0.75;
+            let tip = at(12., 3.);
+            let right = at(18., 14.);
+            let bottom = at(12., 20.);
+            let left = at(6., 14.);
+            let mut outline = vec![tip];
+            for points in [
+                [tip, tip, at(18., 9.5), right],
+                [right, at(18., 17.31), at(15.31, 20.), bottom],
+                [bottom, at(8.69, 20.), at(6., 17.31), left],
+                [left, at(6., 9.5), tip, tip],
+            ] {
+                let segment = egui::epaint::CubicBezierShape::from_points_stroke(
+                    points,
+                    false,
+                    Color32::TRANSPARENT,
+                    Stroke::NONE,
+                );
+                outline.extend(segment.flatten(Some(0.08)).into_iter().skip(1));
+            }
+            outline.pop();
+            p.add(egui::Shape::closed_line(outline, Stroke::new(1.2, color)));
         }
         "settings_colors" | "entity_appearance" => {
             let at = |x: f32, y: f32| c + egui::vec2(x, y);
@@ -1266,7 +1262,7 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             }));
             points.push(at(-3., -3.));
             p.add(egui::Shape::closed_line(points, s));
-            let tip_stroke = Stroke::new(1.5, Color32::from_rgb(217, 72, 54));
+            let tip_stroke = Stroke::new(1.5, color);
             for sign in [-1., 1.] {
                 p.add(egui::Shape::convex_polygon(
                     vec![
@@ -1496,7 +1492,19 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             p.line_segment([c + egui::vec2(0., -6.), c + egui::vec2(0., 6.)], s);
             p.line_segment([c + egui::vec2(-3., 6.), c + egui::vec2(3., 6.)], s);
         }
-        "dimension" | "units" => {
+        "units" => {
+            let at = |x: f32, y: f32| c + egui::vec2(x, y);
+            p.rect_stroke(
+                Rect::from_min_max(at(-8., -4.5), at(8., 4.5)),
+                1.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            for (x, end) in [(-4., 0.), (0., 2.), (4., 0.)] {
+                p.line_segment([at(x, -4.), at(x, end)], s);
+            }
+        }
+        "dimension" => {
             let at = |x: f32, y: f32| c + egui::vec2(x, y);
             p.line_segment([at(-6., 0.), at(6., 0.)], s);
             for x in [-6., 6.] {
@@ -1616,18 +1624,25 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
             p.line_segment([c + egui::vec2(-9., -2.), c + egui::vec2(-4., -2.)], s);
         }
         "undo" | "redo" => {
-            // The arrow spans -8..5 vertically; center its visible bounds.
-            let c = c + egui::vec2(0., 1.5);
             let sign = if kind == "undo" { 1. } else { -1. };
-            let at = |x: f32, y: f32| c + egui::vec2(x * sign, y);
+            let at = |x: f32, y: f32| c + egui::vec2(x * sign, y) * 0.84;
             p.add(egui::Shape::line(
-                vec![at(5., 5.), at(5., -1.), at(2., -4.), at(-5., -4.)],
+                vec![at(-3., 2.5), at(-8., -2.5), at(-3., -7.5)],
                 s,
             ));
-            p.add(egui::Shape::line(
-                vec![at(-1., -8.), at(-5., -4.), at(-1., 0.)],
-                s,
-            ));
+            p.line_segment([at(-8., -2.5), at(3., -2.5)], s);
+            for points in [
+                [at(3., -2.5), at(5.76, -2.5), at(8., -0.26), at(8., 2.5)],
+                [at(8., 2.5), at(8., 5.26), at(5.76, 7.5), at(3., 7.5)],
+            ] {
+                p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                    points,
+                    false,
+                    Color32::TRANSPARENT,
+                    s,
+                ));
+            }
+            p.line_segment([at(3., 7.5), at(0., 7.5)], s);
         }
         "origin" => {
             for (x, y) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {

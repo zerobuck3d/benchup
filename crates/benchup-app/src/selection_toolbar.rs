@@ -13,6 +13,13 @@ const DIMENSION_DRAFT: &str = "selection-toolbar-dimension-draft";
 const MIN_EXTENT: f64 = 1e-7;
 const FALLBACK_COLORS: [[u8; 3]; 3] = [[194, 132, 75], [148, 101, 65], [236, 231, 215]];
 
+pub(super) fn layer_id() -> egui::LayerId {
+    egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("viewport-selection-toolbar"),
+    )
+}
+
 #[derive(Default)]
 pub(super) struct SelectionToolbar {
     revision: Option<u64>,
@@ -304,8 +311,9 @@ impl BenchUpApp {
         let dark = ui.visuals().dark_mode;
         let swatches = self.selection_toolbar.colors;
 
-        egui::Area::new(egui::Id::unique("viewport-selection-toolbar"))
-            .order(egui::Order::Foreground)
+        let layer = layer_id();
+        egui::Area::new(layer.id)
+            .order(layer.order)
             .fixed_pos(position)
             .default_size(egui::vec2(width, HEIGHT))
             .constrain(false)
@@ -361,7 +369,6 @@ impl BenchUpApp {
                         ),
                         display,
                         editable,
-                        colors,
                     ) {
                         action = Some(Action::Resize { axis, value });
                     }
@@ -396,33 +403,42 @@ impl BenchUpApp {
                 let Some(summary) = self.selection_toolbar.summary.as_ref() else {
                     return;
                 };
-                let length = match precision::positive_length(&value, self.doc.display.units.length)
-                {
-                    Ok(length) => length,
-                    Err(message) => {
-                        self.say(ctx, message);
-                        return;
-                    }
-                };
-                let (lo, hi) = summary.bounds;
-                let center = summary.basis * ((lo + hi) * 0.5);
-                let mut factors = DVec3::ONE;
-                factors[axis] = length / (hi - lo)[axis];
-                let before = self.doc.model.clone();
-                match self.doc.model.scale_selection_in_basis(
-                    &self.selected,
-                    center,
-                    summary.basis,
-                    factors,
-                ) {
-                    Ok(()) => {
-                        self.finish_edit(tr!("selection_toolbar.resize_selection"), before, ctx)
-                    }
-                    Err(message) => self.say(ctx, message),
-                }
+                self.resize_selection_dimension(ctx, summary.bounds, summary.basis, axis, &value);
             }
         }
         ctx.request_repaint();
+    }
+    pub(super) fn resize_selection_dimension(
+        &mut self,
+        ctx: &egui::Context,
+        (lo, hi): (DVec3, DVec3),
+        basis: DMat3,
+        axis: usize,
+        value: &str,
+    ) {
+        let extent = (hi - lo)[axis];
+        if extent <= MIN_EXTENT || !self.shared_edit_allowed(ctx) {
+            return;
+        }
+        let length = match precision::positive_length(value, self.doc.display.units.length) {
+            Ok(length) => length,
+            Err(message) => {
+                self.say(ctx, message);
+                return;
+            }
+        };
+        let center = basis * ((lo + hi) * 0.5);
+        let mut factors = DVec3::ONE;
+        factors[axis] = length / extent;
+        let before = self.doc.model.clone();
+        match self
+            .doc
+            .model
+            .scale_selection_in_basis(&self.selected, center, basis, factors)
+        {
+            Ok(()) => self.finish_edit(tr!("selection_toolbar.resize_selection"), before, ctx),
+            Err(message) => self.say(ctx, message),
+        }
     }
 }
 
@@ -517,7 +533,60 @@ fn dimension_input(
     label: &str,
     display: &str,
     editable: bool,
-    colors: Palette,
+) -> Option<String> {
+    let colors = crate::theme::ControlPalette::for_ui(ui);
+    ui.painter().rect(
+        cell,
+        9,
+        colors.surface,
+        Stroke::new(1., colors.border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        cell.min + egui::vec2(8., 5.),
+        Align2::LEFT_TOP,
+        short,
+        FontId::proportional(11.),
+        colors.muted,
+    );
+    let field = Rect::from_min_max(
+        cell.min + egui::vec2(7., 15.),
+        cell.max - egui::vec2(7., 4.),
+    );
+    dimension_field(ui, id, display, editable, None, |ui, field_edit| {
+        let response = ui
+            .put(
+                field,
+                field_edit
+                    .font(FontId::proportional(15.))
+                    .text_color(if editable { colors.ink } else { colors.muted })
+                    .desired_width(field.width())
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO),
+            )
+            .on_hover_text(label);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                cell,
+                9,
+                Stroke::new(1., colors.focus),
+                egui::StrokeKind::Inside,
+            );
+        }
+        response
+    })
+}
+
+type DimensionLayouter<'a> =
+    &'a mut dyn FnMut(&egui::Ui, &dyn egui::TextBuffer, f32) -> std::sync::Arc<egui::Galley>;
+
+pub(super) fn dimension_field(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    display: &str,
+    editable: bool,
+    layouter: Option<DimensionLayouter<'_>>,
+    layout: impl FnOnce(&mut egui::Ui, egui::TextEdit<'_>) -> egui::Response,
 ) -> Option<String> {
     let draft_id = egui::Id::unique(DIMENSION_DRAFT);
     let event_filter = egui::EventFilter {
@@ -533,34 +602,18 @@ fn dimension_input(
     let mut value = draft
         .as_ref()
         .map_or_else(|| display.to_owned(), |draft| draft.value.clone());
-    ui.painter().rect_filled(cell, 8, colors.canvas);
-    ui.painter().text(
-        cell.min + egui::vec2(8., 5.),
-        Align2::LEFT_TOP,
-        short,
-        FontId::proportional(11.),
-        colors.muted,
-    );
-    let field = Rect::from_min_max(
-        cell.min + egui::vec2(7., 15.),
-        cell.max - egui::vec2(7., 4.),
-    );
-    let response = ui
-        .put(
-            field,
-            egui::TextEdit::singleline(&mut value)
-                .id(id)
-                .font(FontId::proportional(15.))
-                .text_color(if editable { colors.ink } else { colors.muted })
-                .desired_width(field.width())
-                .align(Align2::LEFT_CENTER)
-                .frame(egui::Frame::NONE)
-                .margin(egui::Margin::ZERO)
-                .interactive(editable)
-                .event_filter(event_filter)
-                .char_limit(precision::MAX_INPUT_LEN),
-        )
-        .on_hover_text(label);
+    let field = egui::TextEdit::singleline(&mut value)
+        .id(id)
+        .align(Align2::LEFT_CENTER)
+        .interactive(editable)
+        .event_filter(event_filter)
+        .char_limit(precision::MAX_INPUT_LEN);
+    let field = if let Some(layouter) = layouter {
+        field.layouter(layouter)
+    } else {
+        field
+    };
+    let response = layout(ui, field);
     if response.gained_focus() {
         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
             state
@@ -571,12 +624,6 @@ fn dimension_input(
     }
     if response.has_focus() {
         ui.memory_mut(|memory| memory.set_focus_lock_filter(id, event_filter));
-        ui.painter().rect_stroke(
-            cell,
-            8,
-            Stroke::new(1., colors.accent),
-            egui::StrokeKind::Inside,
-        );
         ui.data_mut(|data| {
             data.insert_temp(
                 draft_id,

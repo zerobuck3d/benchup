@@ -7,43 +7,6 @@ use std::collections::BTreeMap;
 mod quick_views;
 pub(super) use quick_views::ViewTransition;
 
-/// Tool options share Orbit's fixed top-right overlay in the viewport.
-fn viewport_tool_controls(
-    ctx: &egui::Context,
-    rect: Rect,
-    id: egui::Id,
-    contents: impl FnOnce(&mut egui::Ui, f32),
-) {
-    egui::Area::new(id)
-        .order(egui::Order::Foreground)
-        .pivot(Align2::RIGHT_TOP)
-        .fixed_pos(rect.right_top() + egui::vec2(-8., 8.))
-        .movable(false)
-        .show(ctx, |ui| {
-            egui::Frame::NONE.show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let control_height = ui.spacing().interact_size.y.max(
-                        ui.text_style_height(&egui::TextStyle::Button).max(18.)
-                            + 2. * ui.spacing().button_padding.y,
-                    );
-                    ui.spacing_mut().interact_size.y = control_height;
-                    let colors = Palette::for_ui(ui);
-                    let widgets = &mut ui.style_mut().visuals.widgets;
-                    for (visuals, opacity) in [
-                        (&mut widgets.inactive, 0.75),
-                        (&mut widgets.hovered, 0.80),
-                        (&mut widgets.active, 0.80),
-                    ] {
-                        let fill = colors.paper.gamma_multiply(opacity);
-                        visuals.bg_fill = fill;
-                        visuals.weak_bg_fill = fill;
-                    }
-                    contents(ui, control_height);
-                });
-            });
-        });
-}
-
 #[derive(Default)]
 pub(super) struct TouchZoom {
     contacts: BTreeMap<(egui::TouchDeviceId, egui::TouchId), (Pos2, bool)>,
@@ -244,19 +207,30 @@ impl BenchUpApp {
         }
         let rail = self.tool_rail(ui, rect);
         let view_bar = self.quick_view_bar(ui, rect);
-        self.viewport_navigation_options(&ctx, rect, view_bar);
+        let surface_bar = self.surface_view_bar(ui, rect, view_bar);
+        let view_bar = surface_bar.map_or(view_bar, |bar| view_bar.union(bar));
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
-        if self.view_transition.is_some()
-            && response.enabled()
-            && response.contains_pointer()
-            && ctx.input(|input| {
-                input.pointer.any_pressed()
-                    || input.smooth_scroll_delta.y != 0.
-                    || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
-                    || self.drawing_orbit_down
-            })
-        {
-            self.interrupt_view_transition(&ctx);
+        if self.view_transition.is_some() && response.enabled() {
+            let navigation_requested = if response.contains_pointer() {
+                ctx.input(|input| {
+                    input.pointer.any_pressed()
+                        || input.smooth_scroll_delta.y != 0.
+                        || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
+                        || self.drawing_orbit_down
+                })
+            } else {
+                let (v_down, pointer) =
+                    ctx.input(|input| (input.key_down(Key::V), input.pointer.hover_pos()));
+                self.general_settings.hold_v_to_orbit
+                    && v_down
+                    && pointer.is_some_and(|pos| {
+                        rect.contains(pos)
+                            && ctx.layer_id_at(pos) == Some(selection_toolbar::layer_id())
+                    })
+            };
+            if navigation_requested {
+                self.interrupt_view_transition(&ctx);
+            }
         }
         let motion = self
             .view_transition
@@ -324,42 +298,20 @@ impl BenchUpApp {
         }
     }
 
-    fn viewport_navigation_options(&mut self, ctx: &egui::Context, rect: Rect, view_bar: Rect) {
-        let id = match self.tool {
-            Tool::Orbit => "orbit-origin-selector",
-            Tool::Polygon => "polygon-options",
-            Tool::Sketch => "sketch-options",
-            _ => return,
-        };
-        let mut tool_rect = rect;
-        if rect.right() - view_bar.right() < 245. {
-            tool_rect.min.y = view_bar.bottom();
-        }
-        viewport_tool_controls(
-            ctx,
-            tool_rect,
-            egui::Id::unique(id),
-            |ui, control_height| {
-                if self.tool == Tool::Sketch {
-                    self.sketch_stock_selector(ui, (rect.width() - 32.).clamp(100., 225.));
-                    return;
-                }
-                if self.tool == Tool::Polygon {
-                    ui.add(
-                        egui::DragValue::new(&mut self.polygon_sides)
-                            .range(3..=64)
-                            .min_size(egui::vec2(0., control_height))
-                            .prefix(format!("{}: ", tr!("app.polygon_sides"))),
-                    )
-                    .on_hover_text(tr!("app.polygon_sides"));
-                    return;
-                }
+    fn viewport_navigation_options(&mut self, ui: &mut egui::Ui, stock_width: f32) {
+        match self.tool {
+            Tool::Sketch => self.sketch_stock_selector(ui, stock_width),
+            Tool::Polygon => {
+                ui.add(
+                    egui::DragValue::new(&mut self.polygon_sides)
+                        .range(3..=64)
+                        .prefix(format!("{}: ", tr!("app.polygon_sides"))),
+                )
+                .on_hover_text(tr!("app.polygon_sides"));
+            }
+            Tool::Orbit => {
                 if ui
-                    .add(
-                        egui::Button::new(tr!("orbit.set_focus"))
-                            .selected(self.setting_orbit_focus)
-                            .min_size(egui::vec2(0., control_height)),
-                    )
+                    .add(egui::Button::new(tr!("orbit.set_focus")).selected(self.setting_orbit_focus))
                     .on_hover_text(tr!("orbit.set_focus_hint"))
                     .clicked()
                 {
@@ -367,7 +319,8 @@ impl BenchUpApp {
                 }
                 let colors = Palette::for_ui(ui);
                 let icon = crate::icons::origin_atom(colors.ink);
-                egui::ComboBox::from_id_salt("orbit-origin")
+                crate::theme::select_box("orbit-origin")
+                    .width(0.)
                     .selected_text((icon, self.orbit_origin.label()))
                     .show_ui(ui, |ui| {
                         for origin in sidebar::OrbitOrigin::ALL {
@@ -376,8 +329,9 @@ impl BenchUpApp {
                     })
                     .response
                     .on_hover_text(tr!("orbit.pivot_hint"));
-            },
-        );
+            }
+            _ => {}
+        }
     }
 }
 

@@ -393,7 +393,7 @@ impl BenchUpApp {
     fn navigation_settings_contents(&mut self, ui: &mut egui::Ui) {
         let navigation_type = &mut self.general_settings.navigation_type;
         inspector_field(ui, "settings/navigation/type", tr!("settings.navigation_type"), |ui| {
-            egui::ComboBox::from_id_salt("settings_navigation_type")
+            crate::theme::select_box("settings_navigation_type")
                 .width(ui.available_width())
                 .selected_text(navigation_type.label())
                 .show_ui(ui, |ui| {
@@ -411,7 +411,7 @@ impl BenchUpApp {
                 "settings/navigation/middle_mouse",
                 tr!("settings.middle_mouse_drag"),
                 |ui| {
-                    egui::ComboBox::from_id_salt("settings_middle_mouse_drag")
+                    crate::theme::select_box("settings_middle_mouse_drag")
                         .width(ui.available_width())
                         .selected_text(if self.general_settings.middle_mouse_pan {
                             tr!("settings.pan_shift_to_orbit")
@@ -515,7 +515,7 @@ impl BenchUpApp {
                                 .iter()
                                 .find(|&&(code, _)| code == language.as_str())
                                 .unwrap_or(&languages[0]);
-                            let picker = egui::ComboBox::from_id_salt("settings_language")
+                            let picker = crate::theme::select_box("settings_language")
                                 .selected_text(selected.1)
                                 .show_ui(ui, |ui| {
                                     for &(code, name) in &languages {
@@ -794,7 +794,7 @@ impl BenchUpApp {
             }
             Section::Units => {
                 ui.text_weak(tr!("settings.used_for_new_projects_change_the_current_project"));
-                Self::unit_settings_contents(ui, &mut self.general_settings.default_units);
+                Self::unit_settings_contents(ui, &mut self.general_settings.default_units, true);
             }
             Section::Grid => {
                 inspector_field(ui, "settings/grid/show", tr!("settings.show_grid"), |ui| {
@@ -833,6 +833,12 @@ impl BenchUpApp {
                     );
                 });
                 ui.text_weak(tr!("settings.spacing_controls_both_grid_lines_and_grid_snapping"));
+                inspector_field(
+                    ui,
+                    "settings/grid/fade_beyond_model",
+                    tr!("settings.fade_grid_beyond_visible_model"),
+                    |ui| ui.checkbox(&mut self.doc.display.grid_fade_beyond_model, ""),
+                );
             }
         }
     }
@@ -1056,6 +1062,7 @@ mod tests {
             let text = rendered_text(&output.shapes);
             output.textures_delta.clear();
             assert!(text.iter().any(|s| s == "Infinite grid"));
+            assert!(text.iter().any(|s| s == tr!("settings.fade_grid_beyond_visible_model")));
             assert_eq!(text.iter().any(|s| s == "Maximum length"), !infinite);
         }
     }
