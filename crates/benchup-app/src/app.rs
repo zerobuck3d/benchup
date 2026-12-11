@@ -453,6 +453,7 @@ pub struct BenchUpApp {
     doc_epoch: u64,
     project: projects::Project,
     main_section: MainSection,
+    pending_theme: Option<egui::Theme>,
     screenshot: screenshot_dialog::ScreenshotDialog,
     screenshot_gpu: Option<(eframe::wgpu::Device, eframe::wgpu::Queue)>,
     tool: Tool,
@@ -672,6 +673,7 @@ impl BenchUpApp {
                 ..Default::default()
             },
             main_section: MainSection::default(),
+            pending_theme: None,
             screenshot: screenshot_dialog::ScreenshotDialog::default(),
             screenshot_gpu: None,
             tool: Tool::Select,
@@ -3686,7 +3688,7 @@ impl BenchUpApp {
                         icons::line_icon(ui.painter(), response.rect.center(), if dark { "sun" } else { "moon" }, foreground);
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
                         if response.on_hover_text(tooltip).clicked() {
-                            ctx.set_theme(if dark { egui::Theme::Light } else { egui::Theme::Dark });
+                            self.pending_theme = Some(if dark { egui::Theme::Light } else { egui::Theme::Dark });
                             ctx.request_repaint();
                         }
                     });
@@ -7700,7 +7702,11 @@ impl BenchUpApp {
     }
 }
 impl eframe::App for BenchUpApp {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // The root UI snapshots the active style at the start of a frame.
+        if let Some(theme) = self.pending_theme.take() {
+            ctx.set_theme(theme);
+        }
         if self.main_section.has_modeling_tools() {
             self.space_mouse.filter_input(raw_input);
         }
@@ -7760,8 +7766,12 @@ impl eframe::App for BenchUpApp {
             ui.disable();
             ui.set_opacity(opacity);
         }
-        let theme_before = ctx.options(|options| options.theme_preference);
         self.top_bar(ui);
+        if let Some(theme) = self.pending_theme
+            && let Some(storage) = frame.storage_mut()
+        {
+            save_preference(theme.into(), storage);
+        }
         let inspector_order_before = self.inspector_order;
         self.space_mouse_navigation(&ctx);
         match self.main_section {
@@ -7794,11 +7804,6 @@ impl eframe::App for BenchUpApp {
                         }
                     });
             }
-        }
-        if theme_before != ctx.options(|options| options.theme_preference)
-            && let Some(storage) = frame.storage_mut()
-        {
-            save_preference(&ctx, storage);
         }
         if self.help {
             self.help_window(&ctx);

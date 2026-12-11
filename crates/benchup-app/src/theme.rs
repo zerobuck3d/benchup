@@ -334,8 +334,7 @@ pub fn restore_preference(ctx: &egui::Context, storage: Option<&dyn eframe::Stor
     ctx.set_theme(preference);
 }
 
-pub fn save_preference(ctx: &egui::Context, storage: &mut dyn eframe::Storage) {
-    let preference = ctx.options(|options| options.theme_preference);
+pub fn save_preference(preference: egui::ThemePreference, storage: &mut dyn eframe::Storage) {
     storage.set_string(PREFERENCE_KEY, preference.name().to_owned());
     storage.flush();
 }

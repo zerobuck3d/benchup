@@ -593,6 +593,7 @@ impl Harness {
             .unwrap()
             .maximized = Some(self.maximized);
         let app = &mut self.app;
+        app.raw_input_hook(&self.ctx, &mut input);
         let mut output = self
             .ctx
             .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
@@ -822,6 +823,32 @@ fn toolbar_window_actions_remain_accessible_at_minimum_width() {
             assert_eq!(window_commands(&output), &[command], "width {width}");
             assert!(h.app.doc.model.edges.is_empty());
         }
+    }
+}
+
+#[test]
+fn theme_toggle_applies_before_the_next_frame() {
+    let mut h = Harness::new();
+    h.ctx.set_theme(egui::Theme::Light);
+    for (label, before, after) in [
+        ("Switch to dark mode", egui::Theme::Light, egui::Theme::Dark),
+        ("Switch to light mode", egui::Theme::Dark, egui::Theme::Light),
+    ] {
+        let button = accessible_control_position(&mut h, label);
+        h.click(button);
+        assert_eq!(h.ctx.theme(), before);
+
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        assert_eq!(h.ctx.theme(), after);
+        let toolbar_fill = match after {
+            egui::Theme::Dark => Palette::new(true).canvas,
+            egui::Theme::Light => Color32::from_gray(235),
+        };
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.rect.width() == h.size.x && rect.rect.height() == 64.
+                    && rect.fill == toolbar_fill)
+        }));
     }
 }
 
