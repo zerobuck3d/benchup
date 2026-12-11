@@ -1183,7 +1183,7 @@ impl BenchUpApp {
         self.restore_inspector_preferences_with_language(ctx, storage, settings::detected_language);
     }
 
-    fn restore_inspector_preferences_with_language(
+    pub(super) fn restore_inspector_preferences_with_language(
         &mut self,
         ctx: &egui::Context,
         storage: Option<&dyn eframe::Storage>,
@@ -3792,7 +3792,7 @@ mod preference_tests {
         assert_eq!(storage.get_string("benchup.startup-language.v1").as_deref(), Some("zh_CN"));
         assert_eq!(restored.general_settings.language, "zh_CN");
         assert_eq!(OrbitOrigin::VisibleModel.label(), "可见模型中心");
-        assert_eq!(OrbitOrigin::Focused.label(), "焦点");
+        assert_eq!(OrbitOrigin::Focused.label(), "聚焦");
         assert_eq!(serde_json::to_string(&OrbitOrigin::Selection).unwrap(), "\"Selection\"");
         benchup_core::i18n::set_language("en");
         assert_eq!(OrbitOrigin::VisibleModel.label(), "Visible model center");
@@ -4927,10 +4927,12 @@ mod preference_tests {
     #[test]
     fn properties_and_outliner_default_first_and_units_append_to_existing_layouts() {
         let defaults = restore_order(None);
+        // Appearance sits with Properties so the selected entity's controls stay together.
         assert_eq!(
-            &defaults[..3],
+            &defaults[..4],
             &[
                 InspectorSection::EntityInfo,
+                InspectorSection::Appearance,
                 InspectorSection::Outliner,
                 InspectorSection::Units,
             ]

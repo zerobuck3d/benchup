@@ -507,6 +507,13 @@ mod text_tools;
 #[path = "selection_click_tests.rs"]
 mod selection_click;
 
+/// World-space precision of a point that round-trips through `Harness::at`.
+/// Pointer positions are `f32` pixels, so at the default camera one rounding
+/// step of a viewport coordinate (about 6e-5 px) already moves the unprojected
+/// point by about 1e-6 m. Exact geometric results stay at 1e-6; only values
+/// read back from a simulated pointer use this tolerance.
+const POINTER_EPSILON: f64 = 1e-5;
+
 struct Harness {
     ctx: egui::Context,
     app: BenchUpApp,
@@ -522,6 +529,10 @@ mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
         let ctx = egui::Context::default();
+        // egui reports the host platform by default, which makes Ctrl/Option
+        // modifiers and shortcut labels differ between macOS and Linux runs.
+        // Tests that cover macOS behaviour select it explicitly.
+        ctx.set_os(egui::os::OperatingSystem::Nix);
         apply(&ctx);
         // Keep UI interaction fixtures settled and all picker choices visible.
         ctx.style_mut_of(ctx.theme(), |style| {
@@ -1608,7 +1619,10 @@ fn middle_mouse_setting_updates_the_shortcut_reference() {
         h.app.general_settings.section = settings::Section::Navigation;
         h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        let output = h.click(text_position(&output, selected));
+        h.click(text_position(&output, selected));
+        // A popup's first frame is an invisible sizing pass; its options are
+        // drawn from the next frame.
+        let output = h.frame(vec![], egui::Modifiers::NONE);
         h.click(text_position(&output, option));
         assert_eq!(h.app.general_settings.middle_mouse_pan, pan);
         h.app.settings_open = false;
@@ -1730,6 +1744,16 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
     ] {
         for tool in Tool::DRAWING.into_iter().chain([Tool::Sketch]) {
             let mut h = Harness::new();
+            if tool == Tool::Sketch {
+                // Sketch only starts a rectangle when a stock board is available.
+                h.app.general_settings.stock.wood = vec![stock_settings::Stock {
+                    name: "Oak".into(),
+                    thickness_mm: 18.,
+                    width_mm: 200.,
+                    length_mm: 1000.,
+                    ..Default::default()
+                }];
+            }
             h.app.set_tool(tool);
             let start = h.at(DVec3::ZERO);
             if tool != Tool::Freehand {
@@ -1777,7 +1801,15 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
             assert_eq!(h.app.doc.camera, expected);
 
             // The next normal drawing gesture uses the preserved starting point.
-            let target = h.at(DVec3::new(2., 3., 0.));
+            let target = if tool == Tool::Sketch {
+                // A stock-sized rectangle spans only a few pixels at this
+                // distance; keep inference from flattening it onto an axis.
+                h.app.doc.snap_to_axes = false;
+                h.app.doc.snap_to_geometry = false;
+                h.at(DVec3::new(0.8, 0.15, 0.))
+            } else {
+                h.at(DVec3::new(2., 3., 0.))
+            };
             if tool == Tool::Freehand {
                 h.pointer(start, egui::PointerButton::Primary, true, false);
                 h.frame(
@@ -1787,6 +1819,12 @@ fn drawing_modifier_orbits_without_mouse_buttons_and_preserves_pending_points() 
                 h.pointer(target, egui::PointerButton::Primary, false, false);
             } else {
                 h.click(target);
+            }
+            if tool == Tool::Sketch {
+                // The rectangle from the preserved start fits the stock, so the
+                // next click chooses the thickness side and creates the board.
+                assert!(h.app.sketch_thickness().is_some(), "{modifiers:?}");
+                h.click(target + egui::vec2(0., 22.));
             }
             assert!(!h.app.doc.model.edges.is_empty(), "{tool:?}: {modifiers:?}");
             h.app.doc.model.validate().unwrap();
@@ -4535,11 +4573,13 @@ fn outside_click_leaves_one_nested_level_without_selecting_outside_geometry() {
             .iter()
             .next()
             .unwrap();
-        let outside_point = DVec3::Y * 4. + DVec3::X;
+        // Keep the outside edge clear of the floating selection toolbar, which
+        // appears beside the selected inner edge.
+        let outside_point = -DVec3::Y * 4. + DVec3::X;
         h.app
             .doc
             .model
-            .add_edge(DVec3::Y * 4., DVec3::Y * 4. + DVec3::X * 2.)
+            .add_edge(-DVec3::Y * 4., -DVec3::Y * 4. + DVec3::X * 2.)
             .unwrap();
         double_click_object(&mut h, DVec3::X);
         double_click_object(&mut h, DVec3::X);
@@ -5321,7 +5361,9 @@ fn move_copy_array_can_be_entered_in_the_measurements_field() {
     h.app.doc.display.dimension_input_overlay = false;
     begin_move_copy(&mut h, false);
     modeling_number(&mut h, "6");
-    h.click(egui::pos2(h.size.x - 90., h.size.y - 21.));
+    // The Measurements field lives in the top toolbar and shows the array hint.
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "/3 or 3x"));
     assert!(
         h.ctx.egui_wants_keyboard_input(),
         "click should focus the Measurements field"
@@ -5337,8 +5379,19 @@ fn floating_dimension_boxes_replace_the_measurements_field() {
     assert!(h.app.doc.display.dimension_input_overlay);
     begin_move_copy(&mut h, false);
     modeling_number(&mut h, "6");
-    h.click(egui::pos2(h.size.x - 90., h.size.y - 21.));
-    assert!(!h.ctx.egui_wants_keyboard_input(), "the field is hidden");
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    fn shows(shape: &egui::Shape, label: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.job.text == label,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| shows(shape, label)),
+            _ => false,
+        }
+    }
+    assert!(
+        !output.shapes.iter().any(|shape| shows(&shape.shape, "/3 or 3x")),
+        "the field is hidden"
+    );
+    assert!(!h.ctx.egui_wants_keyboard_input());
     // Typing still reaches the dimension without the field.
     modeling_number(&mut h, "/3");
     assert_copy_positions(&h, &[0., 2., 4., 6.]);
@@ -6908,6 +6961,15 @@ fn material_removal_warns_about_other_projects_and_requires_confirmation() {
     h.app.replace_project(cabinet, None, &h.ctx);
     assert_eq!(h.app.doc.model.objects[&object].stock_material_id, Some(id));
     assert_eq!(h.app.doc.model.stock_materials[&id], stock.definition());
+
+    // Settings can be opened from every section, so the confirmation must too.
+    h.app.general_settings.stock.wood.push(stock);
+    h.app.main_section = MainSection::CutList;
+    h.app.material_removal = Some(id);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, "Cancel"));
+    assert!(h.app.material_removal.is_none());
+    assert_eq!(h.app.general_settings.stock.wood.len(), 1);
 }
 
 #[test]
@@ -7861,7 +7923,7 @@ fn view_menu_localizes_display_options_and_toggles_selected_edge_lengths_without
     let mut h = Harness::new();
     for (language, view, wireframe, lengths) in [
         ("en_US", "View", "Wireframe other objects while moving", "Selected Edge Lengths"),
-        ("zh_CN", "视图", "移动时以线框显示其他对象", "所选边的长度"),
+        ("zh_CN", "视图", "移动时以线框形式显示其他对象", "所选边长"),
         ("pt_BR", "Visualizar", "Exibir outros objetos em aramado ao mover", "Comprimentos das arestas selecionadas"),
         ("es_419", "Vista", "Estructura alámbrica de otros objetos al mover", "Longitudes de aristas seleccionadas"),
         ("en_US", "View", "Wireframe other objects while moving", "Selected Edge Lengths"),
@@ -8416,28 +8478,32 @@ fn volume_warning_is_gated_on_visibility_and_geometry() {
 
 #[test]
 fn shortcut_toggles_the_printer_volume_through_the_keyboard() {
-    let mut h = Harness::new();
-    h.app.general_settings.volume = printer_volume::Settings {
-        visible: false,
-        hotkey: Some("V".into()),
-        ..Default::default()
-    };
-    let event = |pressed| egui::Event::Key {
-        key: Key::V,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    let press = |h: &mut Harness| {
-        h.frame(vec![event(true)], egui::Modifiers::NONE);
-        h.frame(vec![event(false)], egui::Modifiers::NONE);
-    };
+    // V is also the hold-to-orbit key; a tap must still reach its shortcut.
+    for hold_v_to_orbit in [true, false] {
+        let mut h = Harness::new();
+        h.app.general_settings.hold_v_to_orbit = hold_v_to_orbit;
+        h.app.general_settings.volume = printer_volume::Settings {
+            visible: false,
+            hotkey: Some("V".into()),
+            ..Default::default()
+        };
+        let event = |pressed| egui::Event::Key {
+            key: Key::V,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let press = |h: &mut Harness| {
+            h.frame(vec![event(true)], egui::Modifiers::NONE);
+            h.frame(vec![event(false)], egui::Modifiers::NONE);
+        };
 
-    press(&mut h);
-    assert!(h.app.general_settings.volume.visible, "V shows the volume");
-    press(&mut h);
-    assert!(!h.app.general_settings.volume.visible, "V hides it again");
+        press(&mut h);
+        assert!(h.app.general_settings.volume.visible, "V shows the volume ({hold_v_to_orbit})");
+        press(&mut h);
+        assert!(!h.app.general_settings.volume.visible, "V hides it again ({hold_v_to_orbit})");
+    }
 }
 
 /// The volume is a viewport reference, never document content. These tests pin the

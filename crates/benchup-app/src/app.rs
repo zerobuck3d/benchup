@@ -5250,10 +5250,14 @@ impl BenchUpApp {
                 self.orbit_key_down = *pressed;
                 if *pressed {
                     self.orbit_key_moved = false;
-                } else if was_down && !self.orbit_key_moved
-                    && let Some(tool) = self.general_settings.tool_for_key(Key::V)
-                {
-                    self.set_tool(tool);
+                } else if was_down && !self.orbit_key_moved {
+                    // A tap keeps V's own shortcut, with the same precedence as
+                    // ordinary keys: a tool first, then the volume toggle.
+                    if let Some(tool) = self.general_settings.tool_for_key(Key::V) {
+                        self.set_tool(tool);
+                    } else if self.general_settings.volume.hotkey() == Some(Key::V) {
+                        self.toggle_printer_volume(ctx);
+                    }
                 }
                 refresh_pointer = true;
                 self.update_drawing_orbit(*modifiers);
@@ -7554,7 +7558,6 @@ impl eframe::App for BenchUpApp {
                 self.rename_object_window(&ctx);
                 self.connection_sidebar_selection(&ctx);
                 self.text_editor_window(&ctx);
-                self.material_removal_window(&ctx);
             }
             MainSection::CutList => self.cut_list_stage(ui),
             section => {
@@ -7587,6 +7590,9 @@ impl eframe::App for BenchUpApp {
         self.share_dialog(&ctx);
         self.agent_access_window(&ctx);
         self.agent_refresh_window(&ctx);
+        // Opened from Settings in any section; show it after Settings so the
+        // confirmation is the topmost modal and receives input.
+        self.material_removal_window(&ctx);
         if self.about {
             self.about_window(&ctx);
         }

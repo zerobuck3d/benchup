@@ -363,7 +363,7 @@ mod tests {
         let saved = serde_json::to_string(&prefs).unwrap();
         for (language, mockup) in [
             ("en_US", "Woodworking mockup 1:2"),
-            ("zh_CN", "木工样机 1:2"),
+            ("zh_CN", "木工模型 1:2"),
             ("pt_BR", "Maquete de marcenaria 1:2"),
             ("es_419", "Maqueta de carpintería 1:2"),
             ("en_US", "Woodworking mockup 1:2"),
