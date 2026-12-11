@@ -1192,6 +1192,7 @@
   "move_tool.enter_an_array_count_such_as_3_or": "Enter an array count, such as /3 or 3x",
   "move_tool.move_the_pointer_to_choose_a_direction_first": "Move the pointer to choose a direction first",
   "move_tool.option": "Option",
+  "outliner.place_component": "Place component…",
   "outliner.angle_dimension": "Angle dimension",
   "outliner.click_to_select_shift_click_to_select_a": "Click to select · Shift-click to select a range · Ctrl/Cmd-click to toggle selection · Check parent objects and Tags for inherited visibility",
   "outliner.click_to_select_shift_click_to_select_a_2": "Click to select · Shift-click to select a range · Ctrl/Cmd-click to toggle selection · Double-click a part with children to expand or collapse it · Drag onto a group to nest, or between rows to reorder",
@@ -1809,7 +1810,12 @@
   "sidebar.precision_controls_displayed_decimal_places_lengths_entered_without": "The examples show the selected units and rounding. Lengths entered without a unit use the selected length unit.",
   "sidebar.profile_width": "Profile width",
   "sidebar.profiles": "Profiles",
-  "sidebar.properties": "Properties",
+  "sidebar.joints": "Joints",
+  "sidebar.no_joints": "No joints",
+  "sidebar.no_selected_part_joints": "No joints for the selected parts.",
+  "sidebar.select_parts_to_see_joints": "Select a part to see its joints.",
+  "sidebar.joint_with_part": "With {part}",
+  "sidebar.properties": "Selection",
   "sidebar.remove_this_grit": "Remove this grit",
   "sidebar.reset_display": "Reset display",
   "sidebar.search_components": "Search components",
@@ -2405,6 +2411,10 @@
   "design.grain": "Grain",
   "design.grain_across": "Across",
   "design.grain_along_length": "Along length",
+  "design.identical_parts": {
+    "one": "{count} identical part",
+    "other": "{count} identical parts"
+  },
   "design.part_count": {
     "one": "{count} part",
     "other": "{count} parts"

@@ -537,6 +537,7 @@ pub struct BenchUpApp {
     display_menu_tab: sidebar::DisplayMenuTab,
     units_menu_open: bool,
     tags_menu_open: bool,
+    component_library_open: bool,
     inspector: bool,
     inspector_width: f32,
     left_inspector_width: f32,
@@ -751,6 +752,7 @@ impl BenchUpApp {
             display_menu_tab: Default::default(),
             units_menu_open: false,
             tags_menu_open: false,
+            component_library_open: false,
             inspector: true,
             inspector_width: 300.,
             left_inspector_width: 300.,
@@ -4219,28 +4221,104 @@ impl BenchUpApp {
         ui.add_space(8.);
     }
 
+    fn selected_part_id(&self) -> Option<u64> {
+        self.selected
+            .first()
+            .copied()
+            .filter(|id| self.selected.len() == 1 && self.doc.model.objects.contains_key(id))
+    }
+
+    fn sidebar_selection_heading(&mut self, ui: &mut egui::Ui, part: Option<u64>) {
+        let colors = crate::theme::ControlPalette::for_ui(ui);
+        let secondary = crate::theme::PartsTextColors::for_ui(ui);
+        let mut title_font = crate::theme::sidebar_title_font(ui.style());
+        title_font.size = 18.;
+        egui::Frame::NONE
+            .inner_margin(egui::Margin {
+                left: sidebar::INSPECTOR_MARGIN + 6,
+                right: sidebar::INSPECTOR_MARGIN + 6,
+                top: 16,
+                bottom: 6,
+            })
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.;
+                ui.spacing_mut().interact_size.y = 18.;
+                let Some(id) = part else {
+                    ui.text_label(
+                        RichText::new(tr!("app.nothing_selected"))
+                            .font(title_font)
+                            .variation(b"wght", 600.)
+                            .color(secondary.muted),
+                    );
+                    return;
+                };
+                let revision = self.document_revision(ui.ctx());
+                let model = &self.doc.model;
+                let size = self.outliner_cache.part_size(model, revision, id);
+                let count = self
+                    .outliner_cache
+                    .identical_part_count(model, revision, id);
+                let object = &model.objects[&id];
+                let name = if object.name.trim().is_empty() {
+                    tr!("outliner.entity_number", id = id)
+                } else {
+                    object.name.clone()
+                };
+                ui.add(
+                    crate::natural_text::Label::new(
+                        RichText::new(name)
+                            .font(title_font)
+                            .variation(b"wght", 600.),
+                    )
+                    .truncate(),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    egui::Frame::new()
+                        .fill(colors.subtle)
+                        .corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(sidebar::part_shape_label(model, object, size))
+                                    .size(11.)
+                                    .color(secondary.muted),
+                            );
+                        });
+                    if count > 1 {
+                        ui.text_label(
+                            RichText::new(tr!("design.identical_parts", count = count))
+                                .size(13.)
+                                .color(secondary.muted),
+                        );
+                    }
+                });
+                if model.selection_locked(&self.selected) {
+                    ui.text_label(RichText::new(tr!("app.locked")).color(self.axis_color(Axis::Z)));
+                }
+            });
+        ui.add(egui::Separator::default().spacing(2.));
+    }
+
+    fn selected_part_edit_allowed(&self, ctx: &egui::Context) -> bool {
+        self.shared_edit_allowed(ctx)
+            && !self.doc.model.selection_protected(&self.selected)
+            && self.history_preview.is_none()
+    }
+
     fn entity_info_contents(&mut self, ui: &mut egui::Ui) {
-        if self.image_properties(ui) { return; }
+        if self.image_properties(ui) {
+            return;
+        }
         let revision = self.document_revision(ui.ctx());
-        let part_size = if self.selected.len() == 1
-            && let Some(&id) = self
-                .selected
-                .first()
-                .filter(|&id| self.doc.model.objects.contains_key(id))
-        {
-            self.outliner_cache.part_size(&self.doc.model, revision, id)
-        } else {
-            None
-        };
+        let object_id = self.selected_part_id();
+        let part_size =
+            object_id.and_then(|id| self.outliner_cache.part_size(&self.doc.model, revision, id));
+        let writable = object_id.is_some_and(|id| {
+            self.selected_part_edit_allowed(ui.ctx()) && !self.doc.model.is_hidden(id)
+        });
         let mut resize = None;
         if let Some(size) = part_size {
             use crate::inspector_table::{Column, InspectorTable};
-            let writable = self.shared_edit_allowed(ui.ctx())
-                && !self.doc.model.selection_protected(&self.selected)
-                && self
-                    .selected
-                    .first()
-                    .is_some_and(|&id| !self.doc.model.is_hidden(id));
             let lengths = size.lengths();
             let labels = [
                 tr!("stock_settings.length"),
@@ -4249,22 +4327,30 @@ impl BenchUpApp {
             ];
             let units = self.doc.display.units;
             let unit = units.length.symbol();
-            ui.horizontal(|ui| {
-                ui.text_strong(tr!("cutting_view.size"));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.text_weak(unit);
-                });
-            });
+            let secondary = crate::theme::PartsTextColors::for_ui(ui);
+            let mut caption_font = crate::theme::sidebar_title_font(ui.style());
+            caption_font.size = 11.;
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 16.),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.text_label(
+                        RichText::new(tr!("cutting_view.size").to_uppercase())
+                            .font(caption_font)
+                            .variation(b"wght", 600.)
+                            .extra_letter_spacing(0.5)
+                            .color(secondary.muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.text_label(RichText::new(unit).size(11.).color(secondary.muted));
+                    });
+                },
+            );
             let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 3]);
             table.row(ui, "part_size", |column, ui| {
                 let formatted = units.format_length(lengths[column]);
                 let display = sidebar::format_compact_length(lengths[column], units);
-                let id = ui.make_persistent_id((
-                    "part_size_input",
-                    self.selected.first(),
-                    revision,
-                    column,
-                ));
+                let id = ui.make_persistent_id(("part_size_input", object_id, revision, column));
                 let colors = crate::theme::ControlPalette::for_ui(ui);
                 let focused = ui.memory(|memory| memory.has_focus(id));
                 let value = egui::Frame::new()
@@ -4274,28 +4360,50 @@ impl BenchUpApp {
                         if focused { colors.focus } else { colors.border },
                     ))
                     .corner_radius(9)
-                    .inner_margin(egui::Margin::symmetric(7, 5))
+                    .inner_margin(egui::Margin::symmetric(9, 6))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.;
                         ui.spacing_mut().interact_size.y = 0.;
+                        ui.set_min_height(35.);
                         ui.add(
                             egui::Label::new(
-                                RichText::new(labels[column]).small().color(colors.muted),
+                                RichText::new(labels[column])
+                                    .size(11.)
+                                    .color(secondary.muted),
                             )
                             .truncate(),
                         )
                         .on_hover_text(labels[column]);
+                        let mut font = crate::theme::sidebar_title_font(ui.style());
+                        font.size = 16.;
+                        let mut layouter =
+                            |ui: &egui::Ui, value: &dyn egui::TextBuffer, _| {
+                                let job = egui::WidgetText::from(
+                                    RichText::new(value.as_str())
+                                        .font(font.clone())
+                                        .variation(b"wght", 600.)
+                                        .color(colors.ink),
+                                )
+                                .into_layout_job(
+                                    ui.style(),
+                                    egui::FontSelection::Default,
+                                    egui::Align::Min,
+                                );
+                                let mut job = std::sync::Arc::unwrap_or_clone(job);
+                                job.break_on_newline = false;
+                                ui.fonts_mut(|fonts| fonts.layout_job(job))
+                            };
                         selection_toolbar::dimension_field(
                             ui,
                             id,
                             &display,
                             writable && lengths[column] > 1e-7,
+                            Some(&mut layouter),
                             |ui, edit| {
                                 ui.add(
                                     edit.frame(egui::Frame::NONE)
                                         .margin(egui::Margin::ZERO)
-                                        .font(FontId::proportional(15.))
-                                        .text_color(colors.ink)
+                                        .font(font.clone())
                                         .desired_width(ui.available_width()),
                                 )
                                 .accessible_name(labels[column])
@@ -4309,6 +4417,77 @@ impl BenchUpApp {
                 }
             });
         }
+        self.solid_inspector(ui);
+        self.measurement_inspector(ui);
+        self.text_entity_info(ui);
+        self.selection_geometry_properties(ui, revision);
+        if let Some((size, axis, value)) = resize {
+            self.resize_selection_dimension(ui.ctx(), size.bounds, size.basis, axis, &value);
+        }
+    }
+
+    fn sidebar_part_actions(&self, ui: &mut egui::Ui, id: u64) -> Option<ContextAction> {
+        use crate::inspector_table::{Column, InspectorTable};
+
+        let hidden = self.doc.model.is_hidden(id);
+        let visibility = if hidden {
+            (tr!("context_menu.unhide"), "eye", ContextAction::Unhide)
+        } else {
+            (tr!("context_menu.hide"), "eye_closed", ContextAction::Hide)
+        };
+        let actions = [
+            (
+                tr!("context_menu.duplicate"),
+                "copy",
+                ContextAction::Duplicate,
+            ),
+            visibility,
+        ];
+        let editable = self.selected_part_edit_allowed(ui.ctx());
+        let directly_hidden = self.doc.model.hidden.contains(&id);
+        let enabled = [
+            editable && !hidden,
+            editable && (!hidden || directly_hidden),
+        ];
+        let button_height = 32.;
+        let margin = 16;
+        egui::Panel::bottom("inspector_part_actions")
+            .exact_size(button_height + 2. * f32::from(margin) + 1.)
+            .show_separator_line(true)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(
+                sidebar::INSPECTOR_MARGIN + 6,
+                margin,
+            )))
+            .show(ui, |ui| {
+                let mut action = None;
+                let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);
+                table.row(ui, "part_actions", |column, ui| {
+                    let (label, icon, command) = actions[column];
+                    let color = Palette::for_ui(ui).ink;
+                    let icon = egui::Atom::paint(Vec2::splat(16.), move |ui, args| {
+                        icons::sized_line_icon(ui.painter(), args.rect.center(), icon, color, 18.);
+                    });
+                    let button = egui::Button::new((icon, label))
+                        .gap(6.)
+                        .corner_radius(8)
+                        .min_size(egui::vec2(ui.available_width(), button_height))
+                        .truncate();
+                    let response = ui
+                        .with_layout(
+                            egui::Layout::top_down_justified(egui::Align::Center),
+                            |ui| ui.add_enabled(enabled[column], button),
+                        )
+                        .inner;
+                    if response.clicked() {
+                        action = Some(command);
+                    }
+                });
+                action
+            })
+            .inner
+    }
+
+    fn selection_geometry_properties(&mut self, ui: &mut egui::Ui, revision: u64) {
         let background = if !self.selected.is_empty()
             && self.doc.model.faces.len() >= 1024
             && (self.selected.len() > 256
@@ -4317,7 +4496,6 @@ impl BenchUpApp {
                     .iter()
                     .any(|id| self.doc.model.objects.contains_key(id)))
         {
-            let revision = self.document_revision(ui.ctx());
             Some(self.selection_measurements.request(
                 self.document_model.shared(),
                 revision,
@@ -4346,9 +4524,6 @@ impl BenchUpApp {
             self.entity_axis_gizmo(ui, size);
             ui.add_space(4.);
         }
-        self.solid_inspector(ui);
-        self.measurement_inspector(ui);
-        self.text_entity_info(ui);
         if self.selected.is_empty() {
             crate::empty_state::EmptyState::new(
                 tr!("app.nothing_selected"),
@@ -4389,20 +4564,11 @@ impl BenchUpApp {
                 .iter()
                 .filter(|id| self.doc.model.guides.contains_key(id))
                 .count();
-            let objects = self
+            let has_objects = self
                 .selected
                 .iter()
-                .filter_map(|id| self.doc.model.objects.get(id))
-                .collect::<Vec<_>>();
-            let selection = if objects.len() == 1 && self.selected.len() == 1 {
-                let object = objects[0];
-                let kind = if object.kind == ObjectKind::Group {
-                    tr!("app.group")
-                } else {
-                    tr!("app.component")
-                };
-                tr!("app.object_selection", object.name, kind = kind)
-            } else if !objects.is_empty() {
+                .any(|id| self.doc.model.objects.contains_key(id));
+            let selection = if has_objects {
                 tr!("app.selection_entities", count = self.selected.len())
             } else if dimensions > 0 || texts > 0 || guides > 0 {
                 let mut parts = vec![];
@@ -4433,10 +4599,7 @@ impl BenchUpApp {
                     tr!("app.selection_faces", count = faces)
                 )
             };
-            let single_group = self.selected.len() == 1
-                && objects.len() == 1
-                && objects[0].kind == ObjectKind::Group;
-            if !single_group {
+            if self.selected.len() != 1 || !has_objects {
                 ui.text_label(
                     RichText::new(tr!("app.selected", selection = selection))
                         .size(17.)
@@ -4444,7 +4607,9 @@ impl BenchUpApp {
                 );
                 ui.add_space(12.);
             }
-            if self.doc.model.selection_locked(&self.selected) {
+            if (self.selected.len() != 1 || !has_objects)
+                && self.doc.model.selection_locked(&self.selected)
+            {
                 ui.text_label(RichText::new(tr!("app.locked")).color(self.axis_color(Axis::Z)));
             }
             if edges > 0 {
@@ -4515,9 +4680,6 @@ impl BenchUpApp {
                 );
             }
         }
-        if let Some((size, axis, value)) = resize {
-            self.resize_selection_dimension(ui.ctx(), size.bounds, size.basis, axis, &value);
-        }
     }
 
     fn property(ui: &mut egui::Ui, label: &str, value: &str) {
@@ -4530,23 +4692,12 @@ impl BenchUpApp {
         ui: &mut egui::Ui,
         s: &selection_measurements::Summary,
     ) {
-        let objects: Vec<_> = self
+        let has_objects = self
             .selected
             .iter()
-            .filter_map(|id| self.doc.model.objects.get(id))
-            .collect();
-        let single_group =
-            self.selected.len() == 1 && objects.len() == 1 && objects[0].kind == ObjectKind::Group;
-        if !single_group {
-            let selection = if self.selected.len() == 1 && objects.len() == 1 {
-                let object = objects[0];
-                let kind = if object.kind == ObjectKind::Group {
-                    tr!("app.group")
-                } else {
-                    tr!("app.component")
-                };
-                tr!("app.object_selection", object.name, kind = kind)
-            } else if !objects.is_empty() {
+            .any(|id| self.doc.model.objects.contains_key(id));
+        if self.selected.len() != 1 || !has_objects {
+            let selection = if has_objects {
                 tr!("app.selection_entities", count = self.selected.len())
             } else if s.dimensions > 0 || s.texts > 0 || s.guides > 0 {
                 let mut parts = Vec::new();
@@ -4584,7 +4735,8 @@ impl BenchUpApp {
             );
             ui.add_space(12.);
         }
-        if self.doc.model.selection_locked(&self.selected) {
+        if (self.selected.len() != 1 || !has_objects) && self.doc.model.selection_locked(&self.selected)
+        {
             ui.text_label(RichText::new(tr!("app.locked")).color(self.axis_color(Axis::Z)));
         }
         let units = &self.doc.display.units;
@@ -4643,7 +4795,9 @@ impl BenchUpApp {
         let show_fasteners = fasteners::AVAILABLE && self.fasteners.open;
         let show_connections = show_fasteners || self.joinery.open;
         let left_empty = self.inspector_layout.is_empty(InspectorSide::Left);
-        let right_empty = !show_connections && self.inspector_layout.is_empty(InspectorSide::Right);
+        let right_empty = !show_connections
+            && self.selected_part_id().is_none()
+            && self.inspector_layout.is_empty(InspectorSide::Right);
         let dragging = self.inspector_layout.is_dragging();
         let show_left = !left_empty || dragging;
         let show_right = !right_empty || dragging;
@@ -4802,12 +4956,28 @@ impl BenchUpApp {
             ui.disable();
             ui.set_opacity(opacity);
         }
+        let part = if side == sidebar::InspectorSide::Right {
+            self.selected_part_id()
+        } else {
+            None
+        };
+        if side == sidebar::InspectorSide::Right
+            && (part.is_some() || self.selected.is_empty() && !self.inspector_layout.is_empty(side))
+        {
+            self.sidebar_selection_heading(ui, part);
+        }
+        let action = part.and_then(|id| self.sidebar_part_actions(ui, id));
         if side == sidebar::InspectorSide::Right && fasteners::AVAILABLE && self.fasteners.open {
             self.automatic_fasteners_sidebar(ui);
         } else if side == sidebar::InspectorSide::Right && self.joinery.open {
             self.wood_joinery_sidebar(ui);
         } else {
             self.inspector_contents(ui, side);
+        }
+        if let Some(action) = action
+            && self.selected_part_id() == part
+        {
+            self.context_action(ui.ctx(), action);
         }
     }
 

@@ -553,7 +553,7 @@ fn dimension_input(
         cell.min + egui::vec2(7., 15.),
         cell.max - egui::vec2(7., 4.),
     );
-    dimension_field(ui, id, display, editable, |ui, field_edit| {
+    dimension_field(ui, id, display, editable, None, |ui, field_edit| {
         let response = ui
             .put(
                 field,
@@ -577,11 +577,15 @@ fn dimension_input(
     })
 }
 
+type DimensionLayouter<'a> =
+    &'a mut dyn FnMut(&egui::Ui, &dyn egui::TextBuffer, f32) -> std::sync::Arc<egui::Galley>;
+
 pub(super) fn dimension_field(
     ui: &mut egui::Ui,
     id: egui::Id,
     display: &str,
     editable: bool,
+    layouter: Option<DimensionLayouter<'_>>,
     layout: impl FnOnce(&mut egui::Ui, egui::TextEdit<'_>) -> egui::Response,
 ) -> Option<String> {
     let draft_id = egui::Id::unique(DIMENSION_DRAFT);
@@ -604,6 +608,11 @@ pub(super) fn dimension_field(
         .interactive(editable)
         .event_filter(event_filter)
         .char_limit(precision::MAX_INPUT_LEN);
+    let field = if let Some(layouter) = layouter {
+        field.layouter(layouter)
+    } else {
+        field
+    };
     let response = layout(ui, field);
     if response.gained_focus() {
         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {

@@ -1192,6 +1192,7 @@
   "move_tool.enter_an_array_count_such_as_3_or": "Nhập số lượng mảng, chẳng hạn như /3 hoặc 3x",
   "move_tool.move_the_pointer_to_choose_a_direction_first": "Di chuyển con trỏ để chọn hướng trước",
   "move_tool.option": "Tùy chọn",
+  "outliner.place_component": "Đặt thành phần…",
   "outliner.angle_dimension": "Kích thước góc",
   "outliner.click_to_select_shift_click_to_select_a": "Nhấp để chọn · Shift-nhấp để chọn một khoảng · Ctrl/Cmd-nhấp để bật/tắt lựa chọn · Kiểm tra đối tượng cha và Thẻ để biết trạng thái hiển thị kế thừa",
   "outliner.click_to_select_shift_click_to_select_a_2": "Nhấp để chọn · Shift-nhấp để chọn một khoảng · Ctrl/Cmd-nhấp để bật/tắt lựa chọn · Nhấp đúp vào chi tiết có mục con để mở rộng hoặc thu gọn · Kéo vào nhóm để lồng, hoặc kéo giữa các hàng để sắp xếp lại",
@@ -1804,7 +1805,12 @@
   "sidebar.precision_controls_displayed_decimal_places_lengths_entered_without": "Các ví dụ minh họa đơn vị và cách làm tròn đã chọn. Độ dài nhập không kèm đơn vị sẽ dùng đơn vị độ dài đã chọn.",
   "sidebar.profile_width": "Chiều rộng biên dạng",
   "sidebar.profiles": "Biên dạng",
-  "sidebar.properties": "Thuộc tính",
+  "sidebar.joints": "Mối ghép",
+  "sidebar.no_joints": "Không có mối ghép",
+  "sidebar.no_selected_part_joints": "Các chi tiết đã chọn không có mối ghép.",
+  "sidebar.select_parts_to_see_joints": "Chọn một chi tiết để xem các mối ghép của chi tiết đó.",
+  "sidebar.joint_with_part": "Với {part}",
+  "sidebar.properties": "Vùng chọn",
   "sidebar.remove_this_grit": "Xóa độ nhám này",
   "sidebar.reset_display": "Đặt lại hiển thị",
   "sidebar.search_components": "Tìm thành phần",
@@ -2386,6 +2392,10 @@
   "design.grain": "Thớ gỗ",
   "design.grain_across": "Theo chiều ngang",
   "design.grain_along_length": "Theo chiều dài",
+  "design.identical_parts": {
+    "one": "{count} chi tiết giống hệt nhau",
+    "other": "{count} chi tiết giống hệt nhau"
+  },
   "design.part_count": {
     "one": "{count} chi tiết",
     "other": "{count} chi tiết"

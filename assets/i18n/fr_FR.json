@@ -1192,6 +1192,7 @@
   "move_tool.enter_an_array_count_such_as_3_or": "Saisissez un nombre de copies, par exemple /3 ou 3x",
   "move_tool.move_the_pointer_to_choose_a_direction_first": "Déplacez d'abord le pointeur pour choisir une direction",
   "move_tool.option": "Option",
+  "outliner.place_component": "Placer un composant…",
   "outliner.angle_dimension": "Cote angulaire",
   "outliner.click_to_select_shift_click_to_select_a": "Clic pour sélectionner · Maj-clic pour sélectionner une plage · Ctrl/Cmd-clic pour inverser la sélection · Vérifiez les objets parents et les étiquettes pour la visibilité héritée",
   "outliner.click_to_select_shift_click_to_select_a_2": "Clic pour sélectionner · Maj-clic pour sélectionner une plage · Ctrl/Cmd-clic pour inverser la sélection · Double-cliquez sur une pièce contenant des éléments pour la développer ou la réduire · Glissez sur un groupe pour l'imbriquer, ou entre les lignes pour réordonner",
@@ -1809,7 +1810,12 @@
   "sidebar.precision_controls_displayed_decimal_places_lengths_entered_without": "Les exemples illustrent les unités et l’arrondi choisis. Les longueurs saisies sans unité utilisent l’unité de longueur sélectionnée.",
   "sidebar.profile_width": "Largeur des profils",
   "sidebar.profiles": "Profils",
-  "sidebar.properties": "Propriétés",
+  "sidebar.joints": "Assemblages",
+  "sidebar.no_joints": "Aucun assemblage",
+  "sidebar.no_selected_part_joints": "Les pièces sélectionnées n’ont aucun assemblage.",
+  "sidebar.select_parts_to_see_joints": "Sélectionnez une pièce pour voir ses assemblages.",
+  "sidebar.joint_with_part": "Avec {part}",
+  "sidebar.properties": "Sélection",
   "sidebar.remove_this_grit": "Supprimer ce grain",
   "sidebar.reset_display": "Réinitialiser l'affichage",
   "sidebar.search_components": "Rechercher des composants",
@@ -2405,6 +2411,10 @@
   "design.grain": "Fil du bois",
   "design.grain_across": "En travers",
   "design.grain_along_length": "Dans la longueur",
+  "design.identical_parts": {
+    "one": "{count} pièce identique",
+    "other": "{count} pièces identiques"
+  },
   "design.part_count": {
     "one": "{count} pièce",
     "other": "{count} pièces"

@@ -1190,6 +1190,7 @@
   "move_tool.enter_an_array_count_such_as_3_or": "Digite o número de cópias, como /3 ou 3x",
   "move_tool.move_the_pointer_to_choose_a_direction_first": "Mova o ponteiro para escolher uma direção primeiro",
   "move_tool.option": "Option",
+  "outliner.place_component": "Posicionar componente…",
   "outliner.angle_dimension": "Cota angular",
   "outliner.click_to_select_shift_click_to_select_a": "Clique para selecionar · Shift+clique para selecionar um intervalo · Ctrl/Cmd+clique para alternar a seleção · Verifique os objetos pai e as tags para ver a visibilidade herdada",
   "outliner.click_to_select_shift_click_to_select_a_2": "Clique para selecionar · Shift+clique para selecionar um intervalo · Ctrl/Cmd+clique para alternar a seleção · Clique duas vezes em uma peça com itens filhos para expandi-la ou recolhê-la · Arraste sobre um grupo para aninhar, ou entre linhas para reordenar",
@@ -1807,7 +1808,12 @@
   "sidebar.precision_controls_displayed_decimal_places_lengths_entered_without": "Os exemplos mostram as unidades e o arredondamento escolhidos. Comprimentos inseridos sem unidade usam a unidade de comprimento selecionada.",
   "sidebar.profile_width": "Largura do perfil",
   "sidebar.profiles": "Perfis",
-  "sidebar.properties": "Propriedades",
+  "sidebar.joints": "Junções",
+  "sidebar.no_joints": "Sem junções",
+  "sidebar.no_selected_part_joints": "As peças selecionadas não têm junções.",
+  "sidebar.select_parts_to_see_joints": "Selecione uma peça para ver suas junções.",
+  "sidebar.joint_with_part": "Com {part}",
+  "sidebar.properties": "Seleção",
   "sidebar.remove_this_grit": "Remover este grão",
   "sidebar.reset_display": "Redefinir exibição",
   "sidebar.search_components": "Pesquisar componentes",
@@ -2405,6 +2411,10 @@
   "design.grain": "Veio",
   "design.grain_across": "Transversal",
   "design.grain_along_length": "No comprimento",
+  "design.identical_parts": {
+    "one": "{count} peça idêntica",
+    "other": "{count} peças idênticas"
+  },
   "design.part_count": {
     "one": "{count} peça",
     "other": "{count} peças"

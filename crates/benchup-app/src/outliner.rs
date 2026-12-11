@@ -62,6 +62,8 @@ pub(in crate::app) struct OutlinerCache {
     part_counts: BTreeMap<u64, usize>,
     measurements_revision: Option<u64>,
     measurements: BTreeMap<u64, Option<PartSize>>,
+    matching_parts_revision: Option<u64>,
+    matching_parts: BTreeMap<u64, usize>,
     query: String,
     filtered_objects: Option<BTreeSet<u64>>,
     #[cfg(test)]
@@ -228,17 +230,7 @@ pub(in crate::app) struct PartSize {
 
 impl PartSize {
     fn measure(model: &Model, id: u64) -> Option<Self> {
-        let frame = model.objects[&id].transform.unwrap_or_default().basis;
-        let basis = glam::DMat3::from_cols(
-            frame.x_axis.normalize(),
-            frame.y_axis.normalize(),
-            frame.z_axis.normalize(),
-        );
-        let basis = if basis.inverse().is_finite() {
-            basis
-        } else {
-            glam::DMat3::IDENTITY
-        };
+        let basis = part_basis(&model.objects[&id]);
         let bounds = model.selection_bounds_in_basis(&BTreeSet::from([id]), basis)?;
         let size = bounds.1 - bounds.0;
         let mut order = [0, 1, 2];
@@ -256,7 +248,141 @@ impl PartSize {
     }
 }
 
+fn part_basis(object: &benchup_core::Object) -> glam::DMat3 {
+    let frame = object.transform.unwrap_or_default().basis;
+    let basis = glam::DMat3::from_cols(
+        frame.x_axis.normalize(),
+        frame.y_axis.normalize(),
+        frame.z_axis.normalize(),
+    );
+    if basis.inverse().is_finite() {
+        basis
+    } else {
+        glam::DMat3::IDENTITY
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct PartGeometry {
+    vertices: Vec<[i64; 3]>,
+    edges: Vec<[u64; 2]>,
+    faces: Vec<(Vec<u64>, Vec<Vec<u64>>)>,
+}
+
+impl PartGeometry {
+    fn of(model: &Model, object: &benchup_core::Object) -> Option<Self> {
+        let edges: Vec<_> = object
+            .entities
+            .iter()
+            .filter_map(|id| model.edges.get(id))
+            .collect();
+        let faces: Vec<_> = object
+            .entities
+            .iter()
+            .filter_map(|id| model.faces.get(id))
+            .collect();
+        let ids: BTreeSet<_> = edges
+            .iter()
+            .flat_map(|edge| [edge.a, edge.b])
+            .chain(faces.iter().flat_map(|face| {
+                face.vertices
+                    .iter()
+                    .chain(face.holes.iter().flatten())
+                    .copied()
+            }))
+            .collect();
+        let inverse = part_basis(object).inverse();
+        let anchor = model.vertices[ids.first()?].position;
+        let points: Vec<_> = ids
+            .iter()
+            .map(|id| inverse * (model.vertices[id].position - anchor))
+            .collect();
+        let origin = points
+            .iter()
+            .copied()
+            .fold(DVec3::splat(f64::INFINITY), DVec3::min);
+
+        // Quantize at the model's geometric tolerance (10⁻⁷ m) so rotating a
+        // part and transforming it back into its own frame preserves its key.
+        let mut points: Vec<_> = ids
+            .into_iter()
+            .zip(points)
+            .map(|(id, point)| {
+                (
+                    (point - origin)
+                        .to_array()
+                        .map(|axis| (axis * 1e7).round() as i64),
+                    id,
+                )
+            })
+            .collect();
+        points.sort_unstable();
+        let index: BTreeMap<_, _> = points
+            .iter()
+            .enumerate()
+            .map(|(index, &(_, id))| (id, index as u64))
+            .collect();
+        let vertices = points.into_iter().map(|(point, _)| point).collect();
+        let mut edges: Vec<_> = edges
+            .into_iter()
+            .map(|edge| {
+                let mut pair = [index[&edge.a], index[&edge.b]];
+                pair.sort_unstable();
+                pair
+            })
+            .collect();
+        edges.sort_unstable();
+        let ring = |ids: &[u64]| {
+            benchup_core::faces::canonical_ring(&ids.iter().map(|id| index[id]).collect::<Vec<_>>())
+        };
+        let mut faces: Vec<_> = faces
+            .into_iter()
+            .map(|face| {
+                let mut holes: Vec<_> = face.holes.iter().map(|hole| ring(hole)).collect();
+                holes.sort_unstable();
+                (ring(&face.vertices), holes)
+            })
+            .collect();
+        faces.sort_unstable();
+        Some(Self {
+            vertices,
+            edges,
+            faces,
+        })
+    }
+}
+
 impl OutlinerCache {
+    pub(in crate::app) fn identical_part_count(
+        &mut self,
+        model: &Model,
+        revision: u64,
+        id: u64,
+    ) -> usize {
+        if self.matching_parts_revision != Some(revision) {
+            let mut matches = BTreeMap::<_, Vec<_>>::new();
+            for object in model
+                .objects
+                .values()
+                .filter(|object| !has_nested_parts(model, object))
+            {
+                if let Some(geometry) = PartGeometry::of(model, object) {
+                    matches.entry(geometry).or_default().push(object.id);
+                }
+            }
+            self.matching_parts = matches
+                .into_values()
+                .filter(|ids| ids.len() > 1)
+                .flat_map(|ids| {
+                    let count = ids.len();
+                    ids.into_iter().map(move |id| (id, count))
+                })
+                .collect();
+            self.matching_parts_revision = Some(revision);
+        }
+        self.matching_parts.get(&id).copied().unwrap_or_default()
+    }
+
     fn measurements_for_revision(&mut self, revision: u64) -> &mut BTreeMap<u64, Option<PartSize>> {
         if self.measurements_revision != Some(revision) {
             self.measurements.clear();
@@ -366,6 +492,16 @@ enum PartShape {
 }
 
 impl PartShape {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Assembly => tr!("design.parts_assemblies"),
+            Self::Panel => tr!("design.parts_panels"),
+            Self::Board => tr!("design.parts_boards"),
+            Self::Post => tr!("design.parts_posts"),
+            Self::Other => tr!("design.parts_other_shapes"),
+        }
+    }
+
     fn classify(size: Option<PartSize>) -> Self {
         let Some([length, width, thickness]) = size.map(PartSize::lengths) else {
             return Self::Other;
@@ -397,11 +533,7 @@ enum PartGroup {
 impl PartGroup {
     fn label(&self) -> &str {
         match self {
-            Self::Shape(PartShape::Assembly) => tr!("design.parts_assemblies"),
-            Self::Shape(PartShape::Panel) => tr!("design.parts_panels"),
-            Self::Shape(PartShape::Board) => tr!("design.parts_boards"),
-            Self::Shape(PartShape::Post) => tr!("design.parts_posts"),
-            Self::Shape(PartShape::Other) => tr!("design.parts_other_shapes"),
+            Self::Shape(shape) => shape.label(),
             Self::Material(name) => name,
             Self::Mixed => tr!("design.parts_mixed_materials"),
             Self::Unassigned => tr!("app.unassigned"),
@@ -509,6 +641,18 @@ fn has_nested_parts(model: &Model, object: &benchup_core::Object) -> bool {
         .entities
         .iter()
         .any(|id| model.objects.contains_key(id))
+}
+
+pub(in crate::app) fn part_shape_label(
+    model: &Model,
+    object: &benchup_core::Object,
+    size: Option<PartSize>,
+) -> &'static str {
+    if has_nested_parts(model, object) {
+        PartShape::Assembly.label()
+    } else {
+        PartShape::classify(size).label()
+    }
 }
 
 // A child inherits the nearest stock assignment. An assembly summarizes the
@@ -1352,6 +1496,35 @@ mod tests {
         assert!((rotated.lengths()[0] - 2.).abs() < 1e-8);
         assert!((rotated.lengths()[1] - 1.).abs() < 1e-8);
         assert!(rotated.basis.col(rotated.order[0]).y.abs() > 0.3);
+    }
+
+    #[test]
+    fn identical_parts_match_rotated_copies_and_exclude_other_shapes_with_the_same_bounds() {
+        let mut model = Model::default();
+        let length = model.add_edge(DVec3::ZERO, DVec3::X * 2.).unwrap();
+        let width = model.add_edge(DVec3::ZERO, DVec3::Y).unwrap();
+        let part = model
+            .make_object(&BTreeSet::from([length, width]), false, "Bracket")
+            .unwrap();
+        let source = model.copy_entities(&BTreeSet::from([part]));
+        let copy = model.paste_entities(&source, DVec3::Z);
+        model
+            .rotate_selection(&copy, DVec3::ZERO, DVec3::Z, 35.)
+            .unwrap();
+        let a = model
+            .add_edge(DVec3::Z * 2., DVec3::new(2., 0., 2.))
+            .unwrap();
+        let b = model
+            .add_edge(DVec3::new(2., 0., 2.), DVec3::new(2., 1., 2.))
+            .unwrap();
+        let different = model
+            .make_object(&BTreeSet::from([a, b]), false, "Bracket")
+            .unwrap();
+        let mut cache = OutlinerCache::default();
+        assert_eq!(cache.identical_part_count(&model, 1, part), 2);
+        assert_eq!(cache.identical_part_count(&model, 1, different), 0);
+        model.erase(&copy);
+        assert_eq!(cache.identical_part_count(&model, 2, part), 0);
     }
 
     #[test]
@@ -2292,6 +2465,48 @@ mod tests {
 }
 
 impl BenchUpApp {
+    pub(super) fn parts_add_menu(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let label = tr!("outliner.place_component");
+        let button = ui.interact(rect, ui.make_persistent_id("parts_add"), Sense::click_and_drag())
+            .accessible_name(label)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(label);
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, button.enabled(), label));
+        let colors = Palette::for_ui(ui);
+        let highlighted = button.hovered() || button.has_focus() || self.component_library_open;
+        if highlighted {
+            ui.painter().rect_filled(rect, 8, colors.hovered);
+        }
+        let stroke = Stroke::new(1.3, if highlighted { colors.ink } else { colors.muted });
+        let center = rect.center();
+        // The prototype uses a 16-point icon with a 14/24-em cross.
+        for axis in [egui::vec2(4.67, 0.), egui::vec2(0., 4.67)] {
+            ui.painter().line_segment([center - axis, center + axis], stroke);
+        }
+        if !button.enabled() {
+            return;
+        }
+        let mut open = self.component_library_open ^ button.clicked();
+        egui::Popup::menu(&button)
+            .open_bool(&mut open)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width((ui.ctx().content_rect().width() - 24.).clamp(1., 300.));
+                ui.text_heading(label);
+                let key = "parts/component_library";
+                let scroll = restored_scroll_area(
+                    ui,
+                    key,
+                    egui::ScrollArea::vertical()
+                        .id_salt(key)
+                        .max_height((ui.ctx().content_rect().height() * 0.55).min(420.)),
+                )
+                .show(ui, |ui| self.components_contents(ui));
+                remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
+            });
+        self.component_library_open = open;
+    }
+
     pub(in crate::app) fn outliner_contents(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
         let hint = tr!("design.find_part");
         let colors = Palette::for_ui(ui);
@@ -2306,15 +2521,21 @@ impl BenchUpApp {
                 ui.spacing_mut().icon_spacing = 8.;
                 ui.visuals_mut().weak_text_color = Some(text_colors.muted);
                 ui.add(
-                    inspector_search(ui, &mut self.outliner_filter, hint, 22., text_colors.faint)
-                        .id(egui::Id::unique(OUTLINER_SEARCH_ID))
-                        .text_color(text_colors.faint)
-                        .frame(
-                            egui::Frame::new()
-                                .fill(search_fill)
-                                .corner_radius(8)
-                                .inner_margin(egui::Margin::symmetric(10, 0)),
-                        ),
+                    inspector_search(
+                        ui,
+                        &mut self.outliner_filter,
+                        hint,
+                        22.,
+                        text_colors.faint,
+                    )
+                    .id(egui::Id::unique(OUTLINER_SEARCH_ID))
+                    .text_color(text_colors.faint)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(search_fill)
+                            .corner_radius(8)
+                            .inner_margin(egui::Margin::symmetric(10, 0)),
+                    ),
                 )
             })
             .inner

@@ -1192,6 +1192,7 @@
   "move_tool.enter_an_array_count_such_as_3_or": "Inserisci un numero di copie, ad esempio /3 o 3x",
   "move_tool.move_the_pointer_to_choose_a_direction_first": "Muovi prima il puntatore per scegliere una direzione",
   "move_tool.option": "Opzione",
+  "outliner.place_component": "Posiziona componente…",
   "outliner.angle_dimension": "Quota angolare",
   "outliner.click_to_select_shift_click_to_select_a": "Fai clic per selezionare · Maiusc+clic per selezionare un intervallo · Ctrl/Cmd+clic per alternare la selezione · Controlla gli oggetti padre e i tag per la visibilità ereditata",
   "outliner.click_to_select_shift_click_to_select_a_2": "Fai clic per selezionare · Maiusc+clic per selezionare un intervallo · Ctrl/Cmd+clic per alternare la selezione · Fai doppio clic su una parte con elementi secondari per espanderla o comprimerla · Trascina su un gruppo per annidare, oppure tra le righe per riordinare",
@@ -1809,7 +1810,12 @@
   "sidebar.precision_controls_displayed_decimal_places_lengths_entered_without": "Gli esempi mostrano le unità e l’arrotondamento scelti. Le lunghezze inserite senza unità usano l’unità di lunghezza selezionata.",
   "sidebar.profile_width": "Larghezza del profilo",
   "sidebar.profiles": "Profili",
-  "sidebar.properties": "Proprietà",
+  "sidebar.joints": "Giunzioni",
+  "sidebar.no_joints": "Nessuna giunzione",
+  "sidebar.no_selected_part_joints": "Le parti selezionate non hanno giunzioni.",
+  "sidebar.select_parts_to_see_joints": "Seleziona una parte per vedere le sue giunzioni.",
+  "sidebar.joint_with_part": "Con {part}",
+  "sidebar.properties": "Selezione",
   "sidebar.remove_this_grit": "Rimuovi questa grana",
   "sidebar.reset_display": "Ripristina visualizzazione",
   "sidebar.search_components": "Cerca componenti",
@@ -2391,6 +2397,10 @@
   "design.grain": "Venatura",
   "design.grain_across": "Trasversale",
   "design.grain_along_length": "Lungo la lunghezza",
+  "design.identical_parts": {
+    "one": "{count} parte identica",
+    "other": "{count} parti identiche"
+  },
   "design.part_count": {
     "one": "{count} pezzo",
     "other": "{count} pezzi"

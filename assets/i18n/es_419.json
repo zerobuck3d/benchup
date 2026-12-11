@@ -1192,6 +1192,7 @@
   "move_tool.enter_an_array_count_such_as_3_or": "Introduce una cantidad de copias, como /3 o 3x",
   "move_tool.move_the_pointer_to_choose_a_direction_first": "Mueve el puntero para elegir primero una dirección",
   "move_tool.option": "Option",
+  "outliner.place_component": "Colocar componente…",
   "outliner.angle_dimension": "Cota angular",
   "outliner.click_to_select_shift_click_to_select_a": "Haz clic para seleccionar · Shift + clic para seleccionar un rango · Ctrl/Cmd + clic para alternar la selección · Revisa los objetos principales y las etiquetas para ver la visibilidad heredada",
   "outliner.click_to_select_shift_click_to_select_a_2": "Haz clic para seleccionar · Shift + clic para seleccionar un rango · Ctrl/Cmd + clic para alternar la selección · Haz doble clic en una pieza con elementos secundarios para expandirla o contraerla · Arrastra sobre un grupo para anidar, o entre filas para reordenar",
@@ -1804,7 +1805,12 @@
   "sidebar.precision_controls_displayed_decimal_places_lengths_entered_without": "Los ejemplos muestran las unidades y el redondeo elegidos. Las longitudes que se ingresan sin unidad usan la unidad de longitud seleccionada.",
   "sidebar.profile_width": "Ancho del perfil",
   "sidebar.profiles": "Perfiles",
-  "sidebar.properties": "Propiedades",
+  "sidebar.joints": "Uniones",
+  "sidebar.no_joints": "Sin uniones",
+  "sidebar.no_selected_part_joints": "Las piezas seleccionadas no tienen uniones.",
+  "sidebar.select_parts_to_see_joints": "Selecciona una pieza para ver sus uniones.",
+  "sidebar.joint_with_part": "Con {part}",
+  "sidebar.properties": "Selección",
   "sidebar.remove_this_grit": "Quitar este grano",
   "sidebar.reset_display": "Restablecer visualización",
   "sidebar.search_components": "Buscar componentes",
@@ -2386,6 +2392,10 @@
   "design.grain": "Veta",
   "design.grain_across": "Transversal",
   "design.grain_along_length": "A lo largo",
+  "design.identical_parts": {
+    "one": "{count} pieza idéntica",
+    "other": "{count} piezas idénticas"
+  },
   "design.part_count": {
     "one": "{count} pieza",
     "other": "{count} piezas"

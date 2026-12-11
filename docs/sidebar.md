@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Developer README](../README.md)
 
-The Model inspector has independent, collapsible sections. Outliner starts expanded on the left. Properties is the first section on the right and starts expanded. The other sections start collapsed. Click any section title or its chevron to expand or collapse it, including when the section is alone in its area. Each area scrolls independently when its sections exceed its height. The current section's header stays at the top until the next section pushes it away. You can still collapse or drag a section by its pinned header.
+The Model inspector has independent, collapsible sections. Outliner starts expanded on the left. Selection is the first section on the right and starts expanded. The other sections start collapsed. Click any section title or its chevron to expand or collapse it, including when the section is alone in its area. Each area scrolls independently when its sections exceed its height. The current section's header stays at the top until the next section pushes it away. You can still collapse or drag a section by its pinned header.
 
 Use the paint menu in the viewport toolbar to choose a paint color. Select geometry and choose **Clear Color** from the same menu to remove its paint.
 
@@ -14,7 +14,7 @@ The app remembers the active tool, tool-menu choices, polygon sides, Move copy m
 
 Right-click a tool or blank space in the toolbar and choose **Add separator** to divide the tool list. Drag a separator to another gap in the list, or right-click it and choose **Remove separator** to delete it. Separator positions save immediately across reloads and app restarts, and stay in place when tools are reordered. Dropping onto an occupied separator gap or outside the toolbar leaves the layout unchanged.
 
-Components lists each component definition currently used in the model, including nested components, with its instance count. Search by name, choose **Place instance**, and click in the viewport to place a linked copy. Escape cancels placement. **Make Component…** creates one from the selection.
+Click **+** at the right end of the **Parts** header to open the component library. Search by name, check the instance count, and choose **Place instance**. Click in the viewport to place a linked copy, or press Escape to cancel. To create a component, select geometry and choose **Create component** from the selection menu.
 
 Open **Tags** next to **Display** in the viewport toolbar. Enter a name and choose **Add tag** to create one. Use the color swatch to change its color and the eye to toggle its visibility. Select geometry and tick **Assign** on the tag's row to apply it. Untick the box to clear that tag from the selection. The pencil renames a tag, and the trash icon deletes the tag while keeping its geometry. A group's or component's tag visibility applies to its descendants. Tag edits support undo and redo. The menu remembers whether it was open and where you scrolled.
 
