@@ -7285,17 +7285,17 @@ impl BenchUpApp {
                 ui.text_label(RichText::new("/").color(colors.border));
                 ui.text_label(RichText::new(tr!("app.no_group_open")).size(12.).color(colors.muted));
             } else {
-                if ui.small_button(tr!("app.model")).clicked() {
+                if ui.button(tr!("app.model")).clicked() {
                     destination = Some(None);
                 }
                 for id in &path {
                     ui.text_label(RichText::new("›").color(colors.muted));
-                    if ui.small_button(&self.doc.model.objects[id].name).clicked() {
+                    if ui.button(&self.doc.model.objects[id].name).clicked() {
                         destination = Some(Some(*id));
                     }
                 }
                 ui.add_space(10.);
-                if ui.small_button(tr!("app.close_level_esc")).clicked() {
+                if ui.button(tr!("app.close_level_esc")).clicked() {
                     destination = Some(
                         self.doc
                             .model
