@@ -15,9 +15,18 @@ pub(crate) mod agent_effects;
 mod scene_buffers;
 #[path = "reference_volume_gpu.rs"]
 mod reference_volume;
+#[path = "ground_shadow.rs"]
+pub(crate) mod ground_shadow;
 use scene_buffers::GpuBuffers;
 pub(crate) use scale_handles::{Cache as ScaleHandleCache, paint as paint_scale_handles};
-pub(crate) use resident::{CaptureScene, edited_geometry as geometry_changes, supported as resident_supported};
+pub(crate) use resident::{CaptureScene, edited_geometry as geometry_changes, supported as resident_supported, supported_capture as resident_capture_supported};
+
+/// Machining boundaries shape and shade the solid but never receive strokes,
+/// even with hidden geometry or profiles enabled. Keep the full topology for
+/// picking and the original route controls for explicit selection and hover.
+pub(crate) fn stroke_edges(model: &Model) -> impl Iterator<Item = &benchup_core::Edge> {
+    model.edges.values().filter(|edge| !model.routing_appearance.edges.contains(&edge.id))
+}
 
 /// Shared reference geometry fade, measured along the camera's forward axis.
 pub(crate) struct ReferenceFade {
@@ -138,6 +147,7 @@ pub struct ModelSnapshot {
     evaluated_source: Option<(u64, Option<u64>)>,
     assigned_stock: bool,
     bounds: Option<(DVec3, DVec3)>,
+    visible_bounds: Option<Option<(DVec3, DVec3)>>,
 }
 
 pub(crate) struct GroupMarker {
@@ -176,6 +186,10 @@ impl ModelSnapshot {
 
     pub(crate) fn bounds(&self) -> Option<(DVec3, DVec3)> { self.bounds }
 
+    pub(crate) fn visible_bounds(&mut self) -> Option<(DVec3, DVec3)> {
+        *self.visible_bounds.get_or_insert_with(|| self.model.as_deref().and_then(Model::bounds))
+    }
+
     fn set_model(&mut self, model: Arc<Model>) {
         // Include hidden geometry: display preferences can reveal it without
         // changing this snapshot, and its faces must remain inside the slab.
@@ -187,6 +201,7 @@ impl ModelSnapshot {
         self.assigned_stock = !model.stock_materials.is_empty() || model.objects.values().any(|object| {
             object.stock_material_id.is_some() || object.stock_material.is_some()
         });
+        self.visible_bounds = None;
         self.model = Some(model);
         self.revision = self.revision.wrapping_add(1);
     }
@@ -232,6 +247,15 @@ impl ModelSnapshot {
         }
         self.revision
     }
+    pub(crate) fn update_detail(&mut self, model: &Arc<Model>) -> u64 {
+        self.source_revision = None;
+        self.evaluated_source = None;
+        if self.model.as_ref().is_none_or(|cached| !Arc::ptr_eq(cached, model)) {
+            self.set_model(model.clone());
+        }
+        self.revision
+    }
+
     pub fn update(&mut self, model: &Model) -> u64 {
         self.source_revision = None;
         self.evaluated_source = None;
@@ -244,6 +268,8 @@ impl ModelSnapshot {
 
 #[derive(Clone, PartialEq)]
 pub struct SceneKey {
+    pub stage_joint: bool,
+    pub highlight_routes: bool,
     pub joinery_members: Option<[u64; 2]>,
     pub joint_preview: Option<([u64; 2], benchup_core::joinery::JointSettings)>,
     pub model_revision: u64,
@@ -256,6 +282,7 @@ pub struct SceneKey {
     pub dark: bool,
     pub tool: benchup_core::Tool,
     pub selected: std::collections::BTreeSet<u64>,
+    pub hidden_wireframes: std::collections::BTreeSet<u64>,
     pub hover: Option<u64>,
     pub outliner_hover: std::collections::BTreeSet<u64>,
     pub erasing: std::collections::BTreeSet<u64>,
@@ -275,9 +302,26 @@ pub(crate) fn include_reference_bounds(
     }
 }
 
+/// Translation still to apply to the cached, isolated joint geometry.
+/// The precision renderer has already moved its vertices, so its offset is zero.
+#[derive(Clone, Copy)]
+pub(crate) struct JointPose {
+    pub members: [u64; 2],
+    pub first_offset: DVec3,
+}
+
+impl JointPose {
+    pub fn offsets(self) -> [DVec3; 2] {
+        [self.first_offset, -self.first_offset]
+    }
+}
+
 #[derive(Default)]
 pub struct SceneCache {
+    pub(crate) joint_pose: Option<JointPose>,
+    pub(crate) detail_pose: Option<(benchup_core::joinery::JoineryOptions, JointPose)>,
     pub(crate) scale_transform: Option<ScaleTransform>,
+    pub(crate) ground_shadow: ground_shadow::Cache,
     pub(crate) agent_effects: agent_effects::Frame,
     pub(crate) agent_effects_cache: agent_effects::Cache,
     image_matrix: Option<glam::DMat4>,
@@ -307,10 +351,11 @@ pub(crate) struct ScaleTransform {
 pub(crate) fn scale_preview_supported(camera: &Camera, display: &benchup_core::DisplaySettings,
     model: &Model, faces: &FaceCache) -> bool {
     resident_supported(&SceneKey {
-        joinery_members: None, joint_preview: None, model_revision: 0,
+        stage_joint: false, highlight_routes: false, joinery_members: None, joint_preview: None, model_revision: 0,
         edit_context: model.edit_context, camera: camera.clone(), size: DVec2::ONE,
         pixels_per_point: 1., display: display.clone(), surface_catalog: None, dark: false,
         tool: benchup_core::Tool::Scale, selected: Default::default(), hover: None,
+        hidden_wireframes: Default::default(),
         outliner_hover: Default::default(), erasing: Default::default(), reference_bounds: None,
     }, model, faces)
 }
@@ -605,6 +650,12 @@ impl Mesh {
     pub fn set_entity(&mut self, entity: Option<u64>) {
         self.occlusion.entity = entity;
         self.selection_occlusion.entity = entity;
+    }
+    // The face and its outline snap independently to the rasterizer's
+    // subpixel grid. Bound that error in physical pixels, then project
+    // it onto the incident surface only. Keep f64 visibility unbiased.
+    fn stroke_raster_tolerance(&self) -> f64 {
+        if self.gpu_edge_occlusion { 1. / (128. * self.pixels_per_point) } else { 0. }
     }
     pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) {
         self.pixels_per_point = f64::from(pixels_per_point).max(0.01);
@@ -1618,9 +1669,11 @@ impl Mesh {
                 let normal = DVec2::new(-direction.y, direction.x);
                 let fringe = (normal.x.abs() + normal.y.abs()) / self.pixels_per_point;
                 let offset = normal * (width + fringe) * 0.5;
+                let tolerance = self.stroke_raster_tolerance();
                 surfaces
                     .iter()
-                    .map(|surface| surface.gradient.dot(offset).abs())
+                    .map(|surface| surface.gradient.dot(offset).abs()
+                        + tolerance * surface.gradient.abs().element_sum())
                     .fold(0_f64, f64::max)
                     + 4. * f64::from(f32::EPSILON)
             });
@@ -1681,6 +1734,7 @@ impl Mesh {
             } else {
                 (&[(0, 1.), (0, -1.), (1, 1.), (1, -1.)], &[0, 1, 2, 2, 1, 3])
             };
+        let raster_tolerance = if surfaces.is_empty() { 0. } else { self.stroke_raster_tolerance() };
         if self.clip_stroke_footprints && depths.iter().all(|&z| z > 0. && z < 1.) {
             // Clipping just the centerline leaves corners of a wide or oblique
             // selection strip protruding across the foreground edge. Clip each
@@ -1689,7 +1743,7 @@ impl Mesh {
                 .iter()
                 .map(|&(endpoint, lateral)| {
                     let offset = n * lateral;
-                    let depth_offset = surface_depth_offset(offset, surfaces);
+                    let depth_offset = surface_depth_offset(offset, surfaces, 0.);
                     ([a, b][endpoint] + offset).extend(depths[endpoint] + depth_offset)
                 })
                 .collect();
@@ -1711,6 +1765,7 @@ impl Mesh {
                     a,
                     n,
                     color,
+                    raster_tolerance,
                 );
             }
             return;
@@ -1725,7 +1780,7 @@ impl Mesh {
                 .iter()
                 .map(|&(endpoint, lateral)| {
                     let offset = n * lateral;
-                    let depth_offset = surface_depth_offset(offset, surfaces);
+                    let depth_offset = surface_depth_offset(offset, surfaces, 0.);
                     ([a, b][endpoint] + offset).extend(depths[endpoint] + depth_offset)
                 })
                 .collect();
@@ -1753,7 +1808,7 @@ impl Mesh {
                 position: [
                     (p.x / self.size.x * 2. - 1.) as f32,
                     (1. - p.y / self.size.y * 2.) as f32,
-                    stroke_depth(depths[endpoint], n * lateral, surfaces),
+                    stroke_depth(depths[endpoint], n * lateral, surfaces, raster_tolerance),
                 ],
                 color,
                 lateral: lateral as f32,
@@ -1770,9 +1825,14 @@ impl Mesh {
         a: DVec2,
         n: DVec2,
         color: Color32,
+        raster_tolerance: f64,
     ) {
+        let raster_origin = origin - DVec3::Z * (raster_tolerance * gradient.abs().element_sum());
         for polygon in self.visible_stroke_polygons_with_depth(polygon, origin, gradient, self.gpu_edge_occlusion) {
-            self.emit_stroke_polygon(&polygon, origin, gradient, a, n, color);
+            self.emit_stroke_geometry(&polygon, raster_origin, gradient, a, n, color, None);
+            if color.a() == 255 && self.record_annotation_occluders {
+                self.queue_annotation_polygon(&polygon, origin, gradient);
+            }
         }
     }
 
@@ -1880,15 +1940,33 @@ impl Mesh {
     pub fn world_line(&mut self, _camera: &Camera, a: DVec3, b: DVec3, width: f64, color: Color32) {
         self.styled_line(a, b, width, color, false, false);
     }
+
+    pub(crate) fn world_axes(&mut self, camera: &Camera, display: &benchup_core::DisplaySettings) {
+        if !display.axes {
+            return;
+        }
+        let fade = ReferenceFade::new(camera);
+        let length = fade.axis_length();
+        for (direction, [r, g, b]) in [DVec3::X, DVec3::Y, DVec3::Z]
+            .into_iter()
+            .zip(display.axis_colors)
+        {
+            let end = direction * length;
+            let color = Color32::from_rgb(r, g, b);
+            // Keep both halves distinct from the subpixel grid strokes.
+            self.axis_line(&fade, -end, DVec3::ZERO, 1.5, color.gamma_multiply(0.6));
+            self.axis_line(&fade, DVec3::ZERO, end, 2., color.gamma_multiply(0.95));
+        }
+    }
+
     /// Reference axes have world depth, but remain visible reference geometry
     /// when model section cuts and fog are enabled.
-    pub fn axis_line(&mut self, camera: &Camera, a: DVec3, b: DVec3, width: f64, color: Color32) {
-        let fade = ReferenceFade::new(camera);
+    fn axis_line(&mut self, fade: &ReferenceFade, a: DVec3, b: DVec3, width: f64, color: Color32) {
         let inverse = self.view.matrix().inverse();
         let depths = [fade.depth(a), fade.depth(b)];
         let mut cuts = vec![0., 1.];
-        // Match the grid's short depth bands, anchoring full opacity at origin
-        // depth. This also gives parallel views a smooth reciprocal-depth fade.
+        // Short depth bands anchor full opacity at origin depth and give
+        // parallel views a smooth reciprocal-depth fade.
         if (depths[1] - depths[0]).abs() > 1e-12 {
             let mut depth = fade.origin_depth;
             while depth < fade.origin_depth * 257. {
@@ -2467,7 +2545,7 @@ impl Mesh {
 // A hierarchy rejects whole groups of faces by position and depth. Queries
 // subtract hidden spans immediately and stop once the edge is fully hidden.
 #[derive(Default)]
-struct Occlusion {
+pub(crate) struct Occlusion {
     entity: Option<u64>,
     outline_order: bool,
     // Workers share the completed hierarchy. Mutations occur only while
@@ -2655,7 +2733,7 @@ impl Occlusion {
         self.line_cursor = 0;
     }
 
-    fn insert(&mut self, points: [DVec3; 3]) {
+    pub(crate) fn insert(&mut self, points: [DVec3; 3]) {
         let index = self.insertion_cursor.unwrap_or(self.triangles.len());
         if self
             .triangles
@@ -2898,6 +2976,12 @@ impl Occlusion {
     #[cfg(test)]
     fn visible_polygons(&mut self, polygon: Vec<DVec2>, depth: f64) -> Vec<Vec<DVec2>> {
         self.visible_surface_polygons(polygon, DVec3::new(0., 0., depth), DVec2::ZERO)
+    }
+
+    /// Clip an annotation triangle against this view's foreground surfaces.
+    pub(crate) fn visible_triangle(&mut self, triangle: [DVec3; 3]) -> Vec<Vec<DVec2>> {
+        let Some(gradient) = depth_gradient(triangle) else { return Vec::new(); };
+        self.visible_surface_polygons(triangle.map(DVec3::truncate).into(), triangle[0], gradient)
     }
 
     fn visible_surface_polygons(
@@ -3463,19 +3547,19 @@ fn depth_gradient([a, b, c]: [DVec3; 3]) -> Option<DVec2> {
     gradient.is_finite().then_some(gradient)
 }
 
-fn surface_depth_offset(offset: DVec2, surfaces: &[EdgeSurface]) -> f64 {
+fn surface_depth_offset(offset: DVec2, surfaces: &[EdgeSurface], raster_tolerance: f64) -> f64 {
     surfaces
         .iter()
         .filter(|surface| surface.inward.dot(offset) >= -1e-12)
-        .map(|surface| surface.gradient.dot(offset))
+        .map(|surface| surface.gradient.dot(offset) - raster_tolerance * surface.gradient.abs().element_sum())
         .reduce(f64::min)
         .unwrap_or(0.)
 }
 
-fn stroke_depth(depth: f64, offset: DVec2, surfaces: &[EdgeSurface]) -> f32 {
+fn stroke_depth(depth: f64, offset: DVec2, surfaces: &[EdgeSurface], raster_tolerance: f64) -> f32 {
     // Match the nearest incident surface across the strip, without moving
     // unrelated faces or giving free edges a slope-dependent allowance.
-    let offset = surface_depth_offset(offset, surfaces);
+    let offset = surface_depth_offset(offset, surfaces, raster_tolerance);
     // One representable step covers rounding between independently projected
     // triangles and strokes without a world-distance or slope-dependent bias.
     ((depth + offset).clamp(0., 1.) as f32).next_down().max(0.)
@@ -3540,6 +3624,7 @@ pub(crate) fn install_resources(
         shadow_faces,
     });
     resident::install(device, format, renderer);
+    ground_shadow::install(device, format, renderer);
     crate::reference_image_gpu::install(device, format, renderer);
     scale_handles::install(device, format, renderer);
     agent_effects::install(device, format, renderer);
@@ -3832,7 +3917,9 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
                 let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
                 let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("BenchUp resolved viewport"),
-                    layout: &r.shadow_faces.get_bind_group_layout(0),
+                    // WebGPU's inferred layouts are exclusive to the pipeline
+                    // that created them, even when both shaders bind the same mask.
+                    layout: &self.shadow_pipeline(r).get_bind_group_layout(0),
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -3866,7 +3953,7 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
             self.draw(
                 pass,
                 [
-                    if self.material_vertices.is_empty() { &r.shadow_faces } else { &r.material_shadow_faces },
+                    self.shadow_pipeline(r),
                     &r.edge_depth_pipeline, &r.edge_pipeline,
                 ],
             );
@@ -3883,6 +3970,14 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
 }
 
 impl SceneCallback {
+    fn shadow_pipeline<'a>(&self, resources: &'a Resources) -> &'a wgpu::RenderPipeline {
+        if self.material_vertices.is_empty() {
+            &resources.shadow_faces
+        } else {
+            &resources.material_shadow_faces
+        }
+    }
+
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipelines: [&wgpu::RenderPipeline; 3]) {
         let Some(buffers) = self.gpu_buffers.get() else {
             return;
@@ -5995,6 +6090,10 @@ mod tests {
             };
             let hard = make_callback(false);
             let smooth = make_callback(true);
+            // A material vertex stream switches to a different shadow pipeline.
+            // Neutral finish values let us check the same coverage and silhouette.
+            let mut material = make_callback(true);
+            material.material_vertices = vec![MaterialVertex::default(); material.vertices.len()];
             let other_pane = make_callback(true);
             // The mask must not compare a partition against its own receiver,
             // even if independent projection rounds it behind the original.
@@ -6094,6 +6193,7 @@ mod tests {
             for (callback, visible_shadow) in [
                 (&hard, true),
                 (&smooth, true),
+                (&material, true),
                 (&other_pane, true),
                 (&smooth, true),
                 (&rounded, true),
@@ -7585,11 +7685,11 @@ mod tests {
         for offset in [DVec2::new(-3., -2.), DVec2::new(3., 2.)] {
             let surface_depth = (0.5 + gradient.dot(offset)) as f32;
             assert!(
-                stroke_depth(0.5, offset, &[EdgeSurface::unbounded(gradient)]) <= surface_depth
+                stroke_depth(0.5, offset, &[EdgeSurface::unbounded(gradient)], 0.) <= surface_depth
             );
             // A free edge just behind the surface must stay hidden. Previously
             // the face's slope bias exposed it for every stroke width/DPI.
-            assert!(stroke_depth(f64::from(surface_depth) + 0.0001, offset, &[]) > surface_depth);
+            assert!(stroke_depth(f64::from(surface_depth) + 0.0001, offset, &[], 1. / 128.) > surface_depth);
         }
     }
 
@@ -7788,7 +7888,7 @@ pub struct EntityState {
     pub locked: bool,
     pub context: Option<u64>,
     pub entity_hidden: bool,
-    pub object_hidden: bool,
+    pub hidden_object: Option<u64>,
     pub geometry_hidden: bool,
     pub tag_hidden: bool,
     pub tag_color: Option<[u8; 3]>,
@@ -7797,8 +7897,12 @@ pub struct EntityState {
 impl EntityState {
     pub fn displayed(self, d: &benchup_core::DisplaySettings) -> bool {
         !self.tag_hidden
-            && (!self.object_hidden || d.hidden_objects)
+            && (self.hidden_object.is_none() || d.hidden_objects)
             && (!self.geometry_hidden || d.hidden_geometry)
+    }
+
+    pub fn hidden_wireframe_owner(self) -> Option<u64> {
+        self.hidden_object.filter(|_| !self.tag_hidden && !self.geometry_hidden)
     }
 }
 
@@ -7917,14 +8021,16 @@ impl EntityCache {
         let mut current = id;
         let mut hidden = false;
         let mut locked = false;
-        let mut object_hidden = false;
+        let mut hidden_object = None;
         let mut geometry_hidden = false;
         let mut tag_hidden = false;
         let mut tag_color = None;
         let mut context = None;
         loop {
             hidden |= self.hidden.contains(&current);
-            object_hidden |= self.hidden.contains(&current) && model.objects.contains_key(&current);
+            if hidden_object.is_none() && self.hidden.contains(&current) && model.objects.contains_key(&current) {
+                hidden_object = Some(current);
+            }
             geometry_hidden |=
                 self.hidden.contains(&current) && !model.objects.contains_key(&current);
             if let Some(tag) = model
@@ -7948,7 +8054,7 @@ impl EntityCache {
         EntityState {
             hidden: hidden || tag_hidden,
             entity_hidden: hidden,
-            object_hidden,
+            hidden_object,
             geometry_hidden,
             tag_hidden,
             tag_color,
@@ -8132,7 +8238,7 @@ impl EntityCache {
             .unwrap_or_else(|| EntityState {
                 hidden: self.hidden.contains(&id),
                 entity_hidden: self.hidden.contains(&id),
-                object_hidden: false,
+                hidden_object: None,
                 geometry_hidden: self.hidden.contains(&id),
                 tag_hidden: false,
                 tag_color: None,
@@ -8350,6 +8456,23 @@ mod reference_axis_tests {
     use super::*;
 
     #[test]
+    fn default_world_axes_draw_each_configured_color_and_can_be_hidden() {
+        let camera = Camera::default();
+        let size = DVec2::new(1200., 800.);
+        let mut display = benchup_core::DisplaySettings::default();
+        let mut mesh = Mesh::new(&camera, size);
+        mesh.world_axes(&camera, &display);
+        for [r, g, b] in display.axis_colors {
+            let color = Color32::from_rgb(r, g, b).gamma_multiply(0.95).to_array();
+            assert!(mesh.vertices.iter().any(|vertex| vertex.color == color));
+        }
+        display.axes = false;
+        let mut mesh = Mesh::new(&camera, size);
+        mesh.world_axes(&camera, &display);
+        assert!(mesh.indices.is_empty());
+    }
+
+    #[test]
     fn axes_fade_without_changing_projected_depth_or_direction_colors() {
         for projection in [
             benchup_core::Projection::Perspective,
@@ -8371,7 +8494,7 @@ mod reference_axis_tests {
                     let b = a + (direction + side * 0.1) * distance * 8.;
                     for color in [Color32::RED, Color32::GREEN, Color32::BLUE] {
                         let mut faded = Mesh::new(&camera, size);
-                        faded.axis_line(&camera, a, b, 1.1, color);
+                        faded.axis_line(&fade, a, b, 1.1, color);
                         assert!(!faded.vertices.is_empty());
                         let alpha: Vec<_> = faded.vertices.iter().map(|v| v.color[3]).collect();
                         assert!(alpha.windows(2).all(|v| v[0] >= v[1]));

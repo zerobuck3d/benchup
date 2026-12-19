@@ -117,6 +117,7 @@ impl benchup_core::inference::FaceQuery for SnapQuery<'_> {
             cursor,
             SnapTargets {
                 measurements: false,
+                guides: false,
                 edges: kind == Inference::OnEdge,
                 faces: kind == Inference::OnFace,
                 face_centers: false,
@@ -246,6 +247,7 @@ impl PickingCache {
                     pixel,
                     benchup_core::inference::SnapTargets {
                         measurements: false,
+                        guides: false,
                         edges: true,
                         faces: false,
                         face_centers: false,
@@ -443,6 +445,25 @@ impl PickingCache {
     ) -> Option<(u64, f64, DVec3)> {
         self.nearest_filtered(faces, entities, ray, editable, &mut 0)
     }
+    /// Query the retained faces in each board's local position. The same ray
+    /// parameter measures distance for both translations, even during reversal.
+    pub(crate) fn joint_hit(
+        &self,
+        faces: &FaceCache,
+        entities: &EntityCache,
+        ray: Ray,
+        pose: crate::renderer::JointPose,
+    ) -> Option<(u64, DVec3)> {
+        pose.members.into_iter().zip(pose.offsets()).filter_map(|(member, offset)| {
+            let local = Ray { origin: ray.origin - offset, ..ray };
+            let (_, distance, hit) = self.nearest_matching(
+                faces, entities, local, false, false, &mut 0,
+                |face| entities.get(face).context == Some(member),
+            )?;
+            Some((member, distance, hit + offset))
+        }).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(member, _, hit)| (member, hit))
+    }
+
     /// Navigation can place a camera on geometry outside the current group's
     /// editing context, without changing or closing that context.
     pub fn nearest_unscoped(&self, faces: &FaceCache, entities: &EntityCache, ray: Ray) -> Option<(u64, f64, DVec3)> {

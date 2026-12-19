@@ -14,6 +14,9 @@ pub use stock_frame::JoineryFrame;
 #[path = "joinery_trim.rs"]
 mod trimming;
 use trimming::trim_excess;
+#[path = "joinery_validation.rs"]
+mod validation;
+pub use validation::{JointDefect, JointFault};
 #[path = "joinery_slots.rs"]
 mod slots;
 #[cfg(test)]
@@ -34,9 +37,11 @@ pub enum JointKind {
     Domino,
     Groove,
     LooseTongue,
+    Dowel,
+    PocketScrew,
 }
 impl JointKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::MortiseTenon,
         Self::HalfLap,
         Self::TongueGroove,
@@ -47,9 +52,11 @@ impl JointKind {
         Self::Domino,
         Self::Groove,
         Self::LooseTongue,
+        Self::Dowel,
+        Self::PocketScrew,
     ];
     pub fn uses_pockets(self) -> bool {
-        matches!(self, Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
+        matches!(self, Self::PocketScrew | Self::Dowel | Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -60,6 +67,8 @@ impl JointKind {
             Self::Dovetail => tr!("core.joinery.dovetail"),
             Self::Finger => tr!("core.joinery.finger_joint"),
             Self::Biscuit => tr!("core.joinery.biscuit"),
+            Self::PocketScrew => tr!("joinery.pocket_screws"),
+            Self::Dowel => tr!("joinery.dowels"),
             Self::Domino => tr!("core.joinery.domino"),
             Self::Groove => tr!("core.joinery.groove"),
             Self::LooseTongue => tr!("core.joinery.loose_tongue"),
@@ -103,6 +112,14 @@ pub struct JointSettings {
     pub width_axis: usize,
     pub width_ratio: f64,
     pub height_ratio: f64,
+    /// Fraction of the combined shoulder width on the lower side.
+    pub shoulder_balance: f64,
+    /// None uses the full overlap, as in existing projects.
+    pub tenon_length: Option<f64>,
+    pub mortise_extra_depth: f64,
+    pub mitred: bool,
+    pub haunched: bool,
+    pub pegged: bool,
     pub fingers: u32,
     /// Pocket dimensions in metres, in the joint's width/thickness/depth axes.
     pub pocket_width: f64,
@@ -135,6 +152,12 @@ impl Default for JointSettings {
             width_axis: 1,
             width_ratio: 0.5,
             height_ratio: 0.5,
+            shoulder_balance: 0.5,
+            tenon_length: None,
+            mortise_extra_depth: 0.,
+            mitred: false,
+            haunched: false,
+            pegged: false,
             fingers: 4,
             pocket_width: 0.03,
             pocket_thickness: 0.004,
@@ -175,6 +198,9 @@ impl JointSettings {
             && self.width_axis < 3
             && self.depth_axis != self.width_axis
             && self.trim_axis.is_none_or(|axis| axis < 3)
+            && (0.0..=1.0).contains(&self.shoulder_balance)
+            && self.tenon_length.is_none_or(|l| l.is_finite() && l > EPS)
+            && self.mortise_extra_depth.is_finite() && self.mortise_extra_depth >= 0.
             && self.width_ratio.is_finite()
             && (0.1..=0.9).contains(&self.width_ratio)
             && self.height_ratio.is_finite()
@@ -280,6 +306,12 @@ pub struct JoineryOptions {
     bounds: [(DVec3, DVec3); 2],
 }
 impl JoineryOptions {
+    pub fn forward(&self, axis: usize) -> bool {
+        let [a,b] = self.bounds;
+        let (lo,hi) = self.geometry.bounds;
+        joint_direction(a,b,lo,hi,axis).unwrap_or(a.0[axis]+a.1[axis] <= b.0[axis]+b.1[axis])
+    }
+    pub fn board_bounds(&self) -> [(DVec3,DVec3);2] { self.bounds }
     pub fn overlap(&self) -> JoineryOverlap { self.geometry }
     pub fn supported_axes(&self, settings: &JointSettings) -> Vec<(usize, usize)> {
         let (lo, hi) = self.geometry.bounds;
@@ -369,6 +401,28 @@ impl Model {
             .collect())
     }
 
+    /// Build a small, capped inspection snapshot of already machined boards.
+    /// The clips are local to this view. Source geometry and relations survive
+    /// unchanged. The renderer retains this snapshot across camera motion.
+    pub fn joint_detail(&self, boards: &BTreeSet<u64>, overlap: JoineryOverlap) -> Result<Model, &'static str> {
+        let mut detail = self.copy_entities(boards);
+        let (a,b) = overlap.bounds;
+        let extent = (b-a).length() * 1.35;
+        let center = (a+b)*0.5;
+        let corners = box_points(center-DVec3::splat(extent),center+DVec3::splat(extent));
+        for &id in boards {
+            let board = self.copy_entities(&[id].into_iter().collect());
+            let frame = Frame::new(&[&board])?;
+            let block = prism(corners.map(|p|overlap.frame.world(p)),frame)?;
+            let clipped = csg::apply(solids::import(&board,frame)?,block,Boolean::Intersect,frame.epsilon)?;
+            let mut cut = Model { next_id: detail.next_id, ..Default::default() };
+            let temp = solids::output(&mut cut,clipped,frame,tr!("core.joinery.joint_result"),false,true)?
+                .ok_or(tr!("core.joinery.cannot_read_joint_result"))?;
+            let contents = cut.object_contents(temp).ok_or(tr!("core.joinery.cannot_read_joint_result"))?;
+            detail.replace_contents(id,&contents)?;
+        }
+        Ok(detail)
+    }
     /// Axis pairs that can cut the selected stock with the current profile.
     pub fn supported_joinery_axes(&self, members: [u64; 2], settings: &JointSettings) -> Vec<(usize, usize)> {
         self.joinery_options(members, settings).1
@@ -446,9 +500,24 @@ impl Model {
                         l[u] = lo[u] + slot_width * i as f64 + margin;
                         h[u] = lo[u] + slot_width * (i + 1) as f64 - margin;
                         if settings.kind == JointKind::MortiseTenon {
-                            let margin = size[v] * (1. - settings.height_ratio) * 0.5;
-                            l[v] += margin;
-                            h[v] -= margin;
+                            let shoulders = size[v] * (1. - settings.height_ratio);
+                            l[v] += shoulders * settings.shoulder_balance;
+                            h[v] -= shoulders * (1. - settings.shoulder_balance);
+                            let length = settings.tenon_length.unwrap_or(size[d]);
+                            let available = if forward { b.1[d] - lo[d] } else { hi[d] - b.0[d] };
+                            if length > size[d] + EPS || length + settings.mortise_extra_depth > available + EPS {
+                                return Err(tr!("joinery.depth_exceeds"));
+                            }
+                            if forward { h[d] = l[d] + length; } else { l[d] = h[d] - length; }
+                            if settings.haunched && hi[v] - h[v] > EPS {
+                                let (mut hl, mut hh) = (l, h);
+                                hl[v] = h[v];
+                                hh[v] = hi[v];
+                                if forward { hh[d] = hl[d] + length / 3.; } else { hl[d] = hh[d] - length / 3.; }
+                                profiles.push(prism(box_points(hl, hh).map(|p| stock_frame.world(p)), frame)?);
+                                for axis in [u,v] { hl[axis] -= settings.clearance; hh[axis] += settings.clearance; }
+                                pockets.push(prism(box_points(hl, hh).map(|p| stock_frame.world(p)), frame)?);
+                            }
                         }
                     }
                     JointKind::HalfLap => {
@@ -457,7 +526,7 @@ impl Model {
                     JointKind::Rabbet => {
                         h[u] = lo[u] + size[u] * settings.width_ratio;
                     }
-                    JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => unreachable!(),
+                    JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => unreachable!(),
                     JointKind::Finger => {
                         l[u] = lo[u] + size[u] * i as f64 / count as f64;
                         h[u] = lo[u] + size[u] * (i + 1) as f64 / count as f64;
@@ -485,6 +554,15 @@ impl Model {
                         }
                     }
                 }
+                let tip = if forward { h[d] } else { l[d] };
+                let distal = points.map(|p| (p[d] - tip).abs() < EPS);
+                if settings.kind == JointKind::MortiseTenon && settings.mitred {
+                    let bevel = h[u] - l[u];
+                    if bevel >= h[d] - l[d] - EPS { return Err(tr!("joinery.mitre_exceeds")); }
+                    for (p, far) in points.iter_mut().zip(distal) {
+                        if far && (p[u] - h[u]).abs() < EPS { p[d] += if forward { -bevel } else { bevel }; }
+                    }
+                }
                 profiles.push(prism(points.map(|p| stock_frame.world(p)), frame)?);
                 // Grow the receiver cut only laterally; clip it to its stock by CSG.
                 let center = (l + h) * 0.5;
@@ -495,6 +573,11 @@ impl Model {
                         } else {
                             settings.clearance
                         };
+                    }
+                }
+                if settings.kind == JointKind::MortiseTenon {
+                    for (p, far) in points.iter_mut().zip(distal) {
+                        if far { p[d] += if forward { settings.mortise_extra_depth } else { -settings.mortise_extra_depth }; }
                     }
                 }
                 pockets.push(prism(points.map(|p| stock_frame.world(p)), frame)?);
@@ -516,9 +599,13 @@ impl Model {
                 let center = (a.0 + a.1) * 0.5;
                 let mut scale = DVec3::ONE;
                 for axis in [u, v] { scale[axis] += 2. * settings.clearance / (a.1[axis] - a.0[axis]); }
+                let extra = if settings.kind == JointKind::MortiseTenon { settings.mortise_extra_depth } else {0.};
+                scale[d] += extra / (a.1[d]-a.0[d]);
+                let mut shift = DVec3::ZERO;
+                shift[d] = if forward {extra*0.5} else {-extra*0.5};
                 Polygon::new(polygon.vertices.iter().map(|p| {
                     let local = stock_frame.local(frame.world(*p));
-                    frame.local(stock_frame.world(center + (local - center) * scale))
+                    frame.local(stock_frame.world(center + (local - center) * scale + shift))
                 }).collect(), polygon.color, frame.epsilon).ok_or(tr!("core.joinery.the_clearance_is_too_small_for_the_model"))
             }).collect::<Result<Vec<_>, _>>()?;
             let envelope = if settings.clearance > 0. {
@@ -532,6 +619,28 @@ impl Model {
                     Boolean::Difference,
                     frame.epsilon,
                 )?;
+            }
+        }
+        if settings.kind == JointKind::MortiseTenon && settings.pegged {
+            let length = settings.tenon_length.unwrap_or(size[d]);
+            let radius = 0.004;
+            let usable = length - if settings.mitred { size[u] * settings.width_ratio } else { 0. };
+            if usable <= 2. * radius || size[v] * settings.height_ratio <= 2. * radius {
+                return Err(tr!("joinery.peg_exceeds"));
+            }
+            let mut center = (lo + hi) * 0.5;
+            center[d] = if forward { lo[d] + usable * 0.5 } else { hi[d] - usable * 0.5 };
+            center[v] = lo[v] + size[v] * ((1. - settings.height_ratio) * settings.shoulder_balance + settings.height_ratio * 0.5);
+            let ring: Vec<_> = (0..24).map(|i| {
+                let angle = std::f64::consts::TAU * i as f64 / 24.;
+                let mut p = center;
+                p[d] += radius * angle.cos();
+                p[v] += radius * angle.sin();
+                p
+            }).collect();
+            let drill = slots::extrusion(&ring, u, a.0[u].min(b.0[u]) - radius, a.1[u].max(b.1[u]) + radius, stock_frame, frame)?;
+            for solid in &mut solids {
+                *solid = csg::apply(std::mem::take(solid), drill.clone(), Boolean::Difference, frame.epsilon)?;
             }
         }
         if let Some(index) = settings.trim.member() {
@@ -1127,6 +1236,42 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn cropped_joint_keeps_separate_closed_board_meshes() {
+        let (stock,pair) = pair();
+        let mut model = stock.clone();
+        model.test_cut_joint(pair,&JointSettings::default()).unwrap();
+        let overlap = stock.prepare_joinery(pair).unwrap().overlap();
+        let detail = model.joint_detail(&pair.into_iter().collect(), overlap).unwrap();
+        detail.validate().unwrap();
+        for id in pair {
+            assert!(detail.solid_volume(id).unwrap() > 0.);
+            assert!(detail.solid_volume(id).unwrap() < model.solid_volume(id).unwrap());
+        }
+        assert!(detail.objects[&pair[0]].entities.is_disjoint(&detail.objects[&pair[1]].entities));
+    }
+
+    #[test]
+    fn mortise_options_cut_the_requested_profile_and_receiver() {
+        let (stock,members) = pair();
+        let base = JointSettings { width_ratio: 0.12, height_ratio: 0.55, tenon_length: Some(0.035),
+            shoulder_balance: 0.3, clearance: 0., ..Default::default() };
+        let volumes = |settings: JointSettings| {
+            let mut model = stock.clone();
+            model.test_cut_joint(members,&settings).unwrap();
+            model.validate().unwrap();
+            members.map(|id| model.solid_volume(id).unwrap())
+        };
+        let plain = volumes(base.clone());
+        let extra = volumes(JointSettings { mortise_extra_depth: 0.003,..base.clone() });
+        assert!((plain[0]-extra[0]).abs() < 1e-10 && extra[1] < plain[1]);
+        let mitred = volumes(JointSettings { mitred: true,..base.clone() });
+        assert!(mitred[0] < plain[0] && mitred[1] > plain[1]);
+        let haunched = volumes(JointSettings { haunched: true,..base.clone() });
+        assert!(haunched[0] > plain[0] && haunched[1] < plain[1]);
+        let pegged = volumes(JointSettings { pegged: true,..base });
+        assert!(pegged[0] < plain[0] && pegged[1] < plain[1]);
     }
     #[test]
     fn clearance_removes_more_receiver_stock_without_altering_first_member() {

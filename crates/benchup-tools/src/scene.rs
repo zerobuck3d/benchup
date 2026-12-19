@@ -351,6 +351,12 @@ pub fn joint_detail(model: &Model, id: u64) -> Option<Value> {
             JointKind::MortiseTenon => {
                 params["width_ratio"] = json!(s.width_ratio);
                 params["height_ratio"] = json!(s.height_ratio);
+                params["tenon_length_mm"] = json!(s.tenon_length.map(mm));
+                params["shoulder_balance"] = json!(s.shoulder_balance);
+                params["mortise_extra_depth_mm"] = json!(mm(s.mortise_extra_depth));
+                params["mitred"] = json!(s.mitred);
+                params["haunched"] = json!(s.haunched);
+                params["pegged"] = json!(s.pegged);
             }
             JointKind::TongueGroove | JointKind::Rabbet => params["width_ratio"] = json!(s.width_ratio),
             JointKind::Dovetail => {
@@ -359,26 +365,27 @@ pub fn joint_detail(model: &Model, id: u64) -> Option<Value> {
                 params["taper_degrees"] = json!(s.taper_degrees);
             }
             JointKind::Finger => params["fingers"] = json!(s.fingers),
-            JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => {
+            JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => {
                 params["pocket_thickness_mm"] = json!(mm(s.pocket_thickness));
                 params["pocket_depth_mm"] = json!(mm(s.pocket_depth));
-                if matches!(s.kind, JointKind::Biscuit | JointKind::Domino) {
-                    params["pocket_width_mm"] = json!(mm(s.pocket_width));
+                if matches!(s.kind, JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino) {
+                    if matches!(s.kind, JointKind::Biscuit | JointKind::Domino) { params["pocket_width_mm"] = json!(mm(s.pocket_width)); }
                     params["pocket_count"] = json!(s.pocket_count);
                 }
             }
             JointKind::HalfLap => {}
         }
         joint["params"] = params;
-        let supported: Vec<Value> = model
-            .supported_joinery_axes(connection.members, s)
+        let stock = model.prepare_joinery(connection.members).ok();
+        let supported: Vec<Value> = stock.map_or_else(Vec::new, |o| o.supported_axes(s))
             .into_iter()
             .map(|(d, w)| json!({"depth_axis": d, "width_axis": w}))
             .collect();
         joint["supported_orientations"] = json!(supported);
-        if let Some(overlap) = model.joinery_options(connection.members, s).0 {
+        if let Some(stock) = stock {
+            let overlap = stock.overlap();
             joint["overlap_mm"] = point_mm(overlap.bounds.1 - overlap.bounds.0);
-            if let Some(geometry) = joint_geometry(model, connection.members, s, &overlap) {
+            if let Some(geometry) = joint_geometry(s, &stock) {
                 joint["geometry"] = geometry;
             }
         }
@@ -403,13 +410,12 @@ pub fn joint_detail(model: &Model, id: u64) -> Option<Value> {
 /// into b and which way, and whether the cut in b runs through it, stops at
 /// one face or is closed inside it.
 fn joint_geometry(
-    model: &Model,
-    members: [u64; 2],
     s: &benchup_core::joinery::JointSettings,
-    overlap: &benchup_core::joinery::JoineryOverlap,
+    stock: &benchup_core::joinery::JoineryOptions,
 ) -> Option<Value> {
     use benchup_core::joinery::JointKind;
-    let frame = model.joinery_frame(members[0]).ok()?;
+    let overlap = stock.overlap();
+    let frame = overlap.frame;
     let (lo, hi) = overlap.bounds;
     let corners: Vec<DVec3> = (0..8)
         .map(|i| frame.world(DVec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z })))
@@ -425,8 +431,8 @@ fn joint_geometry(
     let width = s.width_axis.min(2);
     let height = 3 - depth - width;
     // a goes into b towards b's centre along the depth axis.
-    let (a_box, b_box) = (frame.bounds(model, members[0])?, frame.bounds(model, members[1])?);
-    let towards = if (b_box.0[depth] + b_box.1[depth]) >= (a_box.0[depth] + a_box.1[depth]) { 1. } else { -1. };
+    let [_, b_box] = stock.board_bounds();
+    let towards = if stock.forward(depth) { 1. } else { -1. };
     let direction = axis_vector(depth) * towards;
     let mut out = json!({
         "region_mm": {"min": point_mm(wlo), "max": point_mm(whi)},
@@ -452,9 +458,13 @@ fn joint_geometry(
             cl[width] += margin;
             ch[width] -= margin;
             if s.kind == JointKind::MortiseTenon {
-                let margin = size[height] * (1. - s.height_ratio) * 0.5;
-                cl[height] += margin;
-                ch[height] -= margin;
+                let shoulders = size[height] * (1. - s.height_ratio);
+                cl[height] += shoulders * s.shoulder_balance;
+                if !s.haunched { ch[height] -= shoulders * (1. - s.shoulder_balance); }
+                let length = s.tenon_length.unwrap_or(size[depth]);
+                if towards > 0. { ch[depth] = lo[depth]+length; } else { cl[depth] = hi[depth]-length; }
+                out["depth_mm"] = json!(mm(length));
+                out["mortise_depth_mm"] = json!(mm(length + s.mortise_extra_depth));
             }
         }
         JointKind::Rabbet => ch[width] = lo[width] + size[width] * s.width_ratio,
@@ -462,7 +472,7 @@ fn joint_geometry(
         JointKind::Dovetail | JointKind::Finger => {}
         // Pocket cuts use their own dimensions and can extend beyond the
         // overlap; the traditional profile bounds would misrepresent them.
-        JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => return None,
+        JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => return None,
     }
     let cut: Vec<DVec3> = (0..8)
         .map(|i| frame.world(DVec3::new(if i & 1 == 0 { cl.x } else { ch.x }, if i & 2 == 0 { cl.y } else { ch.y }, if i & 4 == 0 { cl.z } else { ch.z })))
@@ -486,7 +496,10 @@ fn joint_geometry(
         ends.insert(key, json!(kind));
     }
     out["cut_in_b"] = Value::Object(ends);
-    out["through_b"] = json!(lo[depth] <= b_box.0[depth] + eps && hi[depth] >= b_box.1[depth] - eps);
+    let extra = if s.kind == JointKind::MortiseTenon { s.mortise_extra_depth } else { 0. };
+    let depth_lo = cl[depth] - if towards < 0. { extra } else { 0. };
+    let depth_hi = ch[depth] + if towards > 0. { extra } else { 0. };
+    out["through_b"] = json!(depth_lo <= b_box.0[depth] + eps && depth_hi >= b_box.1[depth] - eps);
     Some(out)
 }
 
@@ -502,6 +515,8 @@ pub fn joint_kind(connection: &benchup_core::connections::Connection) -> &'stati
             JointKind::Dovetail => "dovetail",
             JointKind::Finger => "finger",
             JointKind::Biscuit => "biscuit",
+            JointKind::PocketScrew => "pocket_screw",
+            JointKind::Dowel => "dowel",
             JointKind::Domino => "domino",
             JointKind::Groove => "groove",
             JointKind::LooseTongue => "loose_tongue",

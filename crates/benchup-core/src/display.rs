@@ -32,6 +32,7 @@ impl FaceStyle {
 #[serde(default)]
 pub struct DisplaySettings {
     pub joinery_preview: bool,
+    pub joinery_exploded: bool,
     /// Legacy saved preference; Router profiles now apply only on activation.
     pub router_preview: bool,
     /// Show clickable markers at saved wood joints.
@@ -44,6 +45,7 @@ pub struct DisplaySettings {
     #[serde(alias = "antialiasing")]
     pub shadow_antialiasing: bool,
     pub grid: bool,
+    pub grid_fade_beyond_model: bool,
     pub grid_auto_size: bool,
     pub grid_spacing: f64,
     pub grid_infinite: bool,
@@ -83,6 +85,7 @@ pub struct DisplaySettings {
     pub section_height: f64,
     pub section_axes: [bool; 3],
     pub section_offsets: [f64; 2],
+    pub ground_shadow: bool,
     pub shadows: bool,
     pub shadow_darkness: f64,
     pub sun_angle: f64,
@@ -104,6 +107,7 @@ impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
             joinery_preview: true,
+            joinery_exploded: false,
             router_preview: true,
             wood_joinery: true,
             fasteners: true,
@@ -112,6 +116,7 @@ impl Default for DisplaySettings {
             units: crate::UnitSettings::default(),
             shadow_antialiasing: true,
             grid: true,
+            grid_fade_beyond_model: true,
             grid_auto_size: true,
             grid_spacing: 1.,
             grid_infinite: true,
@@ -129,7 +134,7 @@ impl Default for DisplaySettings {
             group_emphasis: true,
             group_names: false,
             grain_direction: true,
-            face_style: FaceStyle::Materials,
+            face_style: FaceStyle::default(),
             x_ray: false,
             move_wireframe: false,
             edges: true,
@@ -146,6 +151,7 @@ impl Default for DisplaySettings {
             section_height: 1.,
             section_axes: [false, false, true],
             section_offsets: [1., 1.],
+            ground_shadow: true,
             shadows: false,
             shadow_darkness: 0.35,
             sun_angle: 135.,
@@ -153,7 +159,7 @@ impl Default for DisplaySettings {
             fog: false,
             fog_start: 10.,
             fog_end: 50.,
-            background: [244; 3],
+            background: [244, 243, 241],
             environment_horizon: false,
             sky: true,
             ground: true,

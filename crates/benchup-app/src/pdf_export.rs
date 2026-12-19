@@ -1,18 +1,24 @@
 //! Show feedback immediately and generate PDF reports off the UI thread.
 use super::*;
+use crate::cutting_plan::CutReport;
 use crate::project_files::{self, Pending, PdfViewer};
 #[cfg(target_arch = "wasm32")]
 use crate::project_files::Outcome;
 
-#[derive(Clone, Copy)]
+type Sections = Vec<(String, Vec<String>)>;
+
 pub(super) enum Kind {
+    WorkshopPlan(Sections),
     Estimates,
+    Quote(crate::estimate_pdf::Quote),
     CutReport(CutReport, bool),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) enum Request {
+    WorkshopPlan { name: String, language: String, sections: Sections },
     Estimates(time_estimates::PdfInput),
+    Quote { language: String, sheet: crate::estimate_pdf::Quote },
     CutReport {
         report: CutReport,
         name: String,
@@ -24,7 +30,12 @@ pub(super) enum Request {
 impl Request {
     fn render(self) -> Result<Vec<u8>, String> {
         match self {
+            Self::WorkshopPlan { name, language, sections } => {
+                benchup_core::i18n::set_language(&language);
+                crate::estimate_pdf::render_plan(&name, &sections)
+            }
             Self::Estimates(input) => input.render(),
+            Self::Quote { language, sheet } => { benchup_core::i18n::set_language(&language); crate::estimate_pdf::render_quote(&sheet) },
             Self::CutReport { report, name, model, selected, layout } =>
                 project_files::render_cut_report(report, &name, &model, &selected, layout),
         }
@@ -33,13 +44,24 @@ impl Request {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn start(ctx: &egui::Context, name: String, request: Request, _viewer: PdfViewer) -> Pending {
-    let report = match &request { Request::CutReport { report, .. } => Some(*report), _ => None };
+    let (title, file_name) = match &request {
+        Request::WorkshopPlan { .. } => (tr!("plan.print"), tr!("project_files.report_name", name = name, suffix = tr!("app.main_section.plan"))),
+        Request::CutReport { report, .. } => {
+            let (title, suffix) = match report {
+                CutReport::CuttingPlan => (tr!("project_files.export_woodworking_cutting_plan"), tr!("project_files.cutting_plan")),
+                CutReport::WorkshopLabels => (tr!("project_files.export_workshop_labels"), tr!("project_files.workshop_labels")),
+            };
+            (title, tr!("project_files.report_name", name = name, suffix = suffix))
+        }
+        Request::Quote { .. } => (tr!("estimate_page.quote"), tr!("project_files.report_name",name=name,suffix=tr!("estimate_page.quote"))),
+        Request::Estimates(_) => (tr!("project_files.export_time_and_cost_estimates"), tr!("project_files.estimates", name = name)),
+    };
     project_files::run(ctx, move || {
         // Give the click's loading frame time to reach the screen even when
         // validation immediately produces a warning.
         std::thread::sleep(Duration::from_millis(50));
         let bytes = request.render()?;
-        project_files::save_pdf_contents(&name, report, &bytes)
+        project_files::save_named_pdf(title, &file_name, &bytes)
     })
 }
 

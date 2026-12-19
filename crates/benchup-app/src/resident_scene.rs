@@ -83,7 +83,10 @@ struct Uniform {
     edge_normal: [f32; 4],
     marker_fill: [f32; 4],
     scale_pivot: [f32; 4],
-    scale_factors: [f32; 4],
+    scale_factors: [f32; 3],
+    joint_first: u32,
+    joint_offset: [f32; 3],
+    joint_second: u32,
     agent_effect: [f32; 4],
     volume_low: [f32; 4],
     volume_high: [f32; 4],
@@ -96,6 +99,7 @@ pub(super) struct Cache {
     appearance: appearance::Cache,
     source: Option<Model>,
     source_catalog: Option<Arc<Catalog>>,
+    source_highlight_routes: bool,
     removed: std::collections::BTreeSet<u64>,
     bounds_index: bounds::Index,
     hierarchy: Option<Arc<appearance::Hierarchy>>,
@@ -111,6 +115,8 @@ struct Geometry {
     faces: Vec<FaceVertex>,
     materials: Vec<SurfaceVertex>,
     edges: Vec<EdgeInstance>,
+    visible_edge_count: u32,
+    hidden_edge_ranges: BTreeMap<u64, std::ops::Range<u32>>,
     markers: Vec<MarkerInstance>,
     origin: DVec3,
     bounds: (DVec3, DVec3),
@@ -146,6 +152,7 @@ struct Draw {
     uniform: Uniform,
     shadows: Option<Arc<shadows::Map>>,
     markers: bool,
+    hidden_wireframes: std::collections::BTreeSet<u64>,
     appearance: Arc<Vec<u32>>,
     references: Vec<Vertex>,
     reference_indices: Vec<u32>,
@@ -167,12 +174,13 @@ struct Pipelines {
 
 fn geometry_key(key: &SceneKey) -> SceneKey {
     let mut key = SceneKey {
-        joinery_members: key.joinery_members,
+        stage_joint: key.stage_joint, highlight_routes: key.highlight_routes, joinery_members: key.joinery_members,
         joint_preview: key.joint_preview.clone(),
         model_revision: key.model_revision,
         edit_context: None, camera: Camera::default(), size: DVec2::ZERO,
         pixels_per_point: 1., display: key.display.clone(), surface_catalog: key.surface_catalog.clone(), dark: key.dark,
         tool: benchup_core::Tool::Orbit, selected: Default::default(), hover: None,
+        hidden_wireframes: Default::default(),
         outliner_hover: Default::default(), erasing: Default::default(), reference_bounds: None,
     };
     key.display.group_emphasis = false;
@@ -181,6 +189,7 @@ fn geometry_key(key: &SceneKey) -> SceneKey {
     key.display.grid = false;
     key.display.guides = false;
     key.display.edges = true;
+    key.display.ground_shadow = false;
     // Light, intensity and filtering affect the cached shadow map/uniform,
     // never the retained world geometry.
     key.display.shadows = false;
@@ -424,6 +433,10 @@ pub(crate) fn edited_geometry(
 }
 
 pub(crate) fn supported(key: &SceneKey, model: &Model, faces: &FaceCache) -> bool {
+    supported_capture(key, model, faces, false)
+}
+
+pub(crate) fn supported_capture(key: &SceneKey, model: &Model, faces: &FaceCache, paper: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         thread_local! {
@@ -438,10 +451,8 @@ pub(crate) fn supported(key: &SceneKey, model: &Model, faces: &FaceCache) -> boo
     let d = &key.display;
     model.faces.len() >= 1024
         && faces.max_edge_faces <= 4
-        && matches!(
-            d.face_style,
-            benchup_core::FaceStyle::Materials | benchup_core::FaceStyle::Shaded
-        )
+        && (matches!(d.face_style, benchup_core::FaceStyle::Materials | benchup_core::FaceStyle::Shaded)
+            || (paper && d.face_style == benchup_core::FaceStyle::HiddenLine && !d.shadows))
         && key.joinery_members.is_none()
         && key.joint_preview.is_none()
         && !(d.x_ray
@@ -489,6 +500,8 @@ impl SceneCache {
         let previous = self.resident.key.as_ref()?;
         let mut key = previous.clone();
         key.display = display.clone();
+        // Captures and project thumbnails omit the Shaping edit overlay.
+        key.highlight_routes = false;
         // Match the scene's authoritative revision and baked appearance before
         // sharing anything; unsupported styles continue through the full renderer.
         key.model_revision = revision;
@@ -539,6 +552,7 @@ impl SceneCache {
                 // Catalog edits can replace only the stock faces, like other
                 // retained edits. Display-mode changes still rebuild normally.
                 previous.surface_catalog.clone_from(&geometry_key.surface_catalog);
+                previous.highlight_routes = geometry_key.highlight_routes;
                 previous == geometry_key
             });
             let dirty = same_style
@@ -551,6 +565,11 @@ impl SceneCache {
                 .flatten();
             let dirty = dirty.and_then(|mut dirty| {
                 let catalog_changed = self.resident.source_catalog != key.surface_catalog;
+                // Changes to an editing highlight or the original board paint
+                // only require replacing the routed faces in the retained mesh.
+                if self.resident.source_highlight_routes != key.highlight_routes || catalog_changed {
+                    dirty.extend(&model.routing_appearance.faces);
+                }
                 if key.surface_catalog.is_some() || self.resident.source_catalog.is_some() {
                     let source = self.resident.source.as_ref().unwrap();
                     // Only treatments and the part's grain direction change
@@ -606,6 +625,7 @@ impl SceneCache {
                 self.resident.bounds_index = bounds::Index::new(model, entities, &key.display);
                 self.resident.source = Some(model.clone());
                 self.resident.source_catalog.clone_from(&key.surface_catalog);
+                self.resident.source_highlight_routes = key.highlight_routes;
                 self.resident.overlay = None;
                 self.resident.removed.clear();
                 self.resident.builds += 1;
@@ -634,6 +654,14 @@ impl SceneCache {
         let geometry = Arc::clone(self.resident.geometry.as_ref().unwrap());
         let source_bounds = self.resident.bounds.unwrap_or(geometry.bounds);
         let bounds = scaled_scene_bounds(source_bounds, self.scale_transform);
+        let bounds = self.joint_pose.map_or(bounds, |pose| {
+            let padding = pose.first_offset.abs();
+            (bounds.0 - padding, bounds.1 + padding)
+        });
+        let [joint_first, joint_second] = self.joint_pose.map_or([0; 2], |pose| {
+            let hierarchy = self.resident.hierarchy.as_ref().unwrap();
+            pose.members.map(|member| hierarchy.slot(member))
+        });
         let clip_bounds = include_reference_bounds(Some(bounds), key.reference_bounds).unwrap();
         let (near, far) = clip_planes(&key.camera, clip_bounds);
         let matrix = key.camera.matrix_with_clip_planes(key.size, near, far)
@@ -666,6 +694,7 @@ impl SceneCache {
         }
         let callback = Draw {
             shadows: shadows.clone(),
+            hidden_wireframes: key.hidden_wireframes.clone(),
             markers: key.selected.iter().any(|id| model.edges.contains_key(id)
                 || model.routing_appearance.endpoint_control(*id).is_some()),
             appearance,
@@ -719,8 +748,10 @@ impl SceneCache {
                 marker_fill: rgba(palette.paper),
                 scale_pivot: self.scale_transform.map_or([0.; 4], |scale|
                     (scale.pivot - geometry.origin).extend(1.).as_vec4().to_array()),
-                scale_factors: self.scale_transform.map_or([1.; 4], |scale|
-                    scale.factors.extend(0.).as_vec4().to_array()),
+                scale_factors: self.scale_transform.map_or([1.; 3], |scale| scale.factors.as_vec3().to_array()),
+                joint_first,
+                joint_offset: self.joint_pose.map_or([0.; 3], |pose| pose.first_offset.as_vec3().to_array()),
+                joint_second,
                 agent_effect: self.agent_effects.parameters(&key.camera, rect),
                 volume_low: key.reference_bounds.map_or([0.; 4], |(low, _)|
                     (low - geometry.origin).extend(1.).as_vec4().to_array()),
@@ -732,7 +763,7 @@ impl SceneCache {
                         || f32::from(u8::from(key.camera.projection == benchup_core::Projection::Parallel)),
                         |weight| (1. - weight) as f32,
                     ),
-                    0.,
+                    f32::from(u8::from(key.display.face_style == benchup_core::FaceStyle::HiddenLine)),
                     0.,
                 ],
             },
@@ -813,20 +844,11 @@ impl Geometry {
             // Visibility IDs also address interaction states. Retained edges
             // can then ignore depth allowances from an erased incident face.
             let face_id = hierarchy.slot(face.id);
-            let entity = entities.get(face.id);
             let cached = faces.get(face.id);
-            let material = if key.display.color_by_tag {
-                entity.tag_color.as_ref()
-            } else if key.display.face_style == benchup_core::FaceStyle::Materials {
-                model.face_colors.get(&face.id)
-            } else {
-                None
-            };
-            let finish = if material.is_none() { materials.for_face(face.id) } else { None };
-            let material = if model.routing_appearance.faces.contains(&face.id) {
-                Some(&benchup_core::router::CUT_COLOR)
-            } else { material };
-            let color = material.copied().or(finish.map(|surface| surface.color))
+            let (finish, rgb) = materials.appearance(face.id, &key.display, key.highlight_routes, true);
+            let paper = key.display.face_style == benchup_core::FaceStyle::HiddenLine;
+            let surface_color = if paper { Some(key.display.background) } else { rgb };
+            let color = surface_color
                 .map_or(face_palette.front, |[r, g, b]| Color32::from_rgb(r, g, b));
             let anchor = model.vertices[&face.vertices[0]].position;
             let (bare, coated, glue) = cached.glue.as_ref().map_or(
@@ -837,7 +859,7 @@ impl Geometry {
                 .chain(coated.iter().map(|triangle| (triangle, glue)))
             {
                 for &p in triangle {
-                    if let Some(surface) = finish {
+                    if let Some(surface) = finish.filter(|_| !paper) {
                         material_vertices.resize(vertices.len(), SurfaceVertex::default());
                         material_vertices.push(SurfaceVertex {
                             grain: surface.coordinates(p),
@@ -902,12 +924,21 @@ impl Geometry {
             }
         }
         let mut edges = Vec::new();
+        let mut hidden_edges: BTreeMap<u64, Vec<EdgeInstance>> = BTreeMap::new();
         let mut endpoints: std::collections::BTreeMap<u64, Vec<u32>> = Default::default();
-        for edge in model.edges.values().filter(|e| {
-            dirty.is_none_or(|dirty| dirty.contains(&e.id))
-                && entities.get(e.id).displayed(&key.display)
-                && (!model.routing_appearance.smooth_edges.contains(&e.id) || key.display.hidden_geometry)
-        }) {
+        for edge in stroke_edges(model).filter(|e| dirty.is_none_or(|dirty| dirty.contains(&e.id))) {
+            let state = entities.get(edge.id);
+            if !state.displayed(&key.display) {
+                if let Some(owner) = state.hidden_wireframe_owner() {
+                    let (a, b) = model.points(edge);
+                    hidden_edges.entry(owner).or_default().push(EdgeInstance {
+                        a: point(a), b: point(b), width: -3.,
+                        interaction: hierarchy.pair(edge.id),
+                        ..bytemuck::Zeroable::zeroed()
+                    });
+                }
+                continue;
+            }
             // Evaluated machining vertices describe tessellation, not editable
             // drawing endpoints. Their controls are retained from the stock.
             if !model.routing_appearance.sources.contains_key(&edge.id) {
@@ -915,11 +946,7 @@ impl Geometry {
                     endpoints.entry(vertex).or_default().push(hierarchy.slot(edge.id));
                 }
             }
-            let state = entities.get(edge.id);
-            let color = if model.routing_appearance.edges.contains(&edge.id) {
-                let [r, g, b] = benchup_core::router::EDGE_COLOR;
-                Color32::from_rgb(r, g, b)
-            } else if key.display.color_by_tag {
+            let color = if key.display.color_by_tag {
                 state
                     .tag_color
                     .map_or(palette.ink, |rgb| Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
@@ -1005,10 +1032,20 @@ impl Geometry {
         if !material_vertices.is_empty() {
             material_vertices.resize(vertices.len(), SurfaceVertex::default());
         }
+        let visible_edge_count = edges.len() as u32;
+        // Keep all strokes in one retained instance buffer. Only draw the
+        // slices for the selected hidden objects, even in large scenes.
+        let hidden_edge_ranges = hidden_edges.into_iter().map(|(owner, strokes)| {
+            let start = edges.len() as u32;
+            edges.extend(strokes);
+            (owner, start..edges.len() as u32)
+        }).collect();
         Self {
             materials: material_vertices,
             faces: vertices,
             edges,
+            visible_edge_count,
+            hidden_edge_ranges,
             markers,
             origin,
             bounds,
@@ -1376,7 +1413,9 @@ impl egui_wgpu::CallbackTrait for Draw {
         if new_shadow {
             self.shadows.as_ref().unwrap().prepared.get_or_init(|| ());
         }
-        if geometries.iter().any(|geometry| !geometry.edges.is_empty()) {
+        if geometries.iter().any(|geometry| geometry.visible_edge_count != 0
+            || self.hidden_wireframes.iter().any(|id| geometry.hidden_edge_ranges.contains_key(id)))
+        {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Resident edge centerline visibility"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1445,7 +1484,12 @@ impl egui_wgpu::CallbackTrait for Draw {
             for (geometry, layer) in geometries.iter().zip(&draw.layers) {
                 pass.set_bind_group(0, &layer.bind, &[]);
                 pass.set_vertex_buffer(0, geometry.gpu.get().unwrap().edges.slice(..));
-                pass.draw(0..12, 0..geometry.edges.len() as u32);
+                if geometry.visible_edge_count > 0 {
+                    pass.draw(0..12, 0..geometry.visible_edge_count);
+                }
+                for range in self.hidden_wireframes.iter().filter_map(|id| geometry.hidden_edge_ranges.get(id)) {
+                    pass.draw(0..12, range.clone());
+                }
             }
             if !self.reference_indices.is_empty() {
                 pass.set_pipeline(reference_pipeline);
@@ -1596,7 +1640,7 @@ mod tests {
     }
     fn key() -> SceneKey {
         SceneKey {
-            joinery_members: None,
+            stage_joint: false, highlight_routes: false, joinery_members: None,
             joint_preview: None,
             model_revision: 1,
             edit_context: None,
@@ -1612,11 +1656,62 @@ mod tests {
             dark: false,
             tool: benchup_core::Tool::Orbit,
             selected: Default::default(),
+            hidden_wireframes: Default::default(),
             hover: None,
             outliner_hover: Default::default(),
             erasing: Default::default(),
             reference_bounds: None,
         }
+    }
+
+    #[test]
+    fn inspector_hide_wireframes_reuse_resident_edges_and_respect_independent_visibility() {
+        use std::collections::BTreeSet;
+        let mut model = model(1026);
+        let child = model.make_object(&BTreeSet::from([7]), false, "Nested").unwrap();
+        let first = model.make_object(&BTreeSet::from([14, child]), false, "Assembly").unwrap();
+        let second = model.make_object(&BTreeSet::from([21]), false, "Part").unwrap();
+        let child = *model.objects[&first].entities.iter().find(|id| model.objects.contains_key(id)).unwrap();
+        let mut second_edges = model.objects[&second].entities.iter().copied()
+            .filter(|id| model.edges.contains_key(id));
+        let hidden_edge = second_edges.next().unwrap();
+        let tagged_edge = second_edges.next().unwrap();
+        let tag = model.add_tag("Hidden edge tag").unwrap();
+        model.tags.get_mut(&tag).unwrap().visible = false;
+        model.entity_tags.insert(tagged_edge, tag);
+        model.hidden.extend([first, second, child, hidden_edge]);
+
+        let mut faces = FaceCache::default();
+        faces.update(&model);
+        let mut entities = EntityCache::default();
+        entities.update(&model);
+        let ctx = egui::Context::default();
+        let mut cache = SceneCache::default();
+        let mut key = key();
+        let _ = ctx.run_test_ui(Default::default(), |ui| {
+            cache.prepare_resident(&key, &model, &faces, &entities, ui);
+            let geometry = cache.resident.geometry.as_ref().unwrap().clone();
+            let hierarchy = cache.resident.hierarchy.as_ref().unwrap().clone();
+            for (selection, expected) in [
+                (BTreeSet::new(), 0),
+                (BTreeSet::from([first, second]), 4),
+                (BTreeSet::from([second]), 1),
+                (BTreeSet::new(), 0),
+            ] {
+                key.selected = selection.clone();
+                key.hidden_wireframes = selection;
+                cache.prepare_resident(&key, &model, &faces, &entities, ui);
+                assert!(Arc::ptr_eq(cache.resident.geometry.as_ref().unwrap(), &geometry));
+                let wireframes = key.hidden_wireframes.iter().filter_map(|id| geometry.hidden_edge_ranges.get(id));
+                assert_eq!(wireframes.map(|range| range.len()).sum::<usize>(), expected);
+                assert!(geometry_key(&key).hidden_wireframes.is_empty(), "capture must omit selection strokes");
+            }
+            assert!(geometry.edges[..geometry.visible_edge_count as usize].iter().all(|edge| edge.width != -3.));
+            assert!(geometry.edges[geometry.visible_edge_count as usize..].iter().all(|edge| edge.width == -3.));
+            for id in model.expand_entities(&BTreeSet::from([first, second])) {
+                assert!(geometry.faces.iter().all(|face| face.face_id != hierarchy.slot(id)));
+            }
+        });
     }
 
     #[test]
@@ -1844,10 +1939,32 @@ mod tests {
             assert!(supported(&key, &model, &faces));
             let mut cache = SceneCache::default();
             cache.prepare_resident(&key, &model, &faces, &entities, ui);
+            for highlight in [true, false] {
+                key.highlight_routes = highlight;
+                cache.prepare_resident(&key, &model, &faces, &entities, ui);
+                assert_eq!(cache.resident.builds, 1);
+                let geometry = if highlight {
+                    assert_eq!(cache.resident.removed, model.routing_appearance.faces);
+                    cache.resident.overlay.as_ref().unwrap()
+                } else {
+                    assert!(cache.resident.overlay.is_none());
+                    cache.resident.geometry.as_ref().unwrap()
+                };
+                let hierarchy = cache.resident.hierarchy.as_ref().unwrap();
+                let slot = hierarchy.slot(*model.routing_appearance.faces.iter().next().unwrap());
+                let vertex = geometry.faces.iter().find(|v| v.face_id == slot).unwrap();
+                assert_eq!(vertex.color[..3] == benchup_core::router::CUT_COLOR, highlight);
+            }
             let geometry = cache.resident.geometry.as_ref().unwrap();
             let hierarchy = cache.resident.hierarchy.as_ref().unwrap();
             let control_slot = hierarchy.slot(edge);
             assert_ne!(control_slot, 0);
+            let strokes: BTreeSet<_> = geometry.edges.iter().filter(|e| e.width > 0.)
+                .map(|e| e.interaction[1]).collect();
+            assert!(!strokes.is_empty());
+            assert!(model.routing_appearance.edges.iter().all(|&id| !strokes.contains(&hierarchy.slot(id))));
+            assert!(model.routing_appearance.faces.iter().all(|&id|
+                geometry.faces.iter().any(|vertex| vertex.face_id == hierarchy.slot(id))));
             let mut appearance = appearance::Cache::default();
             let state = hierarchy.update(&mut appearance, &key, &BTreeSet::new());
             let controls: Vec<_> = geometry.edges.iter().filter(|e| e.width == -2.).collect();

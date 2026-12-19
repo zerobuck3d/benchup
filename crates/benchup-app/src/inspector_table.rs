@@ -20,7 +20,8 @@ pub(crate) fn inspector_field(
         if column == 0 {
             label_id = Some(
                 cell.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.add(crate::natural_text::Label::new(label.take().unwrap()).wrap())
+                    let text = label.take().unwrap().weak();
+                    ui.add(crate::natural_text::Label::new(text).wrap())
                 })
                 .inner
                 .id,

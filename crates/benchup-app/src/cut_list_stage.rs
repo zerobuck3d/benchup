@@ -1,5 +1,5 @@
 //! The Cut list stage: the parts on the left, the cut table and stock sheets in the
-//! centre, and the stock to buy, the summary with the exports, and the layout options
+//! centre, and the stock to buy, the summary, the layout options and the fixed export buttons
 //! on the right.
 //! Clicking a part, row or piece selects it in the model, and the model selection is
 //! highlighted here.
@@ -11,11 +11,10 @@ use super::*;
 use benchup_core::tr;
 use crate::cutting_layout::Strategy;
 use crate::cutting_plan::{CutReport, CutView};
-use cutting_view::{ListView, Pick, Totals};
-use sidebar::{DockSection, InspectorSide, SectionContents};
+use cutting_view::{Pick, Totals};
+use sidebar::{DockSection, InspectorHeaderAction, InspectorSection, InspectorSide, SectionContents};
 
 const CENTRE_MIN_WIDTH: f32 = 360.;
-const PARTS_SCROLL: &str = "cut_list/parts";
 const TABLE_SCROLL: &str = "cut_list/table";
 
 /// The sections of the Cut list stage's sidebars.
@@ -29,6 +28,8 @@ pub(super) enum CutListSection {
 }
 
 impl DockSection for CutListSection {
+    type Visibility = ();
+
     // Keep new sections at the end so older saved layouts only gain them.
     const SECTIONS: &'static [Self] = &[Self::Parts, Self::Stock, Self::Summary, Self::Layout];
     const ID_SALT: &'static str = "cut_list";
@@ -48,7 +49,7 @@ impl DockSection for CutListSection {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Parts => tr!("cutting_view.parts"),
+            Self::Parts => DockSection::title(InspectorSection::Outliner),
             Self::Stock => tr!("cutting_view.stock_to_buy"),
             Self::Summary => tr!("cutting_view.summary"),
             Self::Layout => tr!("cutting_view.layout_options"),
@@ -73,17 +74,20 @@ impl DockSection for CutListSection {
         }
     }
 
+    fn header_action(self) -> InspectorHeaderAction {
+        match self {
+            Self::Parts => InspectorSection::Outliner.header_action(),
+            _ => InspectorHeaderAction::None,
+        }
+    }
+
+    fn compact(self) -> bool {
+        self != Self::Parts
+    }
+
     fn flush_body(self) -> bool {
         self == Self::Parts
     }
-}
-
-/// Where a click in the stage came from. The panel that was clicked stays where it
-/// is; the others scroll to the new selection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Panel {
-    Parts,
-    Table,
 }
 
 /// Runtime state of the open stage, reset when it closes.
@@ -91,11 +95,8 @@ pub(super) enum Panel {
 pub(crate) struct State {
     /// The highlighted parts last frame; `None` before the stage first shows them.
     highlighted: Option<BTreeSet<u64>>,
-    origin: Option<Panel>,
-    parts: ListView,
-    /// Panels that still have to scroll to the selection. Each stays pending until
-    /// the panel has laid out the selected part and asked to show it.
-    reveal_parts: bool,
+    table_clicked: bool,
+    reveal_part: Option<u64>,
     reveal_table: bool,
 }
 
@@ -104,22 +105,25 @@ struct Sections<'a> {
     app: &'a mut BenchUpApp,
     view: Option<&'a CutView>,
     totals: Option<&'a Totals>,
-    highlighted: &'a BTreeSet<u64>,
-    reveal_parts: bool,
     selection: &'a mut bool,
-    pick: Option<Pick>,
     labels: bool,
     pdf: bool,
 }
 
 impl SectionContents<CutListSection> for Sections<'_> {
+    fn sidebar_list(&self, section: CutListSection) -> Option<sidebar::SidebarList<Self>> {
+        (section == CutListSection::Parts).then(|| sidebar::SidebarList::new(
+            section, self.app.doc.model.objects.len(), |host: &mut Self| host.app.parts_search_input(),
+        ))
+    }
+
     fn section_contents(&mut self, ui: &mut egui::Ui, section: CutListSection, fill_pane: bool) {
+        ui.visuals_mut().disabled_alpha = 0.4;
         let currency = self.app.general_settings.stock.currency.clone();
         match section {
             CutListSection::Parts => {
-                let pick =
-                    self.app.cut_list_parts(ui, self.view, self.highlighted, self.reveal_parts, fill_pane);
-                self.pick = self.pick.take().or(pick);
+                let reveal = self.app.project.cut_list.reveal_part.take();
+                self.app.outliner_rows(ui, fill_pane, reveal);
             }
             CutListSection::Stock => {
                 if let (Some(view), Some(totals)) = (self.view, self.totals) {
@@ -130,45 +134,37 @@ impl SectionContents<CutListSection> for Sections<'_> {
                 if let Some(totals) = self.totals {
                     let used_cost = self.app.project.cutting_plan_used_area_cost;
                     cutting_view::summary(ui, totals, &currency, used_cost);
-                    ui.add_space(8.);
                 }
-                // The exports follow the totals they report, wherever the section is docked.
-                let (labels, pdf) = self.export_buttons(ui);
-                self.labels |= labels;
-                self.pdf |= pdf;
             }
             CutListSection::Layout => {
                 self.app.cut_list_layout_options(ui, self.selection);
             }
         }
     }
-}
 
-impl Sections<'_> {
-    fn export_buttons(&self, ui: &mut egui::Ui) -> (bool, bool) {
+    fn has_footer(&self, side: InspectorSide) -> bool {
+        side == InspectorSide::Right
+    }
+
+    fn section_footer(&mut self, ui: &mut egui::Ui, _side: InspectorSide) {
         let enabled = !self.app.project.blocked();
-        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-        ui.horizontal(|ui| {
-            let labels = ui
-                .add_enabled(
+        ui.columns(2, |columns| {
+            self.labels |= columns[0].with_layout(
+                egui::Layout::top_down_justified(egui::Align::Center),
+                |ui| ui.add_enabled(
                     enabled,
-                    egui::Button::new(tr!("projects.workshop_labels")).min_size(egui::vec2(width, 0.)),
-                )
-                .clicked();
-            let pdf = ui
-                .scope(|ui| {
-                    ui.set_width(width);
-                    ui.spacing_mut().button_padding.x = 0.;
-                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                        primary_button(ui, tr!("projects.generate_pdf"), enabled && self.view.is_some())
-                    })
-                    .inner
-                })
-                .inner
-                .clicked();
-            (labels, pdf)
-        })
-        .inner
+                    icons::labeled_button("printer", tr!("common.labels"), Palette::for_ui(ui).ink),
+                ),
+            ).inner.clicked();
+            self.pdf |= workshop_controls::export_pdf_button(&mut columns[1], enabled && self.view.is_some()).clicked();
+        });
+    }
+
+
+    fn section_header_action(&mut self, ui: &mut egui::Ui, section: CutListSection, rect: Rect) {
+        if section == CutListSection::Parts {
+            self.app.section_header_action(ui, InspectorSection::Outliner, rect);
+        }
     }
 }
 
@@ -176,6 +172,8 @@ impl BenchUpApp {
     pub(super) fn cut_list_stage(&mut self, ui: &mut egui::Ui) {
         self.viewport = Rect::NOTHING;
         let ctx = ui.ctx().clone();
+        // Keep the report scope stable while either the tree or table edits the selection.
+        self.project.cut_scope.get_or_insert_with(|| self.selected.clone());
         let selection_before = self.cut_report_selection();
         let mut selection = selection_before;
         let revision = self.document_revision(&ctx);
@@ -191,17 +189,15 @@ impl BenchUpApp {
             .as_ref()
             .ok()
             .map(|view| cutting_view::totals(view, &self.general_settings.stock));
-        // A new selection scrolls into view, except in the panel where it was clicked.
-        let origin = self.project.cut_list.origin.take();
-        let changed = self.project.cut_list.highlighted.as_ref() != Some(&highlighted);
-        if changed {
-            let reveal = |panel| !highlighted.is_empty() && origin != Some(panel);
-            self.project.cut_list.reveal_parts = reveal(Panel::Parts);
-            self.project.cut_list.reveal_table = reveal(Panel::Table);
+        let table_clicked = std::mem::take(&mut self.project.cut_list.table_clicked);
+        if table_clicked || self.project.cut_list.highlighted.is_none() {
+            self.project.cut_list.reveal_part = self.selected.first().copied();
+        }
+        if self.project.cut_list.highlighted.as_ref() != Some(&highlighted) {
+            self.project.cut_list.reveal_table = !highlighted.is_empty() && !table_clicked;
             self.project.cut_list.highlighted = Some(highlighted.clone());
         }
-        let (reveal_parts, reveal_table) =
-            (self.project.cut_list.reveal_parts, self.project.cut_list.reveal_table);
+        let reveal_table = self.project.cut_list.reveal_table;
 
         // The sidebars borrow the app while they draw the sections.
         let mut sidebar = std::mem::take(&mut self.cut_list_sidebar);
@@ -210,52 +206,30 @@ impl BenchUpApp {
             app: self,
             view: view.as_ref().ok().copied(),
             totals: totals.as_ref(),
-            highlighted: &highlighted,
-            reveal_parts,
             selection: &mut selection,
-            pick: None,
             labels: false,
             pdf: false,
         };
         sidebar.show_stage_sidebars(ui, &mut widths, CENTRE_MIN_WIDTH, &mut sections);
-        let Sections { pick, labels, pdf, .. } = sections;
+        let Sections { labels, pdf, .. } = sections;
         self.cut_list_sidebar = sidebar;
         [self.left_inspector_width, self.inspector_width] = widths;
-        let mut picks = vec![pick.map(|pick| (Panel::Parts, pick))];
+        let mut table_pick = None;
 
-        let colors = Palette::for_ui(ui);
-        let background = if ui.visuals().dark_mode { colors.canvas } else { colors.surface };
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(background))
-            .show(ui, |ui| {
-                let area = sidebar::restored_scroll_area(
-                    ui,
-                    TABLE_SCROLL,
-                    egui::ScrollArea::vertical()
-                        .id_salt(TABLE_SCROLL)
-                        .auto_shrink([false, false]),
-                );
-                let output = area.show(ui, |ui| {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 20)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-                        ui.text_heading(tr!("app.main_section.cut_list"));
-                        ui.text_weak(tr!("cutting_view.lead"));
-                        match &view {
-                            Ok(view) => {
-                                let (pick, revealed) =
-                                    cutting_view::show(ui, view, &highlighted, layout.kerf_mm, reveal_table);
-                                picks.push(pick.map(|pick| (Panel::Table, pick)));
-                                self.project.cut_list.reveal_table &= !revealed;
-                            }
-                            Err(message) => {
-                                ui.text_label(message.as_str());
-                            }
-                        }
-                    });
-                });
-                sidebar::remember_scroll(ui.ctx(), TABLE_SCROLL, output.state.clamped_offset());
-            });
+        workshop_controls::report_page(ui, TABLE_SCROLL, tr!("app.main_section.cut_list"), |ui| {
+            ui.text_weak(tr!("cutting_view.lead"));
+            match &view {
+                Ok(view) => {
+                    let (pick, revealed) =
+                        cutting_view::show(ui, view, &self.general_settings.stock, &highlighted, layout.kerf_mm, reveal_table);
+                    table_pick = pick;
+                    self.project.cut_list.reveal_table &= !revealed;
+                }
+                Err(message) => {
+                    ui.text_label(message.as_str());
+                }
+            }
+        });
         self.project.cut_view = cache;
 
         if labels {
@@ -269,9 +243,9 @@ impl BenchUpApp {
             // A new scope choice starts from the current selection.
             self.project.cut_scope = None;
         }
-        if let Some((panel, pick)) = picks.into_iter().flatten().last() {
+        if let Some(pick) = table_pick {
             self.select_cut_parts(pick, &ctx);
-            self.project.cut_list.origin = Some(panel);
+            self.project.cut_list.table_clicked = true;
         }
     }
 
@@ -301,7 +275,7 @@ impl BenchUpApp {
                 .on_hover_text(tr!("projects.edge_trim_hint"))
         });
         inspector_field(ui, "cut_list_strategy", tr!("projects.cut_layout_strategy"), |ui| {
-            egui::ComboBox::from_id_salt("cut_layout_strategy")
+            crate::theme::select_box("cut_layout_strategy")
                 .width(ui.available_width())
                 .selected_text(layout.strategy.label())
                 .show_ui(ui, |ui| {
@@ -335,7 +309,7 @@ impl BenchUpApp {
                 tr!("projects.used_area_cost_hint"),
             ),
         ] {
-            ui.checkbox(value, label).on_hover_text(hint);
+            ui.control_checkbox(value, label).on_hover_text(hint);
         }
         ui.add_space(4.);
         for note in [
@@ -344,39 +318,6 @@ impl BenchUpApp {
         ] {
             ui.text_weak(egui::RichText::new(note).small());
         }
-    }
-
-    /// The parts list. Alone in its area it fills the area; beside other sections it
-    /// keeps a bounded height and scrolls on its own, like the Outliner.
-    fn cut_list_parts(
-        &mut self,
-        ui: &mut egui::Ui,
-        view: Option<&CutView>,
-        highlighted: &BTreeSet<u64>,
-        reveal: bool,
-        fill_pane: bool,
-    ) -> Option<Pick> {
-        let view = view?;
-        let height = if fill_pane {
-            ui.available_height()
-        } else {
-            (ui.clip_rect().bottom() - ui.cursor().min.y).clamp(60., 480.)
-        };
-        let area = sidebar::restored_scroll_area(
-            ui,
-            PARTS_SCROLL,
-            egui::ScrollArea::vertical()
-                .id_salt(PARTS_SCROLL)
-                .max_height(height)
-                .auto_shrink([false, !fill_pane]),
-        );
-        let last = self.project.cut_list.parts;
-        let (pick, shown, in_view) =
-            cutting_view::parts_list(ui, area, view, highlighted, reveal.then_some(last));
-        self.project.cut_list.parts = shown;
-        self.project.cut_list.reveal_parts &= !in_view;
-        sidebar::remember_scroll(ui.ctx(), PARTS_SCROLL, egui::vec2(0., shown.offset));
-        pick
     }
 
     /// Cut list objects that are selected, directly, through an enclosing group, or

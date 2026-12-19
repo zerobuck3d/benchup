@@ -90,7 +90,7 @@ fn label(value: &str) -> String {
         .unwrap_or_else(|| value.to_owned())
 }
 
-fn decimals(value: &str) -> usize {
+pub(super) fn decimals(value: &str) -> usize {
     match code(value) {
         "JPY" | "KRW" | "VND" | "CLP" => 0,
         _ => 2,
@@ -134,7 +134,7 @@ pub(super) fn selector(
     SearchableSelector {
         id_salt: egui::IdSalt::new("settings_material_currency"),
         scroll_key: RESULTS_SCROLL_KEY,
-        selected_label: &label(currency),
+        selected: egui::Atoms::new(label(currency)),
         width: 220.,
         popup_width: 220.,
         hint: tr!("currency.search_code_or_name"),

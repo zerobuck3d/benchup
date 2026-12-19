@@ -13,8 +13,8 @@ fn frame(h: &mut Harness) -> egui::FullOutput {
     h.frame(vec![], egui::Modifiers::NONE)
 }
 
-fn outliner_position(h: &Harness, output: &egui::FullOutput, label: &str) -> Pos2 {
-    // A breadcrumb can have the same name as an Outliner row.
+pub(super) fn outliner_position(h: &Harness, output: &egui::FullOutput, label: &str) -> Pos2 {
+    let header = text_position(output, tr!("design.find_part"));
     output
         .shapes
         .iter()
@@ -22,7 +22,8 @@ fn outliner_position(h: &Harness, output: &egui::FullOutput, label: &str) -> Pos
             egui::Shape::Text(text)
                 if (text.galley.job.text == label
                     || text.galley.job.text.strip_suffix(" · Editing") == Some(label))
-                    && text.pos.x > h.app.viewport.right() =>
+                    && text.pos.x > h.app.viewport.right() && text.pos.y > header.y
+                    && shape.clip_rect.contains(text.pos + text.galley.size() * 0.5) =>
             {
                 Some(text.pos + text.galley.size() * 0.5)
             }
@@ -70,7 +71,7 @@ fn drop_on(h: &mut Harness, source: &str, destination: &str) -> egui::FullOutput
 
 #[test]
 fn outliner_drag_moves_selected_objects_into_and_out_of_a_group_with_undo() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let a = object(&mut h, "First", false, DVec3::ZERO);
     let b = object(&mut h, "Second", true, DVec3::Y * 2.);
     let destination = object(&mut h, "Destination", false, DVec3::Y * 4.);
@@ -105,7 +106,7 @@ fn outliner_drag_moves_selected_objects_into_and_out_of_a_group_with_undo() {
 
 #[test]
 fn outliner_drag_selects_the_dragged_object_without_moving_an_unselected_object() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let a = object(&mut h, "First", false, DVec3::ZERO);
     let b = object(&mut h, "Second", false, DVec3::Y * 2.);
     let destination = object(&mut h, "Destination", false, DVec3::Y * 4.);
@@ -118,7 +119,7 @@ fn outliner_drag_selects_the_dragged_object_without_moving_an_unselected_object(
 
 #[test]
 fn outliner_drag_rejects_locked_targets_and_escape_cancels_the_move() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let source = object(&mut h, "Source", false, DVec3::ZERO);
     let destination = object(&mut h, "Destination", false, DVec3::Y * 4.);
     h.app.doc.model.locked.insert(destination);
@@ -161,7 +162,7 @@ fn has_label(output: &egui::FullOutput, label: &str) -> bool {
 
 #[test]
 fn outliner_drag_hover_expands_only_after_500ms_without_moving_the_pointer() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let source = object(&mut h, "Source", false, DVec3::ZERO);
     let destination = object(&mut h, "Destination", false, DVec3::Y * 2.);
     let child = object(&mut h, "Child", true, DVec3::Y * 4.);
@@ -189,7 +190,7 @@ fn outliner_drag_hover_expands_only_after_500ms_without_moving_the_pointer() {
 
 #[test]
 fn outliner_drag_hover_delay_restarts_when_leaving_or_switching_groups() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     object(&mut h, "Source", false, DVec3::ZERO);
     let destination = object(&mut h, "Destination", false, DVec3::Y * 2.);
     object(&mut h, "Other", false, DVec3::Y * 4.);
@@ -225,7 +226,7 @@ fn outliner_drag_hover_delay_restarts_when_leaving_or_switching_groups() {
 
 #[test]
 fn outliner_drop_before_hover_delay_moves_objects_without_expanding_the_group() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let source = object(&mut h, "Source", false, DVec3::ZERO);
     let destination = object(&mut h, "Destination", false, DVec3::Y * 2.);
     let output = begin_drag(&mut h, "Source");
@@ -239,16 +240,17 @@ fn outliner_drop_before_hover_delay_moves_objects_without_expanding_the_group() 
     // The moved object stays selected, so the viewport's floating selection
     // toolbar shows its name; only the Outliner must keep the group collapsed.
     let output = frame(&mut h);
+    let header = text_position(&output, tr!("design.find_part"));
     assert!(!output.shapes.iter().any(|shape| matches!(
         &shape.shape,
         egui::Shape::Text(text)
-            if text.galley.job.text == "Source" && text.pos.x > h.app.viewport.right()
+            if text.galley.job.text == "Source" && text.pos.x > h.app.viewport.right() && text.pos.y > header.y
     )));
 }
 
 #[test]
 fn outliner_row_edges_reorder_objects_and_shift_selection_uses_the_visible_order() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let a = object(&mut h, "First", false, DVec3::ZERO);
     let b = object(&mut h, "Second", true, DVec3::Y * 2.);
     let c = object(&mut h, "Third", false, DVec3::Y * 4.);
@@ -283,14 +285,15 @@ fn outliner_row_edges_reorder_objects_and_shift_selection_uses_the_visible_order
 
 #[test]
 fn outliner_empty_space_accepts_a_root_drop_without_a_button() {
-    let mut h = Harness::new();
+    let mut h = Harness::with_outliner();
     let child = object(&mut h, "Child", false, DVec3::ZERO);
-    object(&mut h, "Parent", false, DVec3::Y * 2.);
+    let parent = object(&mut h, "Parent", false, DVec3::Y * 2.);
+    let edge = *h.app.doc.model.objects[&parent].entities.first().unwrap();
     drop_on(&mut h, "Child", "Parent");
     let output = begin_drag(&mut h, "Child");
     let parent_pos = outliner_position(&h, &output, "Parent · Editing");
     assert!(!has_label(&output, "Move to Model"));
-    let last = outliner_position(&h, &output, "Geometry (1)");
+    let last = outliner_position(&h, &output, &format!("#{edge}"));
     let target = Pos2::new(parent_pos.x, last.y + 28.);
     h.frame(
         vec![egui::Event::PointerMoved(target)],

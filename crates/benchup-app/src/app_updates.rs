@@ -20,7 +20,7 @@ impl BenchUpApp {
                 ui.add_space(12.);
                 ui.add_enabled_ui(self.updates.available(), |ui| {
                     let mut enabled = self.updates.automatic_updates();
-                    if ui.checkbox(&mut enabled, tr!("app_updates.automatically_check_and_download_updates")).changed() {
+                    if ui.control_checkbox(&mut enabled, tr!("app_updates.automatically_check_and_download_updates")).changed() {
                         self.updates.set_automatic_updates(enabled, ctx);
                     }
                 });

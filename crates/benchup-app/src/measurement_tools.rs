@@ -176,7 +176,6 @@ impl BenchUpApp {
     fn dimension_placement_snap(
         &self, pos: Pos2, center: DVec3, direction: DVec3, span: DVec3,
     ) -> Option<Snap> {
-        if !self.snap_to_measurements || !self.doc.snap_to_geometry { return None; }
         let offset_allowed = |point: DVec3| {
             let delta = point - center;
             let offset = delta - direction * delta.dot(direction);
@@ -189,7 +188,9 @@ impl BenchUpApp {
             matches!(snap.kind, Inference::GuidePoint | Inference::OnGuide)
                 && offset_allowed(snap.point)
         }) { return Some(snap); }
-        if !self.doc.display.dimensions { return None; }
+        if !self.snap_to_measurements || !self.doc.snap_to_geometry || !self.doc.display.dimensions {
+            return None;
+        }
         let size = dv(self.viewport.size());
         let cursor = dv(pos - self.viewport.min);
         let view = self.doc.camera.view(size);

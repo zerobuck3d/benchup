@@ -208,7 +208,20 @@ fn components(mesh: &Indexed) -> Result<Vec<Vec<usize>>, &'static str> {
     }
     Ok(result)
 }
-fn inside(point: DVec3, surfaces: &[Polygon]) -> bool {
+/// Connected material shells from an imported solid. Negative shells bound
+/// enclosed voids, not loose pieces of wood.
+pub(crate) fn material_shells(surfaces: &[Polygon], frame: Frame) -> Result<Vec<Vec<Polygon>>, &'static str> {
+    let mesh = indexed(surfaces, [], frame.epsilon)?;
+    let surfaces = polygons(&mesh, frame.epsilon)?;
+    let mut shells = components(&mesh)?.into_iter().map(|indices| {
+        let shell: Vec<_> = indices.into_iter().map(|i| surfaces[i].clone()).collect();
+        (csg::volume(&shell), shell)
+    }).filter(|(volume, _)| *volume > 1e-15).collect::<Vec<_>>();
+    shells.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Ok(shells.into_iter().map(|(_, shell)| shell).collect())
+}
+
+pub(crate) fn inside(point: DVec3, surfaces: &[Polygon]) -> bool {
     let mut angle = 0.;
     for p in surfaces {
         for i in 1..p.vertices.len() - 1 {

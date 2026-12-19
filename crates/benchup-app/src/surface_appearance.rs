@@ -61,6 +61,8 @@ pub(crate) struct Catalog {
     legacy_wood: BTreeMap<StockMaterial, Wood>,
     products: BTreeMap<MaterialId, Layer>,
     defaults: Recipe,
+    stock_tints: Option<Arc<BTreeMap<u64, [u8; 3]>>>,
+    texture_painted_stock: bool,
 }
 
 impl Catalog {
@@ -100,6 +102,8 @@ impl Catalog {
                 })
                 .collect(),
             defaults: Recipe::from_settings(defaults),
+            stock_tints: None,
+            texture_painted_stock: false,
         }
     }
 
@@ -107,8 +111,30 @@ impl Catalog {
         ctx: &egui::Context,
         stock: &stock_settings::Settings,
         defaults: &Settings,
+        source: Option<(u64, &Model)>,
+        stage: super::MainSection,
     ) -> Arc<Self> {
-        let candidate = Self::new(stock, defaults);
+        // Legacy projects paint every face of a board. Read only uniform tints
+        // from uncut stock, before CSG can create faces or copy a tool's color.
+        let stock_tints = source.map(|(revision, model)| {
+            type Tints = (u64, Arc<BTreeMap<u64, [u8; 3]>>);
+            let id = egui::Id::unique("viewport stock colors");
+            if let Some((_, tints)) = ctx.data(|d| d.get_temp::<Tints>(id)).filter(|t| t.0 == revision) {
+                return tints;
+            }
+            let tints = Arc::new(model.objects.iter().filter_map(|(&id, board)| {
+                let mut faces = board.entities.iter().filter(|f| model.faces.contains_key(f));
+                let tint = *model.face_colors.get(faces.next()?)?;
+                faces.all(|f| model.face_colors.get(f) == Some(&tint)).then_some((id, tint))
+            }).collect::<BTreeMap<_,_>>());
+            ctx.data_mut(|d| d.insert_temp(id, (revision, tints.clone())));
+            tints
+        });
+        let candidate = Self {
+            stock_tints,
+            texture_painted_stock: stage == super::MainSection::Joinery,
+            ..Self::new(stock, defaults)
+        };
         ctx.data_mut(|data| {
             let key = egui::Id::unique("viewport surface appearance catalog");
             if let Some(current) = data.get_temp::<Arc<Self>>(key)
@@ -372,13 +398,46 @@ impl<'a> Materials<'a> {
         }
     }
 
+    // The evaluated solid stores the router marker as face paint. Outside
+    // Shaping, expose the board's uniform paint or its normal stock material.
+    fn paint(&self, face: u64) -> Option<[u8; 3]> {
+        if !self.model.routing_appearance.faces.contains(&face) {
+            return self.model.face_colors.get(&face).copied();
+        }
+        let owner = self.entities.parent(face)?;
+        self.catalog?.stock_tints.as_ref()?.get(&owner).copied()
+    }
+
+    pub fn appearance(
+        &mut self, face: u64, display: &benchup_core::DisplaySettings,
+        highlight_routes: bool, show_finish: bool,
+    ) -> (Option<FaceMaterial>, Option<[u8; 3]>) {
+        if highlight_routes && self.model.routing_appearance.faces.contains(&face) {
+            return (None, Some(benchup_core::router::CUT_COLOR));
+        }
+        let finish = show_finish.then(|| self.for_face(face)).flatten();
+        let color = finish.map(|s| s.color).or_else(|| {
+            if display.color_by_tag {
+                self.entities.get(face).tag_color
+            } else if display.face_style == benchup_core::FaceStyle::Materials {
+                self.paint(face)
+            } else {
+                None
+            }
+        });
+        (finish, color)
+    }
+
     pub fn for_face(&mut self, face: u64) -> Option<FaceMaterial> {
         let catalog = self.catalog?;
         let owner = self.entities.parent(face)?;
+        let tint = catalog.stock_tints.as_ref().filter(|_| catalog.texture_painted_stock)
+            .and_then(|colors| colors.get(&owner));
+        if tint.is_none() && self.paint(face).is_some() { return None; }
         *self.objects.entry(owner).or_insert_with(|| {
             let object = self.model.objects.get(&owner)?;
             let mut stock_owner = object;
-            let wood = loop {
+            let mut wood = loop {
                 if let Some(id) = stock_owner.stock_material_id {
                     break catalog.wood.get(&id).copied().unwrap_or_default();
                 }
@@ -390,6 +449,7 @@ impl<'a> Materials<'a> {
                     .objects
                     .get(&self.entities.parent(stock_owner.id)?)?;
             };
+            if let Some(&color) = tint { wood.color = color; }
             let recipe = object
                 .surface_treatment_override()
                 .map(Recipe::from_settings);

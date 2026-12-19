@@ -19,8 +19,9 @@ pub(super) fn fits_bounds(geometry: JoineryOverlap, bounds: [(DVec3, DVec3); 2],
     if settings.pocket_thickness + 2. * allowance >= hi[v] - lo[v] - EPS {
         return false;
     }
-    if matches!(settings.kind, JointKind::Biscuit | JointKind::Domino) {
-        if (settings.pocket_width + 2. * allowance) * settings.pocket_count as f64
+    if matches!(settings.kind, JointKind::Biscuit | JointKind::Domino | JointKind::Dowel) {
+        let width = if settings.kind == JointKind::Dowel { settings.pocket_thickness } else { settings.pocket_width };
+        if (width + 2. * allowance) * settings.pocket_count as f64
             >= hi[u] - lo[u] - EPS
         {
             return false;
@@ -38,6 +39,17 @@ pub(super) fn fits_bounds(geometry: JoineryOverlap, bounds: [(DVec3, DVec3); 2],
     let forward = joint_direction(bounds[0], bounds[1], lo, hi, d).unwrap_or(
         bounds[0].0[d] + bounds[0].1[d] <= bounds[1].0[d] + bounds[1].1[d],
     );
+    if settings.kind == JointKind::PocketScrew {
+        let angle = 15_f64.to_radians();
+        let diameter = settings.pocket_thickness;
+        if diameter*2.2*settings.pocket_count as f64 >= hi[u]-lo[u] ||
+            center[v] - settings.pocket_depth * angle.sin() - diameter*0.5 - allowance <= bounds[1].0[v] {
+            return false;
+        }
+        let run = (bounds[0].1[v]-center[v])/angle.tan();
+        let available = if forward {center[d]-bounds[0].0[d]} else {bounds[0].1[d]-center[d]};
+        if run + diameter >= available { return false; }
+    }
     bounds.iter().enumerate().all(|(i, bounds)| {
         if settings.kind == JointKind::Groove && i == 0 {
             return true;
@@ -53,7 +65,7 @@ pub(super) fn fits_bounds(geometry: JoineryOverlap, bounds: [(DVec3, DVec3); 2],
 
 /// Extrude a convex ring along a stock axis, orienting every face outward in
 /// world coordinates (also handles axis permutations and rotated boards).
-fn extrusion(
+pub(super) fn extrusion(
     ring: &[DVec3],
     axis: usize,
     low: f64,
@@ -77,10 +89,15 @@ fn extrusion(
     };
     let bottom = layer(low);
     let top = layer(high);
-    let center = bottom.iter().chain(&top).copied().sum::<DVec3>() / (2 * ring.len()) as f64;
+    capped_layers(bottom,top,frame)
+}
+
+fn capped_layers(bottom: Vec<DVec3>, top: Vec<DVec3>, frame: Frame) -> Result<Vec<Polygon>, &'static str> {
+    let n = bottom.len();
+    let center = bottom.iter().chain(&top).copied().sum::<DVec3>() / (2 * n) as f64;
     let mut faces = vec![bottom.clone(), top.clone()];
-    for i in 0..ring.len() {
-        let j = (i + 1) % ring.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
         faces.push(vec![bottom[i], bottom[j], top[j], top[i]]);
     }
     faces
@@ -95,6 +112,42 @@ fn extrusion(
             Ok(face)
         })
         .collect()
+}
+
+/// A 15° stepped drill enters the broad face of the first board. Its pilot
+/// crosses the seam while the screw-head seat stays in the first board.
+fn screw_tools(stock: &JointStock, s: &JointSettings, first: bool, forward: bool) -> Result<Vec<Vec<Polygon>>, &'static str> {
+    let (lo,hi) = stock.geometry.bounds;
+    let (d,u) = (s.depth_axis,s.width_axis);
+    let v = 3-d-u;
+    let angle = 15_f64.to_radians();
+    let mut axis = DVec3::ZERO;
+    axis[d] = if forward { angle.cos() } else { -angle.cos() };
+    axis[v] = -angle.sin();
+    let lateral = DVec3::AXES[u];
+    let normal = axis.cross(lateral);
+    let radius = s.pocket_thickness * 0.5;
+    let counter = radius * 2.2;
+    let mut tools = Vec::new();
+    for i in 0..s.pocket_count {
+        let mut seam = (lo+hi)*0.5;
+        seam[u] = lo[u]+(hi[u]-lo[u])*(i as f64+0.5)/s.pocket_count as f64;
+        let entry = (stock.bounds[0].1[v]-seam[v]+counter) / angle.sin();
+        let cylinder = |start: f64,end: f64,r: f64| {
+            let ring = |dist: f64| (0..20).map(|n| {
+                let theta = std::f64::consts::TAU*n as f64/20.;
+                let point = seam + axis*dist + (lateral*theta.cos()+normal*theta.sin())*r;
+                stock.frame.local(stock.geometry.frame.world(point))
+            }).collect();
+            capped_layers(ring(start),ring(end),stock.frame)
+        };
+        // Separate the cutters at the seat so each removes material exactly once.
+        let seat = -s.pocket_thickness*1.5;
+        if first { tools.push(cylinder(-entry,seat,counter)?); }
+        tools.push(cylinder(if first {seat} else {-radius},s.pocket_depth,
+            radius + if first {0.} else {s.clearance})?);
+    }
+    Ok(tools)
 }
 
 fn pocket(
@@ -138,9 +191,9 @@ fn pocket(
                 stock.frame,
             )
         }
-        JointKind::Domino => {
+        JointKind::Domino | JointKind::Dowel => {
             // Rounded-end mortise: semicircular ends in the width/thickness plane.
-            let straight = half_width - half_thickness;
+            let straight = if settings.kind == JointKind::Dowel { 0. } else { half_width - half_thickness };
             for side in [-1., 1.] {
                 for i in 0..=8 {
                     let theta = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * i as f64 / 8.;
@@ -290,10 +343,10 @@ pub(super) fn cut(
         stock.bounds[0].0[d] + stock.bounds[0].1[d] <= stock.bounds[1].0[d] + stock.bounds[1].1[d],
     );
     for (i, solid) in solids.iter_mut().enumerate() {
-        let rounded = matches!(settings.kind, JointKind::Biscuit | JointKind::Domino);
+        let rounded = matches!(settings.kind, JointKind::Biscuit | JointKind::Domino | JointKind::Dowel);
         let count = if rounded { settings.pocket_count } else { 1 };
-        let tools = (0..count).map(|index| pocket(stock, settings, index,
-            if i == 1 { settings.clearance } else { 0. })).collect::<Result<Vec<_>, _>>()?;
+        let tools = if settings.kind == JointKind::PocketScrew { screw_tools(stock, settings, i == 0, forward)? } else { (0..count).map(|index| pocket(stock, settings, index,
+            if i == 1 { settings.clearance } else { 0. })).collect::<Result<Vec<_>, _>>()? };
         if rounded && let Some(result) = cut_box(stock, settings, solid, i, &tools, (i == 0) == forward) {
             *solid = result;
             continue;

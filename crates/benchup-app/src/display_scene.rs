@@ -19,6 +19,10 @@ pub(super) fn effective_display(display: &DisplaySettings, model: &Model, dark: 
         effective.shadows = false;
         effective.section_fill = false;
     }
+    // Legacy Shape projects use the same material appearance as new projects.
+    if effective.face_style == benchup_core::FaceStyle::Shaded {
+        effective.face_style = benchup_core::FaceStyle::Materials;
+    }
     effective
 }
 
@@ -89,9 +93,7 @@ pub(super) fn profile_edges(
     let eye = camera.eye();
     let parallel =
         (camera.projection == benchup_core::Projection::Parallel).then_some(eye - camera.target);
-    model
-        .edges
-        .values()
+    renderer::stroke_edges(model)
         .filter(|edge| {
             // Topology is independent of camera, visibility and materials. Keep it
             // with the triangulation cache, and only classify visible neighbors.
@@ -264,6 +266,17 @@ pub(super) fn paint_sections(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_and_legacy_shape_views_show_materials() {
+        use benchup_core::{DisplaySettings, FaceStyle, Model};
+        assert_eq!(DisplaySettings::default().face_style, FaceStyle::Materials);
+        let display = DisplaySettings { face_style: FaceStyle::Shaded, ..Default::default() };
+        for dark in [false, true] {
+            assert_eq!(super::effective_display(&display, &Model::default(), dark).face_style,
+                FaceStyle::Materials);
+        }
+        assert_eq!(display.face_style, FaceStyle::Shaded);
+    }
     use super::*;
 
     fn box_model() -> Model {

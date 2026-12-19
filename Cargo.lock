@@ -425,6 +425,7 @@ dependencies = [
  "bytemuck",
  "directories",
  "eframe",
+ "egui",
  "flate2",
  "glam",
  "hidapi",

@@ -57,7 +57,7 @@ fn frame(ctx: &egui::Context, app: &mut BenchUpApp, time: f64) -> Rect {
             _ => {}
         }
     }
-    let selected = Color32::from_rgb(61, 42, 36);
+    let selected = ControlPalette::new(ctx.global_style().visuals.dark_mode).subtle;
     let mut backgrounds = Vec::new();
     for shape in output.shapes {
         find(&shape.shape, selected, &mut backgrounds);
@@ -70,6 +70,7 @@ fn frame(ctx: &egui::Context, app: &mut BenchUpApp, time: f64) -> Rect {
 fn selection_slides_and_settles_without_delaying_tool_activation() {
     let ctx = egui::Context::default();
     apply(&ctx);
+    ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(ctx.theme(), |s| s.animation_time = 0.14);
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
     draw(&ctx, &mut app, 0.);
@@ -98,6 +99,7 @@ fn selection_slides_and_settles_without_delaying_tool_activation() {
 fn zero_duration_selection_snaps_and_nested_tools_share_their_slot() {
     let ctx = egui::Context::default();
     apply(&ctx);
+    ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(ctx.theme(), |s| s.animation_time = 0.);
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
     draw(&ctx, &mut app, 0.);
@@ -128,6 +130,7 @@ fn image_appears_after_text_and_shares_its_toolbar_slot() {
     assert!(!Tool::Image.is_measuring());
     let ctx = egui::Context::default();
     apply(&ctx);
+    ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(ctx.theme(), |s| s.animation_time = 0.);
     let mut app = BenchUpApp::with_document(Document::default(), None, true);
     app.set_tool(Tool::Rectangle);

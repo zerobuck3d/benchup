@@ -228,7 +228,7 @@ impl Preferences {
                 .map(|p| format!("{} ({}:{})", p.display_name(), p.output, p.model))
                 .unwrap_or_default(),
         };
-        egui::ComboBox::from_id_salt("stl_export_scale_choice")
+        crate::theme::select_box("stl_export_scale_choice")
             .width(ui.available_width())
             .selected_text(label)
             .show_ui(ui, |ui| {

@@ -1,5 +1,6 @@
 use benchup_core::tr;
 use super::*;
+use crate::cutting_plan::CutReport;
 use crate::project_files::{self, Outcome};
 use std::{path::PathBuf, sync::mpsc::TryRecvError};
 
@@ -45,9 +46,13 @@ pub(super) enum Operation {
     CutReport(CutReport),
     Screenshot,
     EstimatePdf,
+    DrawingsPdf,
+    WorkshopPlanPdf,
 }
 
 pub(super) struct Project {
+    pub start_open: bool,
+    pub start_units_chosen: bool,
     pub path: Option<PathBuf>,
     pub recent: Vec<RecentProject>,
     pub import_format: String,
@@ -74,6 +79,7 @@ pub(super) struct Project {
     pub cutting_plan_selection_preference: Option<bool>,
     pub cutting_plan_layout: crate::cutting_layout::Settings,
     pub cutting_plan_used_area_cost: bool,
+    pub plan_cache: plan_stage::Cache,
     pub cut_view: super::cutting_view::Cache,
     /// The selection the cut list covered before a click in it changed the selection.
     /// It is kept only while the Cut list stage is open.
@@ -83,6 +89,8 @@ pub(super) struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            start_open: false,
+            start_units_chosen: false,
             path: None,
             recent: Vec::new(),
             import_format: "skp".into(),
@@ -104,6 +112,7 @@ impl Default for Project {
             cutting_plan_selection_preference: None,
             cutting_plan_layout: crate::cutting_layout::Settings::default(),
             cutting_plan_used_area_cost: false,
+            plan_cache: Default::default(),
             cut_view: Default::default(),
             cut_scope: None,
             cut_list: Default::default(),
@@ -113,7 +122,15 @@ impl Default for Project {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct RecentProject {
-    name: String,
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) preview: Option<project_files::Thumbnail>,
+    #[serde(default)]
+    pub(super) last_used: Option<u64>,
+    #[serde(default)]
+    pub(super) size_mm: Option<[u64; 3]>,
+    #[serde(default)]
+    pub(super) parts: Option<usize>,
     path: Option<PathBuf>,
     server: Option<(String, String)>,
     browser_file: Option<String>,
@@ -130,7 +147,7 @@ impl RecentProject {
         other.path.is_none() && other.browser_file.is_none() && self.server == other.server
     }
     #[cfg(not(target_arch = "wasm32"))]
-    fn description(&self) -> String {
+    pub(super) fn description(&self) -> String {
         let location = if let Some(path) = &self.path { path.display().to_string() }
         else if let Some(file) = &self.browser_file { tr!("projects.browser_file_browser_hides_the_full_path_reselect", file = file) }
         else { String::new() };
@@ -153,6 +170,10 @@ impl Project {
 
 impl BenchUpApp {
     pub(super) fn remember_recent_project(&mut self, browser_file: Option<(String, String)>) {
+        self.remember_recent_preview(browser_file,None);
+    }
+
+    fn remember_recent_preview(&mut self, browser_file: Option<(String, String)>, preview: Option<project_files::Thumbnail>) {
         let path = self.project.path.clone().map(|path| {
             #[cfg(not(target_arch = "wasm32"))]
             { std::fs::canonicalize(&path).unwrap_or(path) }
@@ -163,7 +184,10 @@ impl BenchUpApp {
             (link.server.trim_end_matches('/').to_owned(), link.id.clone()));
         if path.is_none() && server.is_none() && browser_file.is_none() { return; }
         let (browser_file, browser_identity) = browser_file.map_or((None, None), |(name, identity)| (Some(name), Some(identity)));
-        let entry = RecentProject { name: self.doc.name.clone(), path, server, browser_file, browser_identity };
+        let size_mm = self.doc.model.bounds().map(|(lo, hi)| (hi - lo).to_array().map(|v| (v * 1000.).round() as u64));
+        let entry = RecentProject {
+            preview, last_used: Some(sharing::now_timestamp()), size_mm,
+            parts: Some(self.doc.model.objects.len()), name: self.doc.name.clone(), path, server, browser_file, browser_identity };
         self.project.recent.retain(|old| !entry.same_identity(old));
         self.project.recent.insert(0, entry);
         self.project.recent.truncate(10);
@@ -221,6 +245,12 @@ impl BenchUpApp {
         path: Option<PathBuf>,
         ctx: &egui::Context,
     ) {
+        if let Some(section) = self.deferred_section.take() {
+            self.main_section = section;
+        } else if self.project.start_open {
+            self.main_section = MainSection::Design;
+        }
+        self.project.start_open = false;
         self.reset_image_project();
         self.router_editor = Default::default();
         self.fasteners.open=false;
@@ -233,22 +263,39 @@ impl BenchUpApp {
             }
         }
         doc.display.group_emphasis = self.doc.display.group_emphasis;
-        doc.display.grain_direction = self.doc.display.grain_direction;
+        doc.display.grain_direction = self.design_view_defaults()
+            .map_or(self.doc.display.grain_direction, |view| view.grain_direction);
         doc.display.router_preview = self.doc.display.router_preview;
         doc.display.environment_horizon = self.doc.display.environment_horizon;
+        doc.display.ground_shadow = self.doc.display.ground_shadow;
         doc.display.tool_tooltips = self.doc.display.tool_tooltips;
         // Snapping targets are app preferences, including when an older project
         // carries the former geometry master switch in its document.
-        doc.snap_to_geometry =
-            self.snap_to_edge || self.snap_to_face || self.snap_to_face_center;
+        doc.snap_to_geometry = self.snap_to_edge
+            || self.snap_to_face
+            || self.snap_to_face_center
+            || self.snap_to_measurements;
+        if let Some((_, paint_target)) = self.tool_before_materials.take() {
+            self.paint_target = paint_target;
+        }
+        let joinery_orbit = self.joinery.orbit;
         self.set_tool(Tool::Select);
         egui::DragAndDrop::clear_payload(ctx);
         storage::invalidate_selection_source();
+        self.drawings.reset_document();
         self.doc = doc;
         self.doc_epoch += 1;
         self.view_transition = None;
         self.touch_zoom = Default::default();
         self.selected = Self::restore_document_selection(&mut self.doc);
+        self.restore_initial_section_selection();
+        self.project.cut_scope = None;
+        self.project.cut_list = Default::default();
+        self.joinery_dialog = Default::default();
+        if self.main_section == MainSection::Joinery {
+            self.joinery.orbit = joinery_orbit;
+            self.resume_joinery_view(ctx);
+        }
         self.outliner_anchor = None;
         self.hover = None;
         self.context_position = None;
@@ -301,7 +348,10 @@ impl BenchUpApp {
                 self.project.operation = Operation::Open;
                 self.project.pending = Some(project_files::open_path(ctx, path));
             }
-            Action::New => self.new_model(ctx),
+            Action::New => {
+                self.new_model(ctx);
+                self.project.start_open = true;
+            }
             Action::Open => {
                 self.project.operation = Operation::Open;
                 self.project.pending = Some(project_files::open(ctx));
@@ -310,14 +360,9 @@ impl BenchUpApp {
             Action::Recent(index) => {
                 let Some(entry) = self.project.recent.get(index).cloned() else { return; };
                 if let Some(path) = entry.path {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        self.project.operation = Operation::Open;
-                        self.project.pending = Some(project_files::open_path(ctx, path));
-                        return;
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    let _ = path;
+                    self.project.operation = Operation::Open;
+                    self.project.pending = Some(project_files::open_path(ctx, path));
+                    return;
                 }
                 if entry.browser_file.is_some() {
                     self.say(ctx, &tr!("projects.reselect_to_reopen_this_browser_file", entry.name));
@@ -407,12 +452,13 @@ impl BenchUpApp {
         !self.cut_scope().is_empty() && self.project.cutting_plan_selection_preference.unwrap_or(true)
     }
 
+    #[allow(dead_code, reason = "Retained after removing its Tools menu entry")]
     pub(super) fn prepare_cut_report(&mut self, report: CutReport) {
         if self.project.blocked() {
             return;
         }
         match report {
-            CutReport::CuttingPlan => self.main_section = MainSection::CutList,
+            CutReport::CuttingPlan => { self.switch_section_selection(MainSection::CutList, false); }
             CutReport::WorkshopLabels => {
                 self.project.workshop_labels_selection = Some(self.cut_report_selection());
             }
@@ -432,10 +478,13 @@ impl BenchUpApp {
             Err(error) => { self.project.error = Some(error); return; }
         };
         self.project.operation = match kind {
-            pdf_export::Kind::Estimates => Operation::EstimatePdf,
+            pdf_export::Kind::WorkshopPlan(_) => Operation::WorkshopPlanPdf,
+            pdf_export::Kind::Estimates | pdf_export::Kind::Quote(_) => Operation::EstimatePdf,
             pdf_export::Kind::CutReport(report, _) => Operation::CutReport(report),
         };
         let request = match kind {
+            pdf_export::Kind::WorkshopPlan(sections) => pdf_export::Request::WorkshopPlan { name: self.doc.name.clone(), language: self.general_settings.language.clone(), sections },
+            pdf_export::Kind::Quote(sheet) => pdf_export::Request::Quote {language:self.general_settings.language.clone(), sheet},
             pdf_export::Kind::Estimates => pdf_export::Request::Estimates(self.estimate_pdf_input(ctx)),
             pdf_export::Kind::CutReport(report, selection) => {
                 let selected = if selection { self.cut_scope().clone() } else { BTreeSet::new() };
@@ -466,7 +515,7 @@ impl BenchUpApp {
             return;
         }
         self.sync_stock_materials(ctx);
-        self.sync_selection();
+        self.sync_section_state();
         if let Some(link) = &mut self.doc.shared_project {
             link.file_updated_at = sharing::now_timestamp();
         }
@@ -617,21 +666,24 @@ impl BenchUpApp {
         let snapshot = self.project.snapshot.take();
         let (result, browser_file) = match result {
             #[cfg(target_arch = "wasm32")]
-            Ok(Outcome::BrowserOpened(doc, name, identity)) => (Ok(Outcome::Opened(doc, None)), Some((name, identity))),
+            Ok(Outcome::BrowserOpened(doc, name, identity, preview)) => (Ok(Outcome::Opened(doc, None, preview)), Some((name, identity))),
             other => (other, None),
         };
         match result {
-            Ok(Outcome::Opened(mut doc, path)) => {
+            Ok(Outcome::Opened(mut doc, path, preview)) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let reloading = matches!(operation, Operation::Reload);
                 #[cfg(target_arch = "wasm32")]
                 let reloading = false;
                 if reloading {
+                    self.sync_section_state();
                     doc.camera = self.doc.camera.clone();
+                    doc.orbit_focus = self.doc.orbit_focus;
+                    doc.section_selections.clone_from(&self.doc.section_selections);
                 }
                 self.replace_project(*doc, path, ctx);
                 if !reloading {
-                    self.remember_recent_project(browser_file);
+                    self.remember_recent_preview(browser_file, preview);
                 }
                 self.say(
                     ctx,
@@ -642,7 +694,7 @@ impl BenchUpApp {
                     },
                 );
             }
-            Ok(Outcome::Saved(path)) => {
+            Ok(Outcome::Saved(path, preview)) => {
                 let downloaded = cfg!(target_arch = "wasm32") && path.is_none();
                 let modified = serde_json::to_string(&self.doc).ok() != snapshot;
                 if let Some(path) = &path {
@@ -653,6 +705,11 @@ impl BenchUpApp {
                 }
                 self.project.path = path;
                 self.remember_project_file();
+                let browser_file = downloaded.then(|| {
+                    let name = project_files::file_name(&self.doc.name);
+                    (name.clone(), name)
+                });
+                self.remember_recent_preview(browser_file, preview);
                 self.project.modified = modified;
                 self.say(
                     ctx,
@@ -669,6 +726,11 @@ impl BenchUpApp {
                 }
             }
             Ok(Outcome::Imported { model, selected, recovered }) => {
+                if self.project.start_open {
+                    self.main_section = MainSection::Design;
+                    self.doc.display.units = self.general_settings.default_units;
+                    self.project.start_open = false;
+                }
                 let before = std::mem::replace(&mut self.doc.model, *model);
                 self.set_tool(Tool::Select);
                 self.selected = selected;
@@ -703,6 +765,8 @@ impl BenchUpApp {
                     (Operation::CutReport(CutReport::WorkshopLabels), false) => {
                         tr!("projects.workshop_labels_pdf_saved_and_opened")
                     }
+                    (Operation::DrawingsPdf, _) => tr!("drawings.exported"),
+                    (Operation::WorkshopPlanPdf, _) => tr!("plan.exported"),
                     (Operation::EstimatePdf, true) => tr!("projects.estimates_pdf_opened"),
                     (Operation::EstimatePdf, false) => tr!("projects.estimates_pdf_saved"),
                     (Operation::Screenshot, true) => tr!("projects.screenshot_download_started"),
@@ -792,8 +856,13 @@ impl BenchUpApp {
                                 Operation::CutReport(CutReport::CuttingPlan) => tr!("projects.preparing_cutting_plan_pdf"),
                                 Operation::CutReport(CutReport::WorkshopLabels) => tr!("projects.preparing_workshop_labels_pdf"),
                                 Operation::Screenshot => tr!("projects.exporting_screenshot"),
+                                Operation::DrawingsPdf => tr!("project_files.preparing_pdf"),
+                                Operation::WorkshopPlanPdf => tr!("plan.print"),
                                 Operation::EstimatePdf => tr!("projects.preparing_estimates_pdf"),
                             });
+                            if let Some((page,total)) = self.drawings.export_progress() {
+                                ui.text_weak(format!("{page} / {total}"));
+                            }
                         });
                     });
                     modal.footer(|ui| {

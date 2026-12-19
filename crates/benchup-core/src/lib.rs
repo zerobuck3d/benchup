@@ -13,6 +13,7 @@ pub mod camera;
 mod csg;
 pub mod display;
 pub mod document;
+mod drawing_parts;
 pub mod edit_context;
 pub mod faces;
 mod history;
@@ -33,7 +34,7 @@ pub use annotations::TextAnnotation;
 pub use guides::ConstructionGuide;
 pub use camera::{Camera, CameraView, Projection, Ray, StandardView};
 pub use display::{DisplaySettings, FaceStyle};
-pub use document::{Document, DocumentCheckpoint, Edge, Face, History, Model, Vertex};
+pub use document::{DrawingSheet, DrawingSet, Document, DocumentCheckpoint, Edge, Face, History, Model, Vertex};
 pub use edit_context::InstanceTransform;
 pub use glam::{DVec2, DVec3};
 pub use inference::{
@@ -137,20 +138,25 @@ impl Tool {
         Self::Text,
         Self::Image,
     ];
-    /// Tools offered by the Line flyout. Sketch has a standalone toolbar slot.
-    pub const DRAWING: [Self; 6] = [
+    /// Tools offered by the Sketch flyout.
+    pub const DRAWING: [Self; 7] = [
         Self::Line,
         Self::Rectangle,
         Self::Circle,
         Self::Polygon,
         Self::Arc,
         Self::Freehand,
+        Self::Sketch,
     ];
+    pub const DRAWING_GROUPS: [&'static [Self]; 2] = {
+        let (shapes, stock) = Self::DRAWING.split_at(Self::DRAWING.len() - 1);
+        [shapes, stock]
+    };
     pub fn is_rectangle(self) -> bool {
         matches!(self, Self::Rectangle | Self::Image | Self::Sketch)
     }
     pub fn is_drawing(self) -> bool {
-        matches!(self, Self::Image | Self::Sketch) || Self::DRAWING.contains(&self)
+        self == Self::Image || Self::DRAWING.contains(&self)
     }
     pub const ADVANCED: [Self; 2] = [Self::Scale, Self::Offset];
     pub const ADVANCED_GROUPS: [&'static [Self]; 3] =
@@ -192,9 +198,8 @@ impl Tool {
         Self::Router,
         Self::Sketch,
     ];
-    pub const RAIL: [Self; 9] = [
+    pub const RAIL: [Self; 8] = [
         Self::Select,
-        Self::Sketch,
         Self::Line,
         Self::Orbit,
         Self::PushPull,
@@ -208,7 +213,7 @@ impl Tool {
             Self::Select => tr!("tools.select"),
             Self::Line => tr!("tools.line"),
             Self::Rectangle => tr!("tools.rectangle"),
-            Self::Sketch => tr!("sketch.tool"),
+            Self::Sketch => tr!("stock_settings.stock"),
             Self::Image => tr!("image_tools.image"),
             Self::Circle => tr!("tools.circle"),
             Self::Polygon => tr!("tools.polygon"),
@@ -326,7 +331,7 @@ impl Tool {
             Self::GrainDirection => tr!("tools.place_the_grain_anchor"),
             Self::WoodGlue => tr!("wood_glue.instructions"),
             Self::Router => tr!("router.click_edges"),
-            Self::Walk => "Click a floor face to start walking at eye level. Escape exits Walk.",
+            Self::Walk => tr!("walk.walk_through_the_model_click_a_floor_face_to_place_yourself_at_eye_level"),
         }
     }
 }

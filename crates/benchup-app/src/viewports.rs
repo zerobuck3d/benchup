@@ -4,44 +4,27 @@ use benchup_core::tr;
 use std::collections::BTreeMap;
 
 #[path = "quick_views.rs"]
-mod quick_views;
+pub(super) mod quick_views;
 pub(super) use quick_views::ViewTransition;
 
-/// Tool options share Orbit's fixed top-right overlay in the viewport.
-fn viewport_tool_controls(
-    ctx: &egui::Context,
-    rect: Rect,
-    id: egui::Id,
-    contents: impl FnOnce(&mut egui::Ui, f32),
-) {
-    egui::Area::new(id)
-        .order(egui::Order::Foreground)
-        .pivot(Align2::RIGHT_TOP)
-        .fixed_pos(rect.right_top() + egui::vec2(-8., 8.))
-        .movable(false)
-        .show(ctx, |ui| {
-            egui::Frame::NONE.show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let control_height = ui.spacing().interact_size.y.max(
-                        ui.text_style_height(&egui::TextStyle::Button).max(18.)
-                            + 2. * ui.spacing().button_padding.y,
-                    );
-                    ui.spacing_mut().interact_size.y = control_height;
-                    let colors = Palette::for_ui(ui);
-                    let widgets = &mut ui.style_mut().visuals.widgets;
-                    for (visuals, opacity) in [
-                        (&mut widgets.inactive, 0.75),
-                        (&mut widgets.hovered, 0.80),
-                        (&mut widgets.active, 0.80),
-                    ] {
-                        let fill = colors.paper.gamma_multiply(opacity);
-                        visuals.bg_fill = fill;
-                        visuals.weak_bg_fill = fill;
-                    }
-                    contents(ui, control_height);
-                });
-            });
-        });
+const AXIS_LOCK_WIDTH: f32 = 440.;
+const AXIS_LOCK_INSET: f32 = 8.;
+const AXIS_LOCK_GAP: f32 = 6.;
+const AXIS_LOCK_BUTTON_HEIGHT: f32 = 36.;
+
+pub(super) fn axis_lock_layer_id() -> egui::LayerId {
+    egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("viewport_axis_locks"),
+    )
+}
+
+pub(super) fn axis_name(axis: Axis) -> &'static str {
+    match axis {
+        Axis::X => tr!("settings.x_axis"),
+        Axis::Y => tr!("settings.y_axis"),
+        Axis::Z => tr!("settings.z_axis"),
+    }
 }
 
 #[derive(Default)]
@@ -242,35 +225,57 @@ impl BenchUpApp {
         if rect.width() <= 1. || rect.height() <= 1. {
             return;
         }
-        let rail = self.tool_rail(ui, rect);
-        let view_bar = self.quick_view_bar(ui, rect);
-        self.viewport_navigation_options(&ctx, rect, view_bar);
+        let views = self.quick_view_bar(ui, rect);
+        let (views, rail) = if self.main_section == MainSection::Joinery {
+            let overlays = self.stage_view_controls(ui, rect, views);
+            self.update_joint_separation(&ctx);
+            overlays
+        } else {
+            self.sync_material_tools();
+            (views, self.tool_rail(ui, rect))
+        };
+        let view_bar = self.viewport_options_bar(ui, rect, views)
+            .map_or(views, |bar| views.union(bar));
+        if self.main_section == MainSection::Shaping {
+            // On narrow panes the orbit and surface controls wrap below the views.
+            self.shaping_section_card(ui, rect, view_bar);
+        }
+        let axis_lock_bar = self.axis_lock_bar(ui, rect, rail, view_bar);
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
-        if self.view_transition.is_some()
-            && response.enabled()
-            && response.contains_pointer()
-            && ctx.input(|input| {
-                input.pointer.any_pressed()
-                    || input.smooth_scroll_delta.y != 0.
-                    || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
-                    || self.drawing_orbit_down
-            })
-        {
-            self.interrupt_view_transition(&ctx);
+        if self.view_transition.is_some() && response.enabled() {
+            let navigation_requested = if response.contains_pointer() {
+                ctx.input(|input| {
+                    input.pointer.any_pressed()
+                        || input.smooth_scroll_delta.y != 0.
+                        || input.key_down(Key::V) && self.general_settings.hold_v_to_orbit
+                        || self.drawing_orbit_down
+                })
+            } else {
+                let (v_down, pointer) =
+                    ctx.input(|input| (input.key_down(Key::V), input.pointer.hover_pos()));
+                self.general_settings.hold_v_to_orbit
+                    && v_down
+                    && pointer.is_some_and(|pos| {
+                        rect.contains(pos)
+                            && ctx.layer_id_at(pos) == Some(selection_toolbar::layer_id())
+                    })
+            };
+            if navigation_requested {
+                self.interrupt_view_transition(&ctx);
+            }
         }
         let motion = self
             .view_transition
             .as_ref()
             .and_then(|transition| transition.sample(&self.doc.camera, now));
         let transitioning = motion.is_some();
-        if transitioning {
+        let show_live_snap = if transitioning {
             ctx.request_repaint();
+            false
         } else {
             self.view_transition = None;
-            if !touch_navigation {
-                self.viewport_input(&ctx, &response);
-            }
-        }
+            !touch_navigation && self.viewport_input(&ctx, &response)
+        };
         if !touch_navigation
             && !ctx
                 .input(|i| i.pointer.hover_pos())
@@ -280,15 +285,19 @@ impl BenchUpApp {
             self.context_menu(&response);
         }
 
-        if self.doc.display.tool_tooltips && let Some(rail) = rail {
-            self.show_tool_hint(ui, rect, rail);
+        let bottom_overlays = rail.into_iter().chain(axis_lock_bar).reduce(Rect::union);
+        if self.doc.display.tool_tooltips
+            && (axis_lock_bar.is_none() || self.modeling.is_none())
+            && let Some(overlay) = bottom_overlays
+        {
+            self.show_tool_hint(ui, rect, overlay);
         }
 
         // Only the rendered frame uses the interpolated camera. The document
         // and the shared preferences keep the exact destination.
         let destination = motion.map(|camera| std::mem::replace(&mut self.doc.camera, camera));
         if self.gpu_ready {
-            self.paint_scene(ui, rect);
+            self.paint_scene_with_background(ui, rect, true, show_live_snap, axis_lock_bar);
         } else {
             ui.painter().with_clip_rect(rect).text(
                 rect.center(),
@@ -298,11 +307,14 @@ impl BenchUpApp {
                 ACCENT,
             );
         }
+        if self.main_section == MainSection::Joinery { self.stage_joint_labels(ui, rect); }
         if !touch_navigation && !transitioning {
             self.fastener_face_handles(ui, rect);
             self.joint_marker_handles(ui, rect);
         }
-        self.paint_sketch_feedback(ui, rect, view_bar);
+        let notice = self.paint_viewport_notice(ui, rect, view_bar);
+        let top_overlays = notice.map_or(view_bar, |notice| view_bar.union(notice));
+        self.paint_sketch_feedback(ui, rect, top_overlays);
         self.paint_shared_presence(ui, rect);
         self.paint_compass(ui, &response);
         self.paint_section_handles(ui, &response);
@@ -313,9 +325,16 @@ impl BenchUpApp {
             crate::frame_rate::reset(&ctx);
         }
         self.paint_tool_cursor(&ctx, &response);
-        let selection_action = (self.gpu_ready && !touch_navigation)
-            .then(|| self.show_selection_toolbar(ui, rect, view_bar, rail))
-            .flatten();
+        let selection_action = (self.gpu_ready
+            && !(self.main_section == MainSection::Joinery && self.joinery_edit_members().is_some())
+            && !touch_navigation
+            && !(self.main_section == MainSection::Shaping
+                && self
+                    .selected
+                    .iter()
+                    .any(|id| self.doc.model.routes.contains_key(id))))
+        .then(|| self.show_selection_toolbar(ui, rect, top_overlays, bottom_overlays))
+        .flatten();
         if let Some(camera) = destination {
             self.doc.camera = camera;
         }
@@ -324,42 +343,358 @@ impl BenchUpApp {
         }
     }
 
-    fn viewport_navigation_options(&mut self, ctx: &egui::Context, rect: Rect, view_bar: Rect) {
-        let id = match self.tool {
-            Tool::Orbit => "orbit-origin-selector",
-            Tool::Polygon => "polygon-options",
-            Tool::Sketch => "sketch-options",
-            _ => return,
-        };
-        let mut tool_rect = rect;
-        if rect.right() - view_bar.right() < 245. {
-            tool_rect.min.y = view_bar.bottom();
+    pub(super) fn can_lock_axes(&self) -> bool {
+        self.paste_preview.is_none()
+            && self.material_grain_preset().is_none()
+            && self.sketch_thickness().is_none()
+            && (self.tool.is_drawing()
+                || self.tool.is_measuring()
+                || matches!(
+                    self.tool,
+                    Tool::GrainDirection
+                        | Tool::Move
+                        | Tool::Rotate
+                        | Tool::Scale
+                        | Tool::PushPull
+                        | Tool::Offset
+                ))
+    }
+
+    fn axis_lock_status(&self) -> String {
+        let single_axis_selects_plane =
+            self.tool == Tool::Rotate || (self.tool.is_drawing() && self.tool != Tool::Line);
+        let plane = self
+            .plane_lock()
+            .or_else(|| self.lock.filter(|_| single_axis_selects_plane));
+        if let Some(normal) = plane {
+            let plane = match normal {
+                Axis::X => "YZ",
+                Axis::Y => "XZ",
+                Axis::Z => "XY",
+            };
+            tr!("viewports.plane_locked", plane = plane)
+        } else if let Some(axis) = self.lock {
+            tr!("viewports.axis_locked", axis = axis_name(axis))
+        } else {
+            tr!("viewports.axis_unlocked").into()
         }
-        viewport_tool_controls(
-            ctx,
-            tool_rect,
-            egui::Id::unique(id),
-            |ui, control_height| {
-                if self.tool == Tool::Sketch {
-                    self.sketch_stock_selector(ui, (rect.width() - 32.).clamp(100., 225.));
-                    return;
-                }
-                if self.tool == Tool::Polygon {
-                    ui.add(
-                        egui::DragValue::new(&mut self.polygon_sides)
-                            .range(3..=64)
-                            .min_size(egui::vec2(0., control_height))
-                            .prefix(format!("{}: ", tr!("app.polygon_sides"))),
+    }
+
+    fn axis_lock_bar(
+        &mut self,
+        ui: &egui::Ui,
+        viewport: Rect,
+        rail: Option<Rect>,
+        view_bar: Rect,
+    ) -> Option<Rect> {
+        let layer = axis_lock_layer_id();
+        let visible = self.can_lock_axes() && self.history_preview.is_none();
+        let progress = ui.ctx().animate_bool(layer.id.with("slide"), visible);
+        if progress <= 0. {
+            return None;
+        }
+
+        let width = AXIS_LOCK_WIDTH.min(viewport.width() - 24.);
+        if width < 144. {
+            return None;
+        }
+        let inner_width = width - 2. * AXIS_LOCK_INSET;
+        let colors = Palette::for_ui(ui);
+        let title = ui.painter().layout_no_wrap(
+            tr!("viewports.axis_lock").into(),
+            sidebar_title_font(ui.style()),
+            colors.ink,
+        );
+        let status_color = if self.lock.is_some() {
+            colors.green
+        } else {
+            colors.muted
+        };
+        let status = ui.painter().layout(
+            self.axis_lock_status(),
+            sidebar_title_font(ui.style()),
+            status_color,
+            inner_width,
+        );
+        let title_inset = 22.;
+        let stacked = title_inset + title.size().x + 12. + status.size().x > inner_width;
+        let title_height = title.size().y.max(20.);
+        let header_height = if stacked {
+            title_height + status.size().y + 2.
+        } else {
+            title_height.max(status.size().y)
+        };
+        let clear = tr!("common.clear");
+        let clear_width = ui
+            .painter()
+            .layout_no_wrap(clear.into(), FontId::proportional(13.), colors.ink)
+            .size()
+            .x;
+        let columns = if inner_width >= 4. * (clear_width + 32.).max(44.) + 3. * AXIS_LOCK_GAP {
+            4
+        } else {
+            2
+        };
+        let rows = 4 / columns;
+        let height = 2. * AXIS_LOCK_INSET
+            + header_height
+            + rows as f32 * (AXIS_LOCK_BUTTON_HEIGHT + AXIS_LOCK_GAP);
+        let gap = 8.;
+        let bottom = rail.map_or(viewport.bottom() - 18., |rail| rail.top() - gap);
+        let mut rect = Rect::from_center_size(
+            egui::pos2(viewport.center().x, bottom - height * 0.5),
+            egui::vec2(width, height),
+        );
+        if let Some(center) = self.compass_center() {
+            let compass = Rect::from_center_size(center, Vec2::splat(2. * (COMPASS_RADIUS + gap)));
+            if compass.intersects(rect) {
+                rect = rect.translate(egui::vec2(0., compass.top() - rect.bottom()));
+            }
+        }
+        if rect.top() < view_bar.bottom() + gap {
+            return None;
+        }
+        let mut clip = viewport;
+        clip.max.y = rect.bottom();
+        let eased_progress = progress * progress * (3. - 2. * progress);
+        let rect = rect.translate(egui::vec2(0., height * (1. - eased_progress)));
+        let revealed = rect.intersect(clip);
+        let interactive =
+            visible && ui.is_enabled() && self.gesture.is_none() && self.section_drag.is_none();
+        egui::Area::new(layer.id)
+            .order(layer.order)
+            .fixed_pos(revealed.min)
+            .default_size(revealed.size())
+            .constrain_to(clip)
+            .constrain(false)
+            .movable(false)
+            .interactable(interactive)
+            .fade_in(false)
+            .show(ui.ctx(), |ui| {
+                // Size the interactive area to the revealed strip. Content
+                // below the clip slides behind the rail without covering it.
+                ui.set_min_size(revealed.size());
+                let painter = ui.painter();
+                painter.rect(
+                    rect,
+                    11,
+                    colors.surface,
+                    Stroke::new(1., colors.border),
+                    egui::StrokeKind::Inside,
+                );
+                let top = rect.min + Vec2::splat(AXIS_LOCK_INSET);
+                icons::sized_line_icon(
+                    painter,
+                    top + egui::vec2(8., title_height * 0.5),
+                    "lock",
+                    colors.ink,
+                    24.,
+                );
+                painter.galley(
+                    top + egui::vec2(title_inset, (title_height - title.size().y) * 0.5),
+                    title,
+                    colors.ink,
+                );
+                let status_at = if stacked {
+                    top + egui::vec2(0., title_height + 2.)
+                } else {
+                    top + egui::vec2(
+                        inner_width - status.size().x,
+                        (header_height - status.size().y) * 0.5,
                     )
-                    .on_hover_text(tr!("app.polygon_sides"));
-                    return;
+                };
+                painter.galley(status_at, status, status_color);
+
+                let controls = Rect::from_min_max(
+                    top + egui::vec2(0., header_height + AXIS_LOCK_GAP),
+                    rect.max - Vec2::splat(AXIS_LOCK_INSET),
+                );
+                self.axis_lock_buttons(ui, controls, columns, interactive, colors);
+            });
+        Some(revealed)
+    }
+
+    fn axis_lock_buttons(
+        &mut self,
+        ui: &egui::Ui,
+        controls: Rect,
+        columns: usize,
+        interactive: bool,
+        colors: Palette,
+    ) {
+        let palette = ControlPalette::for_ui(ui);
+        let button_width =
+            (controls.width() - (columns - 1) as f32 * AXIS_LOCK_GAP) / columns as f32;
+        for (index, (axis, label, shortcut, tooltip)) in [
+            (
+                Some(Axis::X),
+                "X",
+                tr!("shortcuts.arrow_right"),
+                tr!("app.toggle_x_axis_lock_select_up_to_two"),
+            ),
+            (
+                Some(Axis::Y),
+                "Y",
+                tr!("shortcuts.arrow_left"),
+                tr!("app.toggle_y_axis_lock_select_up_to_two"),
+            ),
+            (
+                Some(Axis::Z),
+                "Z",
+                tr!("shortcuts.arrow_up"),
+                tr!("app.toggle_z_axis_lock_select_up_to_two"),
+            ),
+            (
+                None,
+                tr!("common.clear"),
+                tr!("shortcuts.arrow_down"),
+                tr!("shortcuts.clear_all_axis_locks"),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let button = Rect::from_min_size(
+                egui::pos2(
+                    controls.left() + (index % columns) as f32 * (button_width + AXIS_LOCK_GAP),
+                    controls.top()
+                        + (index / columns) as f32 * (AXIS_LOCK_BUTTON_HEIGHT + AXIS_LOCK_GAP),
+                ),
+                egui::vec2(button_width, AXIS_LOCK_BUTTON_HEIGHT),
+            );
+            let active = axis.is_some() && (axis == self.lock || axis == self.second_lock);
+            let available = if axis.is_some() {
+                active || self.second_lock.is_none()
+            } else {
+                self.lock.is_some()
+            };
+            let exposed = interactive && ui.clip_rect().contains_rect(button);
+            let enabled = exposed && available;
+            let response = ui.interact(
+                button,
+                ui.scope_id().with(index),
+                if enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, enabled, active, tooltip)
+            });
+            let color = axis.map_or(colors.ink, |axis| self.axis_color(axis));
+            // Keep the axis hue in the label and keycap. Use the same neutral
+            // selection and keyboard focus as the other tool controls.
+            let (fill, outline) = palette.choice(response.widget_state(), active);
+            let ink = if available {
+                color.lerp_to_gamma(colors.ink, 0.35)
+            } else {
+                colors.muted
+            };
+            let font = if axis.is_some() {
+                sidebar_title_font(ui.style())
+            } else {
+                FontId::proportional(13.)
+            };
+            let label =
+                ui.painter()
+                    .layout(label.into(), font, ink, (button.width() - 30.).max(1.));
+            let group_width = label.size().x + 23.;
+            let label_x = button.center().x - group_width * 0.5;
+            let keycap = Rect::from_center_size(
+                egui::pos2(label_x + group_width - 8.5, button.center().y),
+                egui::vec2(17., 17.),
+            );
+            ui.painter().rect(
+                button,
+                8,
+                fill,
+                outline,
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().galley(
+                egui::pos2(label_x, button.center().y - label.size().y * 0.5),
+                label,
+                ink,
+            );
+            ui.painter().rect(
+                keycap,
+                4,
+                colors.canvas,
+                Stroke::new(1., colors.border),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                keycap.center(),
+                Align2::CENTER_CENTER,
+                shortcut,
+                FontId::proportional(12.),
+                ink,
+            );
+            if exposed {
+                let tooltip = if axis.is_some() && !available {
+                    tr!("app.unlock_an_axis_before_locking_another_maximum_two")
+                } else {
+                    tooltip
+                };
+                if response.on_hover_text(tooltip).clicked() && enabled {
+                    if let Some(axis) = axis {
+                        self.toggle_axis_lock(axis, ui.ctx());
+                    } else {
+                        self.set_axis_lock(None, ui.ctx());
+                    }
+                    ui.ctx().request_repaint();
                 }
+            }
+        }
+    }
+
+    fn paint_viewport_notice(&self, ui: &egui::Ui, rect: Rect, view_bar: Rect) -> Option<Rect> {
+        let notice = self.notice.as_ref()?;
+        if ui.input(|input| input.time) >= notice.until {
+            return None;
+        }
+        let colors = Palette::for_ui(ui);
+        let painter = ui.painter().with_clip_rect(rect);
+        let galley = painter.layout(
+            notice.text.clone(),
+            FontId::proportional(12.),
+            colors.ink,
+            (rect.width() - 64.).clamp(1., 600.),
+        );
+        let size = galley.size() + egui::vec2(24., 20.);
+        let bubble = match notice.placement {
+            NoticePlacement::Center => Rect::from_center_size(rect.center(), size),
+            NoticePlacement::BelowControls => {
+                let top = (rect.top() + 20.).max(view_bar.bottom() + 8.);
+                Rect::from_min_size(egui::pos2(rect.left() + 20., top), size)
+            }
+        };
+        painter.rect_filled(bubble, 7, colors.paper);
+        painter.rect_stroke(
+            bubble,
+            7,
+            Stroke::new(1., colors.border),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(bubble.min + egui::vec2(12., 10.), galley, colors.ink);
+        (notice.placement == NoticePlacement::BelowControls).then_some(bubble)
+    }
+
+    fn viewport_navigation_options(&mut self, ui: &mut egui::Ui, stock_width: f32) {
+        match self.tool {
+            Tool::Sketch => self.sketch_stock_selector(ui, stock_width),
+            Tool::Polygon => {
+                ui.add(
+                    egui::DragValue::new(&mut self.polygon_sides)
+                        .range(3..=64)
+                        .prefix(format!("{}: ", tr!("app.polygon_sides"))),
+                )
+                .on_hover_text(tr!("app.polygon_sides"));
+            }
+            Tool::Orbit => {
                 if ui
-                    .add(
-                        egui::Button::new(tr!("orbit.set_focus"))
-                            .selected(self.setting_orbit_focus)
-                            .min_size(egui::vec2(0., control_height)),
-                    )
+                    .add(egui::Button::new(tr!("orbit.set_focus")).selected(self.setting_orbit_focus))
                     .on_hover_text(tr!("orbit.set_focus_hint"))
                     .clicked()
                 {
@@ -367,7 +702,8 @@ impl BenchUpApp {
                 }
                 let colors = Palette::for_ui(ui);
                 let icon = crate::icons::origin_atom(colors.ink);
-                egui::ComboBox::from_id_salt("orbit-origin")
+                crate::theme::select_box("orbit-origin")
+                    .width(0.)
                     .selected_text((icon, self.orbit_origin.label()))
                     .show_ui(ui, |ui| {
                         for origin in sidebar::OrbitOrigin::ALL {
@@ -376,8 +712,9 @@ impl BenchUpApp {
                     })
                     .response
                     .on_hover_text(tr!("orbit.pivot_hint"));
-            },
-        );
+            }
+            _ => {}
+        }
     }
 }
 

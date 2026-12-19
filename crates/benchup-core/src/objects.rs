@@ -123,7 +123,7 @@ impl Model {
         }
     }
 
-    /// Upgrade old inline assignments once and refresh referenced definitions.
+    /// Upgrade old inline assignments once and refresh project stock definitions.
     /// A missing catalog item retains its project definition for portability.
     pub fn sync_stock_materials(
         &mut self,
@@ -154,9 +154,17 @@ impl Model {
             }
             if let Some(id) = object.stock_material_id
                 && let Some(material) = catalog.get(&id)
-                && self.stock_materials.get(&id) != Some(material)
+                && !self.stock_materials.contains_key(&id)
             {
                 self.stock_materials.insert(id, material.clone());
+                changed = true;
+            }
+        }
+        for (id, definition) in &mut self.stock_materials {
+            if let Some(material) = catalog.get(id)
+                && definition != material
+            {
+                definition.clone_from(material);
                 changed = true;
             }
         }

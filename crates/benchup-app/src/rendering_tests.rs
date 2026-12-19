@@ -21,6 +21,7 @@ fn source_picking_and_preview_markers_do_not_invalidate_render_or_shadow_geometr
     }).unwrap();
     let ctx = egui::Context::default();
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1064., 748.));
+    app.switch_main_section(MainSection::Joinery, &ctx);
     app.doc.display.shadows = true;
     app.doc.display.wood_joinery = true;
     render(&mut app, &ctx, rect);
@@ -48,6 +49,34 @@ fn source_picking_and_preview_markers_do_not_invalidate_render_or_shadow_geometr
 }
 
 #[test]
+fn joint_guide_cache_tracks_section_selection_and_visibility_without_changing_preferences() {
+    let mut app = BenchUpApp::with_document(Document::default(), None, true);
+    let ctx = egui::Context::default();
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
+    let first = ui_solid_box(&mut app.doc.model, DVec3::ZERO, DVec3::new(0.3, 0.1, 0.04));
+    let second = ui_solid_box(&mut app.doc.model, DVec3::new(0.25, 0., 0.), DVec3::new(0.55, 0.1, 0.04));
+    app.doc.model.add_connection(benchup_core::connections::Connection {
+        members: [first, second], entry_face: None,
+        operation: benchup_core::connections::ConnectionOperation::Joinery(Default::default()),
+    }).unwrap();
+    app.doc.display.wood_joinery = true;
+    for section in [MainSection::Design, MainSection::Joinery, MainSection::Shaping, MainSection::Joinery] {
+        app.switch_main_section(section, &ctx);
+        for selection in [BTreeSet::new(), BTreeSet::from([first]), BTreeSet::from([first, second]), BTreeSet::new()] {
+            app.selected = selection;
+            app.connection_sidebar_selection(&ctx);
+            render(&mut app, &ctx, rect);
+            assert_eq!(app.scene_cache.key.as_ref().unwrap().display.wood_joinery,
+                section == MainSection::Joinery && app.selected.is_empty());
+            assert!(app.doc.display.wood_joinery);
+        }
+    }
+    app.doc.display.wood_joinery = false;
+    render(&mut app, &ctx, rect);
+    assert!(!app.scene_cache.key.as_ref().unwrap().display.wood_joinery);
+}
+
+#[test]
 fn unchanged_views_skip_mesh_builds_and_appearance_changes_invalidate_them() {
     let ctx = egui::Context::default();
     ctx.set_theme(egui::Theme::Light);
@@ -58,6 +87,10 @@ fn unchanged_views_skip_mesh_builds_and_appearance_changes_invalidate_them() {
     render(&mut app, &ctx, rect);
     // Moving a pane changes its scissor/viewport, not the normalized mesh.
     render(&mut app, &ctx, rect.translate(egui::vec2(10., 20.)));
+    assert_eq!(app.scene_cache.mesh_builds, 1);
+
+    app.doc.display.ground_shadow = false;
+    render(&mut app, &ctx, rect);
     assert_eq!(app.scene_cache.mesh_builds, 1);
 
     let changes: &[fn(&mut BenchUpApp)] = &[

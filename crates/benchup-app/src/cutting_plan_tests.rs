@@ -60,6 +60,31 @@ fn assigned_grain_along_the_short_side_controls_stock_fit_by_default() {
 }
 
 #[test]
+fn project_material_summary_matches_purchasing_quantities_and_reports_missing_stock() {
+    let mut model = Model::default();
+    let size = DVec3::new(0.3, 0.1, 0.04);
+    add_board(&mut model, size, DVec3::ZERO, "Assigned", false);
+    let missing = add_board(&mut model, size, DVec3::X, "Unassigned", false);
+    model.objects.get_mut(&missing).unwrap().stock_material = None;
+    let too_thick = DVec3::new(0.3, 0.2, 0.15);
+    add_board(&mut model, too_thick, DVec3::Y, "Oversized", false);
+    let settings = LayoutSettings::default();
+    let (plan, unassigned) = CuttingPlan::project_materials(&model, settings);
+    assert_eq!(unassigned, 1);
+    assert_eq!(plan.skipped, 0);
+    let rows = plan.material_requirements(settings);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].parts, rows[0].quantity, rows[0].excluded), (2, 1, 1));
+
+    for object in model.objects.values_mut() {
+        object.stock_material = None;
+    }
+    let (plan, unassigned) = CuttingPlan::project_materials(&model, settings);
+    assert!(plan.groups.is_empty());
+    assert_eq!(unassigned, 3);
+}
+
+#[test]
 fn diagonal_and_through_thickness_grain_use_the_part_frame() {
     let mut model = Model::default();
     let board = add_board(&mut model, DVec3::new(0.3, 0.1, 0.04), DVec3::ZERO, "Board", false);
@@ -1113,4 +1138,30 @@ fn view_agrees_with_the_estimates_and_pdf_on_sheets_and_oversized_cuts() {
     assert_eq!(section.layout.oversized[0].mark, 1);
     let pdf = String::from_utf8(plan.pdf("Cabinet", false, true)).unwrap();
     assert!(pdf.contains("DOES NOT FIT SELECTED STOCK"));
+}
+
+#[test]
+fn diagonal_hatching_stays_inside_each_remnant() {
+    let segments: Vec<_> = hatch_lines(22., 11., 8.).collect();
+    assert_eq!(segments.len(), 4);
+    for (i, endpoints) in segments.iter().enumerate() {
+        for &[x, y] in endpoints {
+            assert!((0. ..=22.).contains(&x) && (0. ..=11.).contains(&y));
+            assert_eq!(x + y, 8. * (i + 1) as f64);
+            assert!(x == 0. || y == 0. || x == 22. || y == 11.);
+        }
+    }
+}
+
+#[test]
+fn pdf_offcut_clips_its_strokes_and_reports_when_dimensions_need_a_legend() {
+    let mut pdf = Pdf::new("Hall bench", "Cut list", false);
+    assert!(pdf.offcut(30., 220., 120., 35., "Keep 475 x 250 mm"));
+    assert!(pdf.page.contains("re W n"));
+    assert!(pdf.page.contains("[2.5 2] 0 d"));
+    assert!(pdf.page.contains("(Keep 475 x 250 mm)"));
+    let start = pdf.page.len();
+    assert!(!pdf.offcut(30., 100., 50., 3., "Keep 300 x 60 mm"));
+    assert!(!pdf.page[start..].contains(" Tj"));
+    assert!(pdf.page.ends_with("Q\n"));
 }

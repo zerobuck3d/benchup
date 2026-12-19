@@ -1145,7 +1145,7 @@ fn preferred_axes(model: &Model, members: [u64; 2], settings: &JointSettings) ->
     let width = match settings.kind {
         JointKind::TongueGroove | JointKind::MortiseTenon | JointKind::Rabbet => thin,
         JointKind::Dovetail | JointKind::Finger | JointKind::HalfLap
-        | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => broad,
+        | JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => broad,
     };
     Some((depth, width))
 }
