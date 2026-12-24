@@ -78,7 +78,9 @@ pub(crate) fn button(
     content: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let response = ui.add(button);
-    popup(&response).close_behavior(close_behavior).show(content);
+    popup(&response)
+        .close_behavior(close_behavior)
+        .show(content);
     response
 }
 
