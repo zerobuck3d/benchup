@@ -282,11 +282,7 @@ pub(super) fn report_page(
     ui: &mut egui::Ui, scroll_key: &'static str, title: &str, contents: impl FnOnce(&mut egui::Ui),
 ) {
     let colors = Palette::for_ui(ui);
-    let background = if ui.visuals().dark_mode {
-        colors.paper.lerp_to_gamma(Color32::BLACK, 0.24)
-    } else {
-        colors.canvas
-    };
+    let background = Surfaces::for_ui(ui).report;
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(background))
         .show(ui, |ui| {

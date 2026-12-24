@@ -2,8 +2,7 @@
 //!
 //! Every popup takes its spacing, corners, shadow and hover from here, so a
 //! change reaches the app menu, the context menus and the combo boxes at once.
-use crate::theme::{ControlPalette, Palette};
-use eframe::egui::{self, Popup, Stroke};
+use eframe::egui::{self, Popup};
 
 /// Compact rows, still tall enough to aim at with a trackpad.
 pub(crate) const ITEM_HEIGHT: f32 = 25.;
@@ -14,9 +13,10 @@ const MENU_MARGIN: i8 = 5;
 
 /// Style of a menu and of the submenus it opens.
 pub(crate) fn style(style: &mut egui::Style) {
+    // The colors come from the style itself, so menus follow the chosen theme.
+    let fill = style.visuals.extreme_bg_color;
+    let border = style.visuals.widgets.noninteractive.bg_stroke;
     egui::menu::menu_style(style);
-    let colors = ControlPalette::new(style.visuals.dark_mode);
-    let border = Palette::new(style.visuals.dark_mode).border;
     let spacing = &mut style.spacing;
     spacing.menu_margin = egui::Margin::same(MENU_MARGIN);
     spacing.item_spacing.y = 1.;
@@ -26,8 +26,8 @@ pub(crate) fn style(style: &mut egui::Style) {
     spacing.icon_spacing = 10.;
 
     let visuals = &mut style.visuals;
-    visuals.window_fill = colors.surface;
-    visuals.window_stroke = Stroke::new(1., border);
+    visuals.window_fill = fill;
+    visuals.window_stroke = border;
     visuals.menu_corner_radius = egui::CornerRadius::same(MENU_RADIUS);
     visuals.popup_shadow = shadow(visuals.dark_mode);
     let widgets = &mut visuals.widgets;

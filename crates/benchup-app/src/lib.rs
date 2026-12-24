@@ -29,6 +29,7 @@ mod shadows;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_workers;
 mod storage;
+mod color_theme;
 mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 mod updates;

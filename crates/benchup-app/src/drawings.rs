@@ -1992,12 +1992,7 @@ impl BenchUpApp {
                 }
             }
         }
-        let colors = Palette::for_ui(ui);
-        let desk = if ui.visuals().dark_mode {
-            colors.canvas
-        } else {
-            Color32::from_rgb(232, 229, 224)
-        };
+        let desk = Surfaces::for_ui(ui).desk;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(desk).inner_margin(0))
             .show(ui, |ui| {

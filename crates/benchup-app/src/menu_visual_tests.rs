@@ -1,6 +1,7 @@
 //! Offscreen captures of every menu type, for visual review in both themes.
 //! Set `BENCHUP_MENU_QA_DIR` to choose the output folder, and
 //! `BENCHUP_MENU_QA_SCENE` to render only the scenes whose name contains it.
+//! `BENCHUP_MENU_QA_THEME=workshop` renders them in that color theme.
 use super::*;
 
 const SCALE: f32 = 2.;
@@ -41,6 +42,9 @@ impl Gallery {
                 .unwrap();
         h.app = BenchUpApp::with_document(doc, None, true);
         h.app.general_settings.language = language.into();
+        let theme = ColorTheme::from(std::env::var("BENCHUP_MENU_QA_THEME").unwrap_or_default());
+        h.app.general_settings.light_theme = theme;
+        h.app.general_settings.dark_theme = theme;
         h.size = size;
         for _ in 0..4 {
             h.frame(vec![], egui::Modifiers::NONE);
@@ -344,6 +348,13 @@ fn scenes() -> Vec<Scene> {
             let pos = text_position(&output, tr!("app.import"));
             h.click(pos);
         }),
+        ("selected-part-design", "en_US", SIZE, |h| select_part(h)),
+        ("selected-part-cut-list", "en_US", SIZE, |h| {
+            select_part(h);
+            h.app
+                .switch_main_section(MainSection::CutList, &h.ctx.clone());
+            h.time += 1.;
+        }),
         ("drawings-add", "en_US", SIZE, |h| {
             h.app
                 .switch_main_section(MainSection::Drawings, &h.ctx.clone());
@@ -353,6 +364,13 @@ fn scenes() -> Vec<Scene> {
             h.click(pos);
         }),
     ]
+}
+
+/// Rows, tools and pieces that show the selection color of the theme.
+fn select_part(h: &mut Harness) {
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let pos = text_position(&output, "Top");
+    h.click(pos);
 }
 
 #[test]

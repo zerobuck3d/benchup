@@ -1,5 +1,6 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 use benchup_core::Tool;
+use crate::color_theme::{Appearance, ColorTheme};
 
 // Tool buttons, flyouts, and cursors share the same theme palette.
 const OUTLINE: Color32 = Color32::from_rgb(63, 70, 76);
@@ -20,9 +21,13 @@ struct ToolPalette {
 
 impl ToolPalette {
     fn for_painter(p: &egui::Painter) -> Self {
-        if p.ctx().global_style().visuals.dark_mode {
+        let Appearance { theme, dark } = Appearance::of(p.ctx());
+        if dark {
             Self {
-                outline: Color32::from_rgb(203, 214, 204),
+                outline: match theme {
+                    ColorTheme::BenchUp => Color32::from_rgb(203, 214, 204),
+                    ColorTheme::Workshop => crate::theme::Palette::for_painter(p).ink,
+                },
                 red: Color32::from_rgb(246, 142, 125),
                 blue: Color32::from_rgb(131, 185, 239),
                 gold: Color32::from_rgb(230, 190, 104),
@@ -151,7 +156,7 @@ enum IconKind {
 struct IconMeshKey {
     kind: IconKind,
     size: egui::Vec2,
-    dark: bool,
+    appearance: Appearance,
     pixels_per_point: f32,
 }
 
@@ -279,7 +284,7 @@ fn cached_icon(
     let key = IconMeshKey {
         kind,
         size: rect.size(),
-        dark: p.ctx().global_style().visuals.dark_mode,
+        appearance: Appearance::of(p.ctx()),
         pixels_per_point: p.ctx().pixels_per_point(),
     };
     let id = egui::Id::unique("static_icon_mesh_cache");
@@ -294,6 +299,7 @@ fn cached_icon(
         // Collect vector shapes offscreen without adding them to the UI layer.
         let scratch = egui::Context::default();
         scratch.set_global_style(p.ctx().global_style());
+        key.appearance.store(&scratch);
         let collector = scratch.layer_painter(egui::LayerId::background());
         paint(&collector, Rect::from_min_size(Pos2::ZERO, key.size));
         let mut shapes = Vec::new();

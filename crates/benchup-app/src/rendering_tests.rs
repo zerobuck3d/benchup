@@ -230,6 +230,14 @@ fn unchanged_views_skip_mesh_builds_and_appearance_changes_invalidate_them() {
     ctx.set_pixels_per_point(1.5);
     render(&mut app, &ctx, rect.shrink(10.));
     assert_eq!(app.scene_cache.mesh_builds, previous + 3);
+    // The retained mesh includes the grid, even with a custom background.
+    app.doc.display.background = [97, 111, 105];
+    render(&mut app, &ctx, rect.shrink(10.));
+    let previous = app.scene_cache.mesh_builds - 3;
+    crate::theme::set_color_themes(&ctx, ColorThemes::both(ColorTheme::Workshop));
+    render(&mut app, &ctx, rect.shrink(10.));
+    assert_eq!(app.scene_cache.mesh_builds, previous + 4);
+    let previous = previous + 1;
 
     // A different project can reuse entity IDs while changing the geometry.
     app.doc.model = Model::default();
