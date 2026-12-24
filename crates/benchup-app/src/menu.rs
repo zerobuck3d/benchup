@@ -6,7 +6,7 @@ use crate::theme::{ControlPalette, Palette};
 use eframe::egui::{self, Popup, Stroke};
 
 /// Compact rows, still tall enough to aim at with a trackpad.
-pub(crate) const ITEM_HEIGHT: f32 = 26.;
+pub(crate) const ITEM_HEIGHT: f32 = 25.;
 pub(crate) const ITEM_RADIUS: u8 = 7;
 /// The row corners plus the margin around the rows, so both curves are concentric.
 pub(crate) const MENU_RADIUS: u8 = 12;
@@ -19,7 +19,7 @@ pub(crate) fn style(style: &mut egui::Style) {
     let border = Palette::new(style.visuals.dark_mode).border;
     let spacing = &mut style.spacing;
     spacing.menu_margin = egui::Margin::same(MENU_MARGIN);
-    spacing.item_spacing.y = 2.;
+    spacing.item_spacing.y = 1.;
     spacing.interact_size.y = ITEM_HEIGHT;
     spacing.button_padding = egui::vec2(8., 3.);
     spacing.icon_width = 18.;
