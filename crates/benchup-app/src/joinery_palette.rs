@@ -1,6 +1,6 @@
 //! Native controls using the workshop prototype's monochrome icon strip.
 use super::*;
-pub(super) use workshop_controls::{border, group_heading, label_font, muted};
+pub(super) use workshop_controls::{border, group_heading, muted};
 
 pub(super) fn icon(ui: &egui::Ui, index: usize, rect: Rect, color: Color32) {
     let key = egui::Id::unique("joinery_workshop_icons");
@@ -119,10 +119,10 @@ fn dimension(
             ui.spacing_mut().item_spacing.y = 1.;
             ui.spacing_mut().interact_size.y = 20.;
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.label(RichText::new(label).size(11.).color(muted(ui)));
+                ui.label(RichText::new(label).size(text_size::SMALL).color(muted(ui)));
                 ui.horizontal(|ui| {
                     let unit = tr!("joinery.mm").trim();
-                    let unit_font = label_font(11.);
+                    let unit_font = FontId::proportional(text_size::SMALL);
                     let width = ui
                         .painter()
                         .layout_no_wrap(unit.to_owned(), unit_font.clone(), muted(ui))
@@ -140,7 +140,7 @@ fn dimension(
                                     ui.style_mut().drag_value_text_style = egui::TextStyle::Body;
                                     ui.style_mut()
                                         .text_styles
-                                        .insert(egui::TextStyle::Body, label_font(16.));
+                                        .insert(egui::TextStyle::Body, semibold(text_size::VALUE));
                                     ui.spacing_mut().button_padding = Vec2::ZERO;
                                     ui.spacing_mut().interact_size.x = 0.;
                                     ui.add(
@@ -158,7 +158,7 @@ fn dimension(
                                             "{}",
                                             (*value * 100.).round() / 100.
                                         ))
-                                        .font(label_font(16.))
+                                        .font(semibold(text_size::VALUE))
                                         .color(muted(ui)),
                                     )
                                 }
@@ -190,7 +190,7 @@ fn segment_row<T: Copy + PartialEq>(
     )
     .row(ui, key, |col, ui| {
         if col == 0 {
-            ui.label(RichText::new(label).size(13.).color(muted(ui)));
+            ui.label(RichText::new(label).size(text_size::BODY).color(muted(ui)));
             return;
         }
         crate::theme::segment_group(ui, |ui| {
@@ -199,7 +199,7 @@ fn segment_row<T: Copy + PartialEq>(
                 ((ui.available_width() - ui.spacing().item_spacing.x * (count - 1.)) / count)
                     .floor();
             for &(choice, text) in options {
-                let button = egui::Button::new(RichText::new(text).font(label_font(12.)))
+                let button = egui::Button::new(RichText::new(text).size(text_size::SECONDARY))
                     .selected(*value == choice)
                     .wrap();
                 if ui.add_sized([option_width, 26.], button).clicked() {

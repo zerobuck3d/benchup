@@ -156,9 +156,6 @@ pub(crate) struct Surfaces {
     pub plan_preview: Color32,
     /// Around the sheets of paper in Drawings.
     pub desk: Color32,
-    pub selected_row: Color32,
-    pub hint: Color32,
-    pub hint_ink: Color32,
 }
 
 impl Surfaces {
@@ -178,9 +175,6 @@ impl Surfaces {
                 plan: Color32::from_rgb(246, 245, 242),
                 plan_preview: Color32::from_rgb(237, 236, 229),
                 desk: Color32::from_rgb(232, 229, 224),
-                selected_row: Color32::from_rgb(251, 232, 229),
-                hint: colors.paper,
-                hint_ink: colors.ink,
             },
             (ColorTheme::BenchUp, true) => Self {
                 header: colors.canvas,
@@ -191,9 +185,6 @@ impl Surfaces {
                 plan: colors.canvas,
                 plan_preview: colors.paper,
                 desk: colors.canvas,
-                selected_row: colors.selected,
-                hint: Color32::from_rgb(59, 63, 65),
-                hint_ink: Color32::from_rgb(245, 245, 245),
             },
             (ColorTheme::Workshop, dark) => {
                 let page = workshop_background(dark);
@@ -215,13 +206,6 @@ impl Surfaces {
                     } else {
                         Color32::from_rgb(233, 231, 226)
                     },
-                    selected_row: colors.selected,
-                    hint: if dark {
-                        Color32::from_rgb(58, 55, 47)
-                    } else {
-                        colors.paper
-                    },
-                    hint_ink: colors.ink,
                 }
             }
         }
@@ -259,7 +243,6 @@ pub(crate) fn workshop_palette(dark: bool) -> Palette {
             surface: Color32::from_rgb(40, 39, 33),
             green: Color32::from_rgb(146, 201, 161),
             hovered: Color32::from_rgb(48, 47, 40),
-            selected: Color32::from_rgb(59, 38, 33),
         }
     } else {
         Palette {
@@ -274,8 +257,16 @@ pub(crate) fn workshop_palette(dark: bool) -> Palette {
             surface: Color32::WHITE,
             green: Color32::from_rgb(62, 122, 82),
             hovered: Color32::from_rgb(243, 241, 237),
-            selected: Color32::from_rgb(251, 233, 230),
         }
+    }
+}
+
+/// Fill of selected rows and tools.
+pub(crate) fn workshop_selected(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(59, 38, 33)
+    } else {
+        Color32::from_rgb(251, 233, 230)
     }
 }
 
@@ -375,10 +366,11 @@ mod tests {
     #[test]
     fn benchup_theme_keeps_the_colors_from_before_themes_existed() {
         struct Expected {
-            palette: [[u8; 3]; 10],
+            palette: [[u8; 3]; 9],
             controls: [[u8; 3]; 3],
+            selected: [u8; 3],
             grid: [[u8; 3]; 2],
-            surfaces: [[u8; 3]; 11],
+            surfaces: [[u8; 3]; 8],
             link: [u8; 3],
             viewport: [u8; 3],
         }
@@ -396,9 +388,9 @@ mod tests {
                         [255, 255, 255],
                         [78, 120, 91],
                         [235, 239, 229],
-                        [248, 229, 218],
                     ],
                     controls: [[218, 211, 201], [245, 244, 241], [237, 235, 231]],
+                    selected: [223, 231, 225],
                     grid: [[161, 168, 148], [188, 194, 175]],
                     surfaces: [
                         [235, 235, 235],
@@ -409,9 +401,6 @@ mod tests {
                         [246, 245, 242],
                         [237, 236, 229],
                         [232, 229, 224],
-                        [251, 232, 229],
-                        [250, 251, 247],
-                        [39, 53, 46],
                     ],
                     link: rgb(egui::Visuals::light().hyperlink_color),
                     viewport: [244, 243, 241],
@@ -430,9 +419,9 @@ mod tests {
                         [35, 43, 37],
                         [143, 187, 151],
                         [51, 64, 53],
-                        [83, 49, 41],
                     ],
                     controls: [[82, 91, 88], [60, 68, 65], [48, 56, 53]],
+                    selected: [63, 80, 67],
                     grid: [[83, 96, 83], [61, 72, 61]],
                     surfaces: [
                         [39, 47, 41],
@@ -443,9 +432,6 @@ mod tests {
                         [39, 47, 41],
                         [30, 37, 32],
                         [39, 47, 41],
-                        [83, 49, 41],
-                        [59, 63, 65],
-                        [245, 245, 245],
                     ],
                     link: rgb(egui::Visuals::dark().hyperlink_color),
                     viewport: [32; 3],
@@ -456,18 +442,19 @@ mod tests {
                 let p = Palette::for_ui(ui);
                 let palette = [
                     p.ink, p.accent, p.muted, p.border, p.paper, p.canvas, p.surface, p.green,
-                    p.hovered, p.selected,
+                    p.hovered,
                 ];
                 assert_eq!(palette.map(rgb), expected.palette, "dark: {dark}");
                 let c = ControlPalette::for_ui(ui);
                 assert_eq!([c.border, c.subtle, c.hover].map(rgb), expected.controls);
+                assert_eq!(rgb(c.selected), expected.selected);
                 assert_eq!([c.ink, c.muted, c.surface], [p.ink, p.muted, p.surface]);
                 let g = GridPalette::for_ui(ui);
                 assert_eq!([g.major, g.minor].map(rgb), expected.grid);
                 let s = Surfaces::for_ui(ui);
                 let surfaces = [
                     s.header, s.report, s.start, s.estimate, s.estimate_card, s.plan,
-                    s.plan_preview, s.desk, s.selected_row, s.hint, s.hint_ink,
+                    s.plan_preview, s.desk,
                 ];
                 assert_eq!(surfaces.map(rgb), expected.surfaces, "dark: {dark}");
 
@@ -482,7 +469,7 @@ mod tests {
                 assert_eq!(visuals.code_bg_color, base.code_bg_color);
                 assert_eq!(visuals.window_stroke, base.window_stroke);
                 assert_eq!(visuals.panel_fill, p.paper);
-                assert_eq!(visuals.selection.bg_fill, p.selected);
+                assert_eq!(visuals.selection.bg_fill, c.selected);
                 assert_eq!(error_text(ui, Color32::RED), Color32::RED);
                 assert_eq!(warning_text(ui, Color32::YELLOW), Color32::YELLOW);
                 let display = benchup_core::DisplaySettings::default();
@@ -512,14 +499,13 @@ mod tests {
                 let s = Surfaces::for_ui(ui);
                 let [r, g, b] = viewport_background(Appearance::for_ui(ui)).unwrap();
                 let backgrounds = [
-                    p.paper, p.canvas, p.surface, p.hovered, p.selected, c.subtle, c.hover,
+                    p.paper, p.canvas, p.surface, p.hovered, c.selected, c.subtle, c.hover,
                     s.header, s.report, s.start, s.estimate, s.estimate_card, s.plan,
-                    s.plan_preview, s.desk, s.selected_row, s.hint, Color32::from_rgb(r, g, b),
+                    s.plan_preview, s.desk, Color32::from_rgb(r, g, b),
                 ];
                 let visuals = ui.visuals();
                 let texts = [
                     ("ink", p.ink),
-                    ("hint", s.hint_ink),
                     ("muted", p.muted),
                     ("parts", PartsTextColors::for_ui(ui).muted),
                     ("weak", visuals.weak_text_color()),
@@ -586,6 +572,26 @@ mod tests {
                     assert_eq!(Palette::for_ui(ui).paper, expected.paper);
                     assert_eq!(Palette::for_painter(ui.painter()).paper, expected.paper);
                     assert_eq!(ui.visuals().panel_fill, expected.paper);
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn menus_and_selected_rows_follow_the_theme() {
+        for theme in ColorTheme::ALL {
+            for dark in [false, true] {
+                with_ui(theme, dark, |ui| {
+                    let (colors, controls) = (Palette::for_ui(ui), ControlPalette::for_ui(ui));
+                    let mut menu = ui.style().as_ref().clone();
+                    crate::menu::style(&mut menu);
+                    assert_eq!(menu.visuals.window_fill, controls.surface);
+                    assert_eq!(menu.visuals.window_stroke.color, colors.border);
+                    assert_eq!(menu.visuals.widgets.hovered.weak_bg_fill, controls.hover);
+                    assert_eq!(ui.visuals().selection.bg_fill, controls.selected);
+                    // Workshop selects in pale red and BenchUp in green.
+                    let red = controls.selected.r() > controls.selected.g();
+                    assert_eq!(red, theme == ColorTheme::Workshop);
                 });
             }
         }

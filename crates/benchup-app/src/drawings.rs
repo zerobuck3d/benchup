@@ -478,17 +478,9 @@ impl SectionContents<Section> for Sections<'_> {
         let set = &mut self.doc.drawings;
         match side {
             InspectorSide::Left => {
-                egui::containers::menu::MenuButton::from_button(
-                    egui::Button::new(tr!("drawings.add")).min_size(egui::vec2(
-                        ui.available_width(),
-                        ui.spacing().interact_size.y,
-                    )),
-                )
-                .config(
-                    egui::containers::menu::MenuConfig::new()
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-                )
-                .ui(ui, |ui| {
+                let add = egui::Button::new(tr!("drawings.add"))
+                    .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y));
+                crate::menu::button(ui, add, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                     let has_assembly = set
                         .sheets
                         .iter()
@@ -681,11 +673,7 @@ impl SectionContents<Section> for Sections<'_> {
                                     3,
                                     Stroke::new(
                                         1.,
-                                        if selected {
-                                            colors.accent
-                                        } else {
-                                            colors.border
-                                        },
+                                        if selected { colors.ink } else { colors.border },
                                     ),
                                     egui::StrokeKind::Inside,
                                 );
@@ -783,7 +771,7 @@ impl SectionContents<Section> for Sections<'_> {
                             Some(n) if ![2, 5, 10].contains(&n) => format!("1:{n}"),
                             _ => "…".to_owned(),
                         };
-                        ui.menu_button(label, |ui| {
+                        crate::menu::button(ui, egui::Button::new(label), egui::PopupCloseBehavior::CloseOnClick, |ui| {
                             for n in [1, 20, 50, 100] {
                                 if ui
                                     .selectable_value(
@@ -797,7 +785,6 @@ impl SectionContents<Section> for Sections<'_> {
                                 }
                             }
                         })
-                        .response
                         .accessible_name(tr!("tools.scale"));
                     });
                     if !sheet.exploded {
@@ -840,7 +827,7 @@ impl SectionContents<Section> for Sections<'_> {
                         Paper::A5 | Paper::Legal => self.prefs.paper.label(),
                         _ => "…",
                     };
-                    ui.menu_button(label, |ui| {
+                    crate::menu::button(ui, egui::Button::new(label), egui::PopupCloseBehavior::CloseOnClick, |ui| {
                         for p in [Paper::A5, Paper::Legal] {
                             if ui
                                 .selectable_value(&mut self.prefs.paper, p, p.label())
@@ -850,7 +837,6 @@ impl SectionContents<Section> for Sections<'_> {
                             }
                         }
                     })
-                    .response
                     .accessible_name(tr!("screenshot_dialog.paper_size"));
                 });
                 workshop_controls::group(ui, |ui| {
@@ -1819,7 +1805,7 @@ fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
         prefs.pan = Vec2::ZERO;
     }
     ui.allocate_ui_with_layout(
-        egui::vec2(142., 38.),
+        egui::vec2(152., 38.),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {

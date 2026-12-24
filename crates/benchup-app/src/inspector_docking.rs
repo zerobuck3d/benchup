@@ -928,8 +928,8 @@ impl<S: DockSection> SidebarLayout<S> {
                 painter.rect(
                     target.preview.shrink(2.),
                     6,
-                    colors.accent.linear_multiply(0.15),
-                    Stroke::new(2., colors.accent),
+                    colors.green.linear_multiply(0.15),
+                    Stroke::new(2., colors.green),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -1465,7 +1465,11 @@ impl SectionContents<InspectorSection> for BenchUpApp {
                 if ui
                     .put(
                         rect,
-                        egui::Link::new(RichText::new(tr!("design.add")).size(12.).color(colors.accent)),
+                        egui::Link::new(
+                            RichText::new(tr!("design.add"))
+                                .size(text_size::SECONDARY)
+                                .color(colors.accent),
+                        ),
                     )
                     .on_hover_text(tr!("design.add_material"))
                     .clicked()
@@ -1487,14 +1491,17 @@ impl SectionContents<InspectorSection> for BenchUpApp {
                 action.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
                 });
-                egui::Popup::menu(&action)
+                crate::menu::popup(&action)
                     .align(egui::emath::RectAlign::BOTTOM_END)
-                    .style(Self::menu_style)
                     .show(|ui| {
                         if ui
                             .add_enabled(
                                 !self.project.blocked(),
-                                egui::Button::new(tr!("inspector_docking.generate_pdf")),
+                                Self::menu_item_button(
+                                    ui,
+                                    tr!("inspector_docking.generate_pdf"),
+                                    Some("export_pdf"),
+                                ),
                             )
                             .on_hover_text(tr!("inspector_docking.export_time_and_cost_estimates_as_pdf"))
                             .clicked()

@@ -538,6 +538,10 @@ mod modeling_anchors;
 mod compass;
 #[path = "context_menu_tests.rs"]
 mod context_menus;
+#[path = "menu_tests.rs"]
+mod menus;
+#[path = "menu_visual_tests.rs"]
+mod menu_visuals;
 #[path = "drawing_inference_tests.rs"]
 mod drawing_inference;
 #[path = "feature_audit_tests.rs"]
@@ -578,6 +582,8 @@ struct Harness {
     time: f64,
     size: Vec2,
     maximized: bool,
+    /// Collected only for GPU captures; interaction tests discard them.
+    textures: Option<egui::TexturesDelta>,
 }
 
 #[path = "arc_tool_tests.rs"]
@@ -586,6 +592,10 @@ mod arc_tool_tests;
 mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
+        Self::with_textures(None)
+    }
+
+    fn with_textures(textures: Option<egui::TexturesDelta>) -> Self {
         let ctx = egui::Context::default();
         // egui reports the host platform by default, which makes Ctrl/Option
         // modifiers and shortcut labels differ between macOS and Linux runs.
@@ -603,6 +613,7 @@ impl Harness {
             time: 0.,
             size: egui::vec2(1440., 900.),
             maximized: false,
+            textures,
         };
         // Interaction tests use an explicit, expanded legacy workspace so
         // control access and cached row positions do not depend on defaults.
@@ -684,8 +695,11 @@ impl Harness {
         app.raw_input_hook(&self.ctx, &mut input);
         let mut output = self
             .ctx
-            .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
-        output.textures_delta.clear();
+            .run_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
+        match &mut self.textures {
+            Some(collected) => collected.append(std::mem::take(&mut output.textures_delta)),
+            None => output.textures_delta.clear(),
+        }
         output
     }
     fn pointer(
@@ -936,7 +950,7 @@ fn theme_toggle_applies_before_the_next_frame() {
         };
         assert!(output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.rect.width() == h.size.x && (rect.rect.height() - 64.).abs() <= 1.
+                if rect.rect.width() == h.size.x && (rect.rect.height() - APP_BAR_HEIGHT).abs() <= 1.
                     && rect.fill == toolbar_fill)
         }));
     }
@@ -2021,19 +2035,67 @@ fn drawings_remove_assembly_save_empty_set_and_add_again() {
 }
 
 #[test]
+fn app_bar_tabs_and_buttons_share_their_heights() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.size.x = 1440.;
+    h.ctx.enable_accesskit();
+    let mut nodes = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        if let Some(update) = frame.platform_output.accesskit_update {
+            nodes.extend(update.nodes);
+        }
+    }
+    let size = |label: &str| {
+        nodes
+            .values()
+            .filter(|node| node.label() == Some(label))
+            .filter_map(|node| node.bounds())
+            .find(|bounds| bounds.y1 <= 64.)
+            .map(|bounds| (bounds.width().round(), bounds.height().round()))
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    };
+    for label in ["Design", "Joinery", "Shaping", "Cut list", "Estimate", "Drawings"] {
+        assert_eq!(size(label).1, 34., "{label}");
+    }
+    let theme = if h.ctx.global_style().visuals.dark_mode {
+        tr!("app.switch_to_light_mode")
+    } else {
+        tr!("app.switch_to_dark_mode")
+    };
+    for label in [tr!("common.undo"), tr!("common.redo"), theme] {
+        assert_eq!(size(label), (32., 32.), "{label}");
+    }
+    assert_eq!(size(tr!("app.suggest_a_feature")).1, 32.);
+}
+
+#[test]
 fn app_bar_indicator_slides_and_retargets_between_sections() {
     let mut h = Harness::new();
     crate::test_ui::add_part(&mut h.app.doc.model);
     h.ctx
         .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.14);
-    let fill = ControlPalette::new(h.ctx.global_style().visuals.dark_mode).subtle;
+    // The open stage is the one raised surface in the recessed bar.
+    let dark = h.ctx.global_style().visuals.dark_mode;
+    let controls = ControlPalette::new(dark);
+    let fill = if dark { controls.subtle } else { controls.surface };
     let indicator = |output: egui::FullOutput| {
-        let mut rects = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.bottom() < 64. => {
-                Some(rect.rect)
-            }
-            _ => None,
-        });
+        let in_bar = |radius: u8| {
+            output.shapes.iter().filter_map(move |shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(radius)
+                        && rect.rect.bottom() < 64. =>
+                {
+                    Some((rect.rect, rect.fill))
+                }
+                _ => None,
+            })
+        };
+        let bars: Vec<Rect> = in_bar(11).map(|(rect, _)| rect).collect();
+        let mut rects = in_bar(8)
+            .filter(|(rect, color)| *color == fill && bars.iter().any(|bar| bar.contains(rect.center())))
+            .map(|(rect, _)| rect);
         let rect = rects.next().expect("stage indicator");
         assert!(rects.next().is_none());
         rect
@@ -9612,7 +9674,8 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
         fn height(shape: &egui::Shape, anchor: Pos2) -> Option<f32> {
             match shape {
                 egui::Shape::Rect(rect)
-                    if rect.corner_radius == egui::CornerRadius::same(10)
+                    if rect.corner_radius == egui::CornerRadius::same(crate::menu::MENU_RADIUS)
+                        && rect.blur_width == 0.
                         && rect.rect.contains(anchor) => {
                     Some(rect.rect.height())
                 }
@@ -12369,4 +12432,93 @@ fn plan_stage_scrolls_from_the_toolbar_while_the_right_footer_stays_fixed() {
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     assert!(find_text_position(&frame, tr!("plan.plan_with")).is_none_or(|p| p.y < toolbar.y - 1.));
     assert_eq!(text_position(&frame, tr!("common.export_pdf")), footer);
+}
+
+#[test]
+fn header_and_part_rows_keep_their_compact_heights() {
+    let mut h = Harness::new();
+    let names = ["Alpha", "Bravo", "Charlie", "Delta"];
+    let parts = names.map(|name| {
+        let index = h.app.doc.model.objects.len();
+        let min = DVec3::X * index as f64 * 2.;
+        let part = ui_solid_box(&mut h.app.doc.model, min, min + DVec3::ONE);
+        h.app.doc.model.objects.get_mut(&part).unwrap().name = name.into();
+        part
+    });
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let bar = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if rect.rect.min == Pos2::ZERO
+                    && rect.rect.width() == h.size.x
+                    && rect.rect.height() < 100. =>
+            {
+                Some(rect.rect.height())
+            }
+            _ => None,
+        })
+        .unwrap();
+    // The panel's own separator line takes the last point.
+    assert_eq!(bar + 1., 56.);
+
+    let rows = names.map(|name| text_position(&output, name));
+    for pair in rows.windows(2) {
+        assert!(
+            ((pair[1].y - pair[0].y).abs() - 29.).abs() < 0.01,
+            "{rows:?}"
+        );
+    }
+    // The whole row stays clickable, up to its top and bottom edges.
+    for (row, part) in rows.into_iter().zip(parts) {
+        for offset in [-12.5, 12.5] {
+            h.app.selected.clear();
+            h.click(row + egui::vec2(0., offset));
+            h.frame(vec![], egui::Modifiers::NONE);
+            assert_eq!(h.app.selected, BTreeSet::from([part]), "{row:?} {offset}");
+        }
+    }
+}
+
+#[test]
+fn part_selection_count_and_action_share_the_row_in_long_languages() {
+    for (language, width) in [
+        ("fr_FR", 300.),
+        ("vi_VN", 300.),
+        ("fr_FR", 260.),
+        ("en_US", 300.),
+    ] {
+        let mut h = Harness::new();
+        h.app.general_settings.language = language.into();
+        benchup_core::i18n::set_language(language);
+        let part = ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::ONE);
+        h.app.selected = BTreeSet::from([part]);
+        let output = h.ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(width);
+            h.app.outliner_contents(ui, false);
+        });
+        let bounds = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == label => {
+                        Some(text.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{language}: {label}"))
+        };
+        let count = bounds(&tr!("design.parts_selected", count = 1));
+        let action = bounds(tr!("design.select_identical"));
+        assert!(
+            count.right() < action.left(),
+            "{language}: {count:?} {action:?}"
+        );
+        assert!(action.right() <= width + 20., "{language}: {action:?}");
+        assert!((count.center().y - action.center().y).abs() < 2.);
+    }
+    benchup_core::i18n::set_language("en_US");
 }

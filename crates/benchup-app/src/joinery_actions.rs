@@ -241,7 +241,7 @@ impl BenchUpApp {
                 "apply",
                 RichText::new(tr!("common.apply"))
                     .color(colors.surface)
-                    .strong(),
+                    .semibold(),
                 colors.surface,
             )
             .fill(colors.ink)
@@ -281,15 +281,15 @@ fn scope_card(ui: &mut egui::Ui, checked: bool, title: &str, detail: &str, compa
     }
     let mut truncated = compact;
     for (text, y, size, color) in [
-        (title, if compact { 0. } else { -7. }, 13., colors.ink),
-        (detail, 7., 11., colors.muted),
+        (title, if compact { 0. } else { -7. }, text_size::BODY, colors.ink),
+        (detail, 7., text_size::SMALL, colors.muted),
     ] {
         if compact && y > 0. {
             break;
         }
         let mut job = egui::text::LayoutJob::simple(
             text.to_owned(),
-            palette::label_font(size),
+            FontId::proportional(size),
             color,
             (rect.width() - 34.).max(1.),
         );

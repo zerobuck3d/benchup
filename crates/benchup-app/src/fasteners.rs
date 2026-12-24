@@ -478,7 +478,7 @@ impl BenchUpApp {
                             point,
                             Align2::LEFT_BOTTOM,
                             tr!("fasteners.invalid_fastener_connection"),
-                            FontId::proportional(12.),
+                            FontId::proportional(text_size::SECONDARY),
                             Color32::LIGHT_RED,
                         );
                     }

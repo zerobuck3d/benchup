@@ -443,7 +443,7 @@ pub(super) fn paint_paper(
                 ),
                 Align2::LEFT_BOTTOM,
                 &text.value,
-                FontId::proportional(text.size as f32 * scale),
+                crate::theme::print_font(text.size as f32 * scale),
                 Color32::from_rgb(38, 51, 43),
             );
         }
@@ -457,7 +457,7 @@ pub(super) fn paint_paper(
             egui::pos2(paper.left() + 42. * scale, paper.bottom() - 23. * scale),
             Align2::LEFT_BOTTOM,
             caption,
-            FontId::proportional(screenshots::caption_size(caption, points[0]) as f32 * scale),
+            crate::theme::print_font(screenshots::caption_size(caption, points[0]) as f32 * scale),
             Color32::from_rgb(38, 51, 43),
         );
         (header, points, scale)
@@ -666,6 +666,9 @@ impl Capture {
         apply(&ctx);
         // Drawings are ink on white paper, including when the editor is dark.
         let drawing = matches!(&doc, std::borrow::Cow::Owned(_));
+        if drawing {
+            crate::theme::install_print_fonts(&ctx);
+        }
         let appearance = if drawing {
             Appearance::original(false)
         } else {

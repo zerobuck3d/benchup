@@ -323,7 +323,7 @@ impl BenchUpApp {
                 handle.rect.left_center() + egui::vec2(9., 0.),
                 Align2::CENTER_CENTER,
                 ["X", "Y", "Z"][handle.axis],
-                FontId::proportional(12.),
+                FontId::proportional(text_size::SECONDARY),
                 color,
             );
             let center = handle.rect.right_center() - egui::vec2(12., 0.);

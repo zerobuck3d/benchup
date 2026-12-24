@@ -298,6 +298,9 @@ enum PaintTarget {
 const MIN_INSPECTOR_WIDTH: f32 = 260.;
 const MAX_INSPECTOR_WIDTH: f32 = 2000.;
 const EMPTY_INSPECTOR_WIDTH: f32 = 24.;
+const APP_BAR_HEIGHT: f32 = 56.;
+const APP_BAR_ICON_SIZE: f32 = 28.;
+const APP_BAR_MARGIN: egui::Margin = egui::Margin::symmetric(18, 7);
 const COMPASS_SCALE: f32 = 1.3;
 const COMPASS_RADIUS: f32 = 32. * COMPASS_SCALE;
 const COMPASS_TIP_RADIUS: f32 = 7. * COMPASS_SCALE;
@@ -3607,6 +3610,39 @@ impl BenchUpApp {
         );
         response.on_hover_text(label).clicked() && enabled
     }
+    /// Quiet icon button in the app bar: muted at rest, ink under the pointer or focus.
+    fn app_bar_icon(
+        ui: &mut egui::Ui,
+        kind: &str,
+        label: &str,
+        tooltip: &str,
+        enabled: bool,
+    ) -> egui::Response {
+        let response = ui.add_enabled(
+            enabled,
+            egui::Button::new("")
+                .min_size(egui::vec2(32., 32.))
+                .corner_radius(8)
+                .frame_when_inactive(false),
+        );
+        let controls = ControlPalette::for_ui(ui);
+        let color = if !enabled {
+            controls.muted.gamma_multiply(0.4)
+        } else if response.hovered() || response.has_focus() {
+            controls.ink
+        } else {
+            controls.muted
+        };
+        icons::sized_line_icon(
+            ui.painter(),
+            response.rect.center(),
+            kind,
+            color,
+            APP_BAR_ICON_SIZE,
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        response.on_hover_text(tooltip)
+    }
     #[cfg(not(target_arch = "wasm32"))]
     fn window_controls(ui: &mut egui::Ui) {
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -3712,9 +3748,8 @@ impl BenchUpApp {
             app_menu::show_section(ui, tr!("app.file"), |ui| {
                 ui.visuals_mut().override_text_color = Some(colors.ink);
                 let file_command = |ui: &mut egui::Ui, label, icon, modifiers, key| {
-                    let shortcut =
-                        ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key));
-                    ui.add(Self::menu_item_button(ui, label, Some(icon)).shortcut_text(shortcut))
+                    let item = Self::menu_item_button(ui, label, Some(icon));
+                    ui.add(crate::menu::with_shortcut(&ctx, item, modifiers, key))
                         .menu_activated()
                 };
                 let command = egui::Modifiers::COMMAND;
@@ -3759,7 +3794,7 @@ impl BenchUpApp {
                     }
                 }
                 ui.separator();
-                Self::menu_submenu(ui, tr!("app.import"), None, |ui| {
+                Self::menu_submenu(ui, tr!("app.import"), Some("import"), |ui| {
                     for (extension, label, help) in [
                         (
                             "skp",
@@ -3783,7 +3818,7 @@ impl BenchUpApp {
                         ),
                     ] {
                         if ui
-                            .add(Self::menu_item_button(ui, label, None))
+                            .add(egui::Button::new(label))
                             .on_hover_text(help)
                             .menu_activated()
                             && !self.project.blocked()
@@ -3795,7 +3830,7 @@ impl BenchUpApp {
                     }
                 });
                 if !at_start {
-                    Self::menu_submenu(ui, tr!("app.export"), None, |ui| {
+                    Self::menu_submenu(ui, tr!("app.export"), Some("export"), |ui| {
                         for (stl, label, help) in [
                             (
                                 false,
@@ -3809,7 +3844,7 @@ impl BenchUpApp {
                             ),
                         ] {
                             if ui
-                                .add(Self::menu_item_button(ui, label, None))
+                                .add(egui::Button::new(label))
                                 .on_hover_text(help)
                                 .menu_activated()
                                 && !self.project.blocked()
@@ -3853,10 +3888,15 @@ impl BenchUpApp {
 
                 ui.visuals_mut().override_text_color = Some(colors.ink);
                 if ui
-                    .add(Self::menu_item_button(
-                        ui,
-                        tr!("app.keyboard_shortcuts"),
-                        None,
+                    .add(crate::menu::with_shortcut(
+                        &ctx,
+                        Self::menu_item_button(
+                            ui,
+                            tr!("app.keyboard_shortcuts"),
+                            Some("settings_shortcuts"),
+                        ),
+                        egui::Modifiers::NONE,
+                        Key::F1,
                     ))
                     .menu_activated()
                 {
@@ -3865,7 +3905,11 @@ impl BenchUpApp {
                 }
                 ui.separator();
                 if ui
-                    .add(Self::menu_item_button(ui, tr!("app.report_a_bug"), None))
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.report_a_bug"),
+                        None,
+                    ))
                     .menu_activated()
                 {
                     crate::system_info::request_issue(&ctx);
@@ -3900,7 +3944,11 @@ impl BenchUpApp {
                     ui.close();
                 }
                 if ui
-                    .add(Self::menu_item_button(ui, tr!("app.release_notes"), None))
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.release_notes"),
+                        Some("history"),
+                    ))
                     .menu_activated()
                 {
                     self.release_notes.open();
@@ -3924,7 +3972,7 @@ impl BenchUpApp {
                     .add(Self::menu_item_button(
                         ui,
                         tr!("app.system_information"),
-                        None,
+                        Some("diagnostics"),
                     ))
                     .menu_activated()
                 {
@@ -3968,12 +4016,12 @@ impl BenchUpApp {
                 let label = label
                     .map(|label| tr!("app.history_menu_action", action = action, label = label))
                     .unwrap_or_else(|| action.to_owned());
-                let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, Key::Z));
+                let item =
+                    Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" }));
                 if ui
                     .add_enabled(
                         enabled,
-                        Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" }))
-                            .shortcut_text(shortcut),
+                        crate::menu::with_shortcut(ctx, item, modifiers, Key::Z),
                     )
                     .menu_activated()
                 {
@@ -4030,7 +4078,8 @@ impl BenchUpApp {
         if self.project.start_open {
             ui.label(
                 RichText::new(tr!("start.brand"))
-                    .font(FontId::new(16., project_title_font()))
+                    .size(text_size::SUBTITLE)
+                    .semibold()
                     .color(foreground),
             );
             return;
@@ -4071,8 +4120,8 @@ impl BenchUpApp {
                 }
             })
         };
-        let title_font = FontId::new(16., project_title_font());
-        let status_font = FontId::proportional(12.);
+        let title_font = semibold(text_size::SUBTITLE);
+        let status_font = FontId::proportional(text_size::SECONDARY);
         let text_height = ui.fonts_mut(|fonts| {
             fonts.row_height(&title_font) + LINE_SPACING + fonts.row_height(&status_font)
         });
@@ -4121,16 +4170,20 @@ impl BenchUpApp {
             center,
             Align2::CENTER_CENTER,
             number,
-            FontId::proportional(11.),
+            FontId::proportional(text_size::SMALL),
             text,
         );
     }
 
     fn main_section_groups(&mut self, ui: &mut egui::Ui, gap: Rect, colors: Palette) {
-        const GROUP_PADDING: f32 = 3.;
+        const GROUP_HEIGHT: f32 = 42.;
+        const GROUP_PADDING: f32 = 4.;
         const GROUP_GAP: f32 = 48.;
+        const TAB_GAP: f32 = 2.;
         const COMPACT_BUTTON_WIDTH: f32 = 26.;
-        const BUTTON_PADDING: f32 = 12.;
+        // Numbered badges sit closer to the edge than icons, so both look centered.
+        const LEADING_PADDING: [f32; 2] = [8., 12.];
+        const TRAILING_PADDING: f32 = 14.;
         const LABEL_GAP: f32 = 8.;
 
         let painter = ui.painter().clone();
@@ -4146,14 +4199,16 @@ impl BenchUpApp {
                 .map(|&button| {
                     let label = painter.layout_no_wrap(
                         button.label().into(),
-                        FontId::proportional(13.),
+                        crate::theme::medium(text_size::BODY),
                         Color32::PLACEHOLDER,
                     );
                     (button, label)
                 })
                 .collect::<Vec<_>>()
         });
-        let compact_width = |count: usize| GROUP_PADDING * 2. + COMPACT_BUTTON_WIDTH * count as f32;
+        let gaps = |count: usize| TAB_GAP * count.saturating_sub(1) as f32;
+        let compact_width =
+            |count: usize| GROUP_PADDING * 2. + COMPACT_BUTTON_WIDTH * count as f32 + gaps(count);
         if compact_width(groups[0].len()) + GROUP_GAP + compact_width(groups[1].len()) > gap.width()
         {
             groups[1].clear();
@@ -4167,8 +4222,9 @@ impl BenchUpApp {
 
         let group_gap = if groups[1].is_empty() { 0. } else { GROUP_GAP };
         let symbol_sizes = [MainSection::BADGE_SIZE, 14.];
-        let labeled_width =
-            |symbol: f32, text: f32| 2. * BUTTON_PADDING + symbol + LABEL_GAP + text;
+        let labeled_width = |group: usize, text: f32| {
+            LEADING_PADDING[group] + symbol_sizes[group] + LABEL_GAP + text + TRAILING_PADDING
+        };
         let mut widths = groups.each_ref().map(|entries| {
             if entries.is_empty() {
                 0.
@@ -4180,9 +4236,10 @@ impl BenchUpApp {
         // Spend the available width on workspace names first, then report names.
         for (index, entries) in groups.iter().enumerate() {
             let full_width = 2. * GROUP_PADDING
+                + gaps(entries.len())
                 + entries
                     .iter()
-                    .map(|(_, label)| labeled_width(symbol_sizes[index], label.size().x))
+                    .map(|(_, label)| labeled_width(index, label.size().x))
                     .sum::<f32>();
             if !entries.is_empty() && full_width + group_gap + widths[1 - index] <= gap.width() {
                 widths[index] = full_width;
@@ -4196,7 +4253,7 @@ impl BenchUpApp {
             .iter()
             .find(|(button, _)| *button == active)
             .map_or(0., |(_, label)| {
-                labeled_width(symbol_sizes[active_group], label.size().x) - COMPACT_BUTTON_WIDTH
+                labeled_width(active_group, label.size().x) - COMPACT_BUTTON_WIDTH
             });
         let compact_total = widths.iter().sum::<f32>() + group_gap;
         let show_active_label =
@@ -4206,17 +4263,22 @@ impl BenchUpApp {
         }
         let total_width = widths.iter().sum::<f32>() + group_gap;
         let mut left = gap.center().x - total_width / 2.;
-        let border = Stroke::new(1., controls.border);
+        let rule = Stroke::new(1., colors.border);
+        // The bar is recessed and the open stage is the one surface that rises from it.
+        let (well, tab) = if dark {
+            (colors.paper, controls.subtle)
+        } else {
+            (controls.subtle, controls.surface)
+        };
         let mut buttons = Vec::with_capacity(groups.iter().map(Vec::len).sum());
         for (index, entries) in groups.into_iter().enumerate() {
             if entries.is_empty() {
                 continue;
             }
             let numbered = index == 0;
-            let height = if numbered { 42. } else { 40. };
             let group = Rect::from_min_size(
-                egui::pos2(left, gap.center().y - height / 2.),
-                egui::vec2(widths[index], height),
+                egui::pos2(left, gap.center().y - GROUP_HEIGHT / 2.),
+                egui::vec2(widths[index], GROUP_HEIGHT),
             );
             if !numbered {
                 let divider_x = left - group_gap / 2.;
@@ -4226,7 +4288,7 @@ impl BenchUpApp {
                     Stroke::new(1., colors.muted.gamma_multiply(0.55)),
                 );
             }
-            painter.rect(group, 8, controls.surface, border, egui::StrokeKind::Inside);
+            painter.rect(group, 11, well, rule, egui::StrokeKind::Inside);
             // Presses between buttons must not start a native title-bar drag.
             ui.interact(
                 group,
@@ -4238,17 +4300,16 @@ impl BenchUpApp {
             for (position, (button, label)) in entries.into_iter().enumerate() {
                 let selected = button == active;
                 let show_label = show_labels[index] || (selected && show_active_label);
-                let symbol = symbol_sizes[index];
                 let width = if show_label {
-                    labeled_width(symbol, label.size().x)
+                    labeled_width(index, label.size().x)
                 } else {
                     COMPACT_BUTTON_WIDTH
                 };
                 let rect = Rect::from_min_size(
                     egui::pos2(x, group.top() + GROUP_PADDING),
-                    egui::vec2(width, height - 2. * GROUP_PADDING),
+                    egui::vec2(width, GROUP_HEIGHT - 2. * GROUP_PADDING),
                 );
-                x = rect.right();
+                x = rect.right() + TAB_GAP;
                 let mut button_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 if !self.section_available(button) {
                     button_ui.disable();
@@ -4261,14 +4322,14 @@ impl BenchUpApp {
                 if response.clicked() {
                     self.switch_main_section(button, ui.ctx());
                 }
-                buttons.push((button, label, position, show_label, symbol, response));
+                buttons.push((button, label, position, show_label, index, response));
             }
             left = group.right() + group_gap;
         }
 
         for (button, _, _, _, _, response) in &buttons {
             if *button != self.main_section && response.hovered() {
-                painter.rect_filled(response.rect, 6, controls.hover);
+                painter.rect_filled(response.rect, 8, controls.hover);
             }
         }
         if let Some((_, _, _, _, _, response)) =
@@ -4293,11 +4354,18 @@ impl BenchUpApp {
                     origin.y + edge(3, target.bottom() - origin.y),
                 ),
             );
-            painter
-                .with_clip_rect(gap)
-                .rect_filled(indicator, 6, controls.subtle);
+            let painter = painter.with_clip_rect(gap);
+            let shadow = egui::Shadow {
+                offset: [0, 1],
+                blur: 3,
+                spread: 0,
+                color: Color32::from_black_alpha(if dark { 100 } else { 28 }),
+            };
+            painter.add(shadow.as_shape(indicator, 8));
+            painter.rect(indicator, 8, tab, rule, egui::StrokeKind::Inside);
         }
-        for (button, label, position, show_label, symbol, response) in buttons {
+        for (button, label, position, show_label, group, response) in buttons {
+            let symbol = symbol_sizes[group];
             let rect = response.rect;
             let selected = button == self.main_section;
             response.widget_info(|| {
@@ -4308,9 +4376,12 @@ impl BenchUpApp {
                     button.label(),
                 )
             });
-            controls.paint_focus(ui, &response, 6);
+            controls.paint_focus(ui, &response, 8);
             let center = if show_label {
-                egui::pos2(rect.left() + BUTTON_PADDING + symbol / 2., rect.center().y)
+                egui::pos2(
+                    rect.left() + LEADING_PADDING[group] + symbol / 2.,
+                    rect.center().y,
+                )
             } else {
                 rect.center()
             };
@@ -4350,24 +4421,8 @@ impl BenchUpApp {
         } else {
             ("fullscreen", tr!("app.enter_fullscreen"))
         };
-        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
-            icons::line_icon(
-                ui.painter(),
-                args.rect.center(),
-                icon,
-                args.fallback_text_color,
-            );
-        });
-        let response = ui.add_enabled(
-            fullscreen || document.fullscreen_enabled(),
-            egui::Button::new(icon)
-                .min_size(egui::vec2(32., 32.))
-                .frame_when_inactive(false),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
-        });
-        if response.on_hover_text(label).clicked() {
+        let enabled = fullscreen || document.fullscreen_enabled();
+        if Self::app_bar_icon(ui, icon, label, label, enabled).clicked() {
             let transition = toggle_fullscreen();
             let ctx = ui.ctx().clone();
             wasm_bindgen_futures::spawn_local(async move {
@@ -4383,18 +4438,18 @@ impl BenchUpApp {
         let foreground = colors.ink;
         let ctx = ui.ctx().clone();
         egui::Panel::top("top_bar")
-            .exact_size(64.)
+            .exact_size(APP_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(Surfaces::for_ui(ui).header)
-                    .inner_margin(egui::Margin::symmetric(18, 12)),
+                    .inner_margin(APP_BAR_MARGIN),
             )
             .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     // Register the background first so buttons and text fields own their input.
                     let title_bar = ui.interact(
-                        ui.max_rect().expand2(egui::vec2(18., 12.)),
+                        ui.max_rect() + APP_BAR_MARGIN,
                         ui.scope_id().with("window_drag"),
                         Sense::click_and_drag(),
                     );
@@ -4449,7 +4504,7 @@ impl BenchUpApp {
                                 avatar.rect.center(),
                                 Align2::CENTER_CENTER,
                                 initial,
-                                FontId::proportional(16.),
+                                FontId::proportional(text_size::VALUE),
                                 foreground,
                             );
                         } else {
@@ -4475,69 +4530,57 @@ impl BenchUpApp {
                         } else {
                             ("fullscreen", tr!("app.enter_fullscreen"))
                         };
-                        if Self::icon_button(ui, icon, label, true, foreground) {
+                        if Self::app_bar_icon(ui, icon, label, label, true).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
                         }
                     }
                     #[cfg(target_arch = "wasm32")]
                     Self::fullscreen_button(ui);
-                    let suggestion_icon = egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
-                        icons::line_icon(
-                            ui.painter(),
-                            args.rect.center(),
-                            "suggest_feature",
-                            args.fallback_text_color,
-                        );
-                    });
+                    let label = tr!("app.suggest_a_feature");
+                    let tooltip = tr!("app.suggest_a_feature_on_github");
                     let suggestion = if compact_app_bar {
-                        egui::Button::new(suggestion_icon)
-                            .min_size(egui::vec2(32., 32.))
-                            .frame_when_inactive(false)
+                        Self::app_bar_icon(ui, "suggest_feature", label, tooltip, true)
                     } else {
-                        egui::Button::new((suggestion_icon, tr!("app.suggest_a_feature")))
+                        let icon = egui::Atom::paint(egui::vec2(16., 16.), |ui, args| {
+                            icons::sized_line_icon(
+                                ui.painter(),
+                                args.rect.center(),
+                                "suggest_feature",
+                                args.fallback_text_color,
+                                APP_BAR_ICON_SIZE,
+                            );
+                        });
+                        ui.scope(|ui| {
+                            ui.spacing_mut().button_padding.x = 12.;
+                            ui.spacing_mut().icon_spacing = 6.;
+                            ui.add(
+                                egui::Button::new((icon, label))
+                                    .min_size(egui::vec2(0., 32.))
+                                    .corner_radius(8),
+                            )
+                        })
+                        .inner
+                        .on_hover_text(tooltip)
                     };
-                    let suggestion = ui
-                        .add(suggestion)
-                        .on_hover_text(tr!("app.suggest_a_feature_on_github"));
                     suggestion.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            suggestion.enabled(),
-                            tr!("app.suggest_a_feature"),
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::Button, suggestion.enabled(), label)
                     });
                     if suggestion.clicked() {
                         crate::system_info::request_issue(&ctx);
                     }
-                    ui.scope(|ui| {
-                        let tooltip = if dark {
-                            tr!("app.switch_to_light_mode")
+                    let (icon, label) = if dark {
+                        ("sun", tr!("app.switch_to_light_mode"))
+                    } else {
+                        ("moon", tr!("app.switch_to_dark_mode"))
+                    };
+                    if Self::app_bar_icon(ui, icon, label, label, true).clicked() {
+                        self.pending_theme = Some(if dark {
+                            egui::Theme::Light
                         } else {
-                            tr!("app.switch_to_dark_mode")
-                        };
-                        let response = ui.add(
-                            egui::Button::new("")
-                                .min_size(egui::vec2(32., 32.))
-                                .frame_when_inactive(false),
-                        );
-                        icons::line_icon(
-                            ui.painter(),
-                            response.rect.center(),
-                            if dark { "sun" } else { "moon" },
-                            foreground,
-                        );
-                        response.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip)
+                            egui::Theme::Dark
                         });
-                        if response.on_hover_text(tooltip).clicked() {
-                            self.pending_theme = Some(if dark {
-                                egui::Theme::Light
-                            } else {
-                                egui::Theme::Dark
-                            });
-                            ctx.request_repaint();
-                        }
-                    });
+                        ctx.request_repaint();
+                    }
                     self.agent_status_chip(ui);
                     let mut section_gap = ui.available_rect_before_wrap();
                     let section_padding = ui.spacing().item_spacing.x;
@@ -4578,26 +4621,9 @@ impl BenchUpApp {
                                             )
                                         })
                                         .unwrap_or_else(|| action.to_owned());
-                                    let response = ui.add_enabled(
-                                        enabled,
-                                        egui::Button::new("")
-                                            .min_size(egui::vec2(32., 32.))
-                                            .frame_when_inactive(false),
-                                    );
-                                    icons::line_icon(
-                                        ui.painter(),
-                                        response.rect.center(),
-                                        kind,
-                                        foreground.gamma_multiply(if enabled { 1. } else { 0.3 }),
-                                    );
-                                    response.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::Role::Button,
-                                            enabled,
-                                            &tooltip,
-                                        )
-                                    });
-                                    if response.on_hover_text(&tooltip).clicked() {
+                                    if Self::app_bar_icon(ui, kind, &tooltip, &tooltip, enabled)
+                                        .clicked()
+                                    {
                                         self.undo(&ctx, redo);
                                     }
                                 }
@@ -4711,13 +4737,17 @@ impl BenchUpApp {
         let colors = Palette::for_ui(ui);
         if self.tool.is_measuring() && !self.measurement_precision_available() {
             if let Some(value) = self.measurement_value() {
-                ui.text_label(RichText::new(value).monospace().strong());
+                ui.text_label(RichText::new(value).monospace().semibold());
                 let label = if self.tool == Tool::Protractor {
                     tr!("app.angle")
                 } else {
                     tr!("app.distance")
                 };
-                ui.text_label(RichText::new(label).size(12.).color(colors.muted));
+                ui.text_label(
+                    RichText::new(label)
+                        .size(text_size::SECONDARY)
+                        .color(colors.muted),
+                );
             }
             return;
         }
@@ -4791,7 +4821,7 @@ impl BenchUpApp {
         }
         ui.text_label(
             RichText::new(self.precision_field_label())
-                .size(12.)
+                .size(text_size::SECONDARY)
                 .color(colors.muted),
         );
     }
@@ -4811,7 +4841,7 @@ impl BenchUpApp {
                 )
             };
             ui.text_strong(title);
-            ui.text_label(tool.instructions());
+            ui.text_label(crate::key_hint::plain(ui.ctx(), tool.instructions()));
             if self.main_section == MainSection::Shaping
                 && matches!(
                     tool,
@@ -4825,7 +4855,7 @@ impl BenchUpApp {
     fn tool_menu_item(&mut self, ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
         let colors = ControlPalette::for_ui(ui);
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 32.),
+            egui::vec2(ui.available_width(), crate::menu::ITEM_HEIGHT),
             Sense::click_and_drag(),
         );
         response.widget_info(|| {
@@ -4833,9 +4863,13 @@ impl BenchUpApp {
         });
         if active || response.contains_pointer() || response.has_focus() {
             ui.painter()
-                .rect_filled(rect, 6, if active { colors.subtle } else { colors.hover });
+                .rect_filled(
+                    rect,
+                    crate::menu::ITEM_RADIUS,
+                    if active { colors.subtle } else { colors.hover },
+                );
         }
-        colors.paint_focus(ui, &response, 6);
+        colors.paint_focus(ui, &response, crate::menu::ITEM_RADIUS);
         let color = if active || response.hovered() {
             colors.ink
         } else {
@@ -4845,18 +4879,17 @@ impl BenchUpApp {
             ui.painter(),
             Rect::from_center_size(
                 egui::pos2(rect.left() + 18., rect.center().y),
-                egui::vec2(22., 22.),
+                egui::vec2(20., 20.),
             ),
             tool,
             color,
         );
         let shortcut = self.general_settings.tool_shortcut(tool);
-        let label = ui.painter().layout_job(tool_rail::tool_label_layout(
-            tool.label(),
-            shortcut,
-            FontId::proportional(13.),
+        let label = ui.painter().layout_no_wrap(
+            tool.label().to_owned(),
+            FontId::proportional(text_size::BODY),
             color,
-        ));
+        );
         let label_rect = Align2::LEFT_CENTER
             .anchor_size(egui::pos2(rect.left() + 38., rect.center().y), label.size());
         ui.painter().galley(label_rect.min, label, color);
@@ -4864,7 +4897,7 @@ impl BenchUpApp {
             egui::pos2(rect.right() - 8., rect.center().y),
             Align2::RIGHT_CENTER,
             shortcut_input::key_label(shortcut),
-            FontId::proportional(11.),
+            FontId::proportional(text_size::SMALL),
             colors.muted,
         );
         self.tool_tooltip(response, tool)
@@ -4893,21 +4926,20 @@ impl BenchUpApp {
     fn sidebar_selection_heading(&mut self, ui: &mut egui::Ui, part: Option<u64>) {
         let colors = crate::theme::ControlPalette::for_ui(ui);
         let secondary = crate::theme::PartsTextColors::for_ui(ui);
-        let mut title_font = crate::theme::sidebar_title_font(ui.style());
-        title_font.size = 18.;
+        let title_font = semibold(text_size::TITLE);
         egui::Frame::NONE
             .inner_margin(egui::Margin {
                 left: sidebar::INSPECTOR_MARGIN + 6,
                 right: sidebar::INSPECTOR_MARGIN + 6,
-                top: 16,
-                bottom: 6,
+                top: 14,
+                bottom: 4,
             })
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.;
                 ui.spacing_mut().interact_size.y = 18.;
                 let title_height = ui.fonts_mut(|fonts| fonts.row_height(&title_font));
                 let group_height = ui
-                    .fonts_mut(|fonts| fonts.row_height(&FontId::proportional(11.)))
+                    .fonts_mut(|fonts| fonts.row_height(&FontId::proportional(text_size::SMALL)))
                     .max(ui.spacing().interact_size.y)
                     + 6.;
                 ui.set_min_height(title_height + ui.spacing().item_spacing.y + group_height);
@@ -4919,7 +4951,6 @@ impl BenchUpApp {
                             ui.text_label(
                                 RichText::new(tr!("app.nothing_selected"))
                                     .font(title_font)
-                                    .variation(b"wght", 600.)
                                     .color(secondary.muted),
                             );
                         },
@@ -4939,12 +4970,8 @@ impl BenchUpApp {
                     object.name.clone()
                 };
                 ui.add(
-                    crate::natural_text::Label::new(
-                        RichText::new(name)
-                            .font(title_font)
-                            .variation(b"wght", 600.),
-                    )
-                    .truncate(),
+                    crate::natural_text::Label::new(RichText::new(name).font(title_font))
+                        .truncate(),
                 );
                 ui.horizontal_wrapped(|ui| {
                     egui::Frame::new()
@@ -4954,14 +4981,14 @@ impl BenchUpApp {
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(sidebar::part_shape_label(model, object, size))
-                                    .size(11.)
+                                    .size(text_size::SMALL)
                                     .color(secondary.muted),
                             );
                         });
                     if count > 1 {
                         ui.text_label(
                             RichText::new(tr!("design.identical_parts", count = count))
-                                .size(13.)
+                                .size(text_size::BODY)
                                 .color(secondary.muted),
                         );
                     }
@@ -5002,21 +5029,17 @@ impl BenchUpApp {
             let units = self.doc.display.units;
             let unit = units.length.symbol();
             let secondary = crate::theme::PartsTextColors::for_ui(ui);
-            let mut caption_font = crate::theme::sidebar_title_font(ui.style());
-            caption_font.size = 11.;
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), 16.),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.text_label(
-                        RichText::new(tr!("cutting_view.size").to_uppercase())
-                            .font(caption_font)
-                            .variation(b"wght", 600.)
-                            .extra_letter_spacing(0.5)
-                            .color(secondary.muted),
-                    );
+                    ui.text_label(section_label(ui, tr!("cutting_view.size")));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.text_label(RichText::new(unit).size(11.).color(secondary.muted));
+                        ui.text_label(
+                            RichText::new(unit)
+                                .size(text_size::SMALL)
+                                .color(secondary.muted),
+                        );
                     });
                 },
             );
@@ -5045,41 +5068,23 @@ impl BenchUpApp {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(labels[column])
-                                    .size(11.)
+                                    .size(text_size::SMALL)
                                     .color(secondary.muted),
                             )
                             .truncate(),
                         )
                         .on_hover_text(labels[column]);
-                        let mut font = crate::theme::sidebar_title_font(ui.style());
-                        font.size = 16.;
-                        let mut layouter = |ui: &egui::Ui, value: &dyn egui::TextBuffer, _| {
-                            let job = egui::WidgetText::from(
-                                RichText::new(value.as_str())
-                                    .font(font.clone())
-                                    .variation(b"wght", 600.)
-                                    .color(colors.ink),
-                            )
-                            .into_layout_job(
-                                ui.style(),
-                                egui::FontSelection::Default,
-                                egui::Align::Min,
-                            );
-                            let mut job = std::sync::Arc::unwrap_or_clone(job);
-                            job.break_on_newline = false;
-                            ui.fonts_mut(|fonts| fonts.layout_job(job))
-                        };
                         selection_toolbar::dimension_field(
                             ui,
                             id,
                             display,
                             writable && lengths[column] > 1e-7,
-                            Some(&mut layouter),
                             |ui, edit| {
                                 ui.add(
                                     edit.frame(egui::Frame::NONE)
                                         .margin(egui::Margin::ZERO)
-                                        .font(font.clone())
+                                        .font(semibold(text_size::VALUE))
+                                        .text_color(colors.ink)
                                         .desired_width(ui.available_width()),
                                 )
                                 .accessible_name(labels[column])
@@ -5286,8 +5291,8 @@ impl BenchUpApp {
             if self.selected.len() != 1 || !has_objects {
                 ui.text_label(
                     RichText::new(tr!("app.selected", selection = selection))
-                        .size(17.)
-                        .strong(),
+                        .size(text_size::VALUE)
+                        .semibold(),
                 );
                 ui.add_space(12.);
             }
@@ -5413,8 +5418,8 @@ impl BenchUpApp {
             };
             ui.text_label(
                 RichText::new(tr!("app.selected", selection = selection))
-                    .size(17.)
-                    .strong(),
+                    .size(text_size::VALUE)
+                    .semibold(),
             );
             ui.add_space(12.);
         }
@@ -5456,12 +5461,16 @@ impl BenchUpApp {
         crate::inspector_table::inspector_field(
             ui,
             ("property", label),
-            RichText::new(label).size(12.).color(colors.muted),
+            RichText::new(label)
+                .size(text_size::SECONDARY)
+                .color(colors.muted),
             |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                     ui.add(
-                        crate::natural_text::Label::new(RichText::new(value).monospace().size(12.))
-                            .wrap(),
+                        crate::natural_text::Label::new(
+                            RichText::new(value).monospace().size(text_size::SECONDARY),
+                        )
+                        .wrap(),
                     )
                 })
                 .inner
@@ -8346,7 +8355,7 @@ impl BenchUpApp {
                         let background = if is_selected { ACCENT } else { colors.paper };
                         let galley = p.layout_no_wrap(
                             object.name.clone(),
-                            egui::FontId::proportional(13.),
+                            egui::FontId::proportional(text_size::BODY),
                             foreground,
                         );
                         let label = egui::Rect::from_center_size(position, galley.size());
@@ -8578,7 +8587,7 @@ impl BenchUpApp {
                 let color = self.axis_color(axis).lerp_to_gamma(colors.ink, 0.45);
                 let label = p.layout_no_wrap(
                     viewports::axis_name(axis).into(),
-                    FontId::proportional(12.),
+                    FontId::proportional(text_size::SECONDARY),
                     color,
                 );
                 let badge_size = label.size() + egui::vec2(29., 8.);
@@ -8691,7 +8700,8 @@ impl BenchUpApp {
                             Inference::Plane | Inference::Axis(_) | Inference::OnAxis(_)
                         )
                     {
-                        let galley = p.layout_no_wrap(label, FontId::proportional(11.), color);
+                        let galley =
+                            p.layout_no_wrap(label, FontId::proportional(text_size::SMALL), color);
                         p.rect_filled(
                             Rect::from_min_size(
                                 at - egui::vec2(6., 4.),
@@ -8722,7 +8732,7 @@ impl BenchUpApp {
                                     .display
                                     .units
                                     .format_length(start.distance(snap.point)),
-                                FontId::monospace(11.),
+                                FontId::monospace(text_size::SMALL),
                                 colors.ink,
                             );
                         }
@@ -8815,7 +8825,7 @@ impl BenchUpApp {
             });
             let galley = p.layout(
                 text,
-                FontId::monospace(12.),
+                FontId::monospace(text_size::SECONDARY),
                 if edit.error.is_some() {
                     colors.accent
                 } else {
@@ -8908,13 +8918,17 @@ impl BenchUpApp {
             ui.horizontal_centered(|ui| {
                 if path.is_empty() {
                     ui.add(
-                        egui::Label::new(RichText::new(tr!("app.model")).size(13.).strong())
-                            .selectable(false),
+                        egui::Label::new(
+                            RichText::new(tr!("app.model"))
+                                .size(text_size::BODY)
+                                .semibold(),
+                        )
+                        .selectable(false),
                     );
                     ui.text_label(RichText::new("/").color(colors.border));
                     ui.text_label(
                         RichText::new(tr!("app.no_group_open"))
-                            .size(12.)
+                            .size(text_size::SECONDARY)
                             .color(colors.muted),
                     );
                 } else {
@@ -8927,7 +8941,7 @@ impl BenchUpApp {
                         let name = &self.doc.model.objects[id].name;
                         if Some(*id) == self.doc.model.edit_context {
                             ui.add(
-                                egui::Label::new(RichText::new(name).strong()).selectable(false),
+                                egui::Label::new(RichText::new(name).semibold()).selectable(false),
                             );
                         } else if ui.link(name).clicked() {
                             destination = Some(Some(*id));
@@ -8942,7 +8956,6 @@ impl BenchUpApp {
         }
     }
     fn snapping_menu_contents(&mut self, ui: &mut egui::Ui) {
-        Self::menu_style(ui.style_mut());
         let edges_changed =
             Self::menu_checkbox(ui, &mut self.snap_to_edge, tr!("app.snap_to_edge"))
                 .on_hover_text(tr!(

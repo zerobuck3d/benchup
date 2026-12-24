@@ -1,5 +1,6 @@
 //! Shared layout for inspector tables: full width, fixed column boundaries,
 //! vertically centered cells, and inputs that fill their cell by default.
+use crate::theme::TextWeight as _;
 use eframe::egui::{self, Rect};
 
 const COLUMN_SPACING: f32 = 8.;
@@ -161,7 +162,7 @@ impl<const N: usize> InspectorTable<N> {
             cell.with_layout(egui::Layout::top_down(align[column]), |ui| {
                 // Truncated labels already show their full text on hover in egui.
                 ui.add(
-                    crate::natural_text::Label::new(egui::RichText::new(labels[column]).strong())
+                    crate::natural_text::Label::new(egui::RichText::new(labels[column]).semibold())
                         .truncate(),
                 );
             });

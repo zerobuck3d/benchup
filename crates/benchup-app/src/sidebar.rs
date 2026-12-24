@@ -6752,7 +6752,11 @@ fn nested_inspector_header(ui: &egui::Ui) -> bool {
 }
 
 fn inspector_header_height(ui: &egui::Ui, nested: bool) -> f32 {
-    let (padding, minimum) = if nested { (8., 28.) } else { (16., 36.) };
+    let (padding, minimum) = if nested {
+        (6., 26.)
+    } else {
+        (12., HEADER_ACTION_SIZE)
+    };
     (ui.text_style_height(&egui::TextStyle::Button) + padding).max(minimum)
 }
 
@@ -6866,8 +6870,7 @@ fn inspector_header(
         _ if openness.is_some() => trailing_edge - HEADER_CHEVRON_WIDTH,
         _ => trailing_edge,
     };
-    let font = crate::theme::sidebar_title_font(ui.style());
-    let title = RichText::new(title.to_uppercase()).font(font.clone()).variation(b"wght", 600.);
+    let title = section_label(ui, title);
     let secondary = crate::theme::PartsTextColors::for_ui(ui);
     if divider {
         painter.hline(rect.x_range(), rect.top(), Stroke::new(1., colors.border));
@@ -6881,15 +6884,7 @@ fn inspector_header(
         .map(str::to_owned)
         .or_else(|| count.map(|count| count.to_string()));
     let detail_galley = detail.map(|detail| {
-        painter.layout_no_wrap(
-            detail,
-            if compact {
-                egui::FontId::new(11., font.family)
-            } else {
-                egui::TextStyle::Small.resolve(ui.style())
-            },
-            detail_color,
-        )
+        painter.layout_no_wrap(detail, FontId::proportional(text_size::SMALL), detail_color)
     });
     let galley = egui::WidgetText::from(title).into_galley(
         ui,

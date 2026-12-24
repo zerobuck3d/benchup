@@ -305,6 +305,7 @@ fn paint_rim_section(
     area: Rect,
     section: &RimSection,
     colors: ControlPalette,
+    active: Color32,
 ) {
     let right = area.right() - 54.;
     let left = area.left() + 36.;
@@ -364,7 +365,7 @@ fn paint_rim_section(
     ));
     for (i, points) in paths {
         let color = if i == section.active {
-            colors.focus
+            active
         } else {
             colors.muted
         };
@@ -379,7 +380,7 @@ fn paint_rim_section(
             label + egui::vec2(2., 0.),
             Align2::LEFT_CENTER,
             shaping_length(section.cuts[i].unwrap().width),
-            FontId::proportional(10.),
+            FontId::proportional(text_size::TINY),
             color,
         );
     }
@@ -397,7 +398,7 @@ fn paint_rim_section(
         egui::pos2(dim - 4., area.bottom() - 4.),
         Align2::LEFT_BOTTOM,
         shaping_length(section.thickness),
-        FontId::proportional(10.),
+        FontId::proportional(text_size::TINY),
         colors.muted,
     );
 }
@@ -495,7 +496,7 @@ fn profile_grid(ui: &mut egui::Ui, current: &mut Profile) -> ProfileInteraction 
                                 response.rect.center(),
                                 Align2::CENTER_CENTER,
                                 profile.label(),
-                                FontId::proportional(12.),
+                                FontId::proportional(text_size::SECONDARY),
                                 colors.ink,
                             );
                         } else {
@@ -514,7 +515,7 @@ fn profile_grid(ui: &mut egui::Ui, current: &mut Profile) -> ProfileInteraction 
                             );
                             let mut label = egui::text::LayoutJob::simple(
                                 profile.label().to_owned(),
-                                FontId::proportional(12.),
+                                FontId::proportional(text_size::SECONDARY),
                                 colors.ink,
                                 width - 4.,
                             );
@@ -812,7 +813,7 @@ fn brush_input(
             cell.set_clip_rect(clip);
             let response = cell
                 .add(
-                    egui::Button::new(RichText::new(label).size(11.))
+                    egui::Button::new(RichText::new(label).size(text_size::SMALL))
                         .selected(*value)
                         .wrap(),
                 )
@@ -833,7 +834,7 @@ fn brush_input(
     cell.set_clip_rect(clip);
     cell.spacing_mut().item_spacing.y = 0.;
     cell.visuals_mut().button_frame = false;
-    cell.add(egui::Label::new(RichText::new(label).weak().size(11.)).truncate());
+    cell.add(egui::Label::new(RichText::new(label).weak().size(text_size::SMALL)).truncate());
     let response = cell
         .add_sized([cell.available_width(), cell.available_height()], input)
         .accessible_name(label);
@@ -872,7 +873,7 @@ impl BenchUpApp {
         let colors = Palette::for_ui(ui);
         let title = ui.painter().layout(
             if drill { tr!("drill.tool") } else { profile.label() }.into(),
-            sidebar_title_font(ui.style()),
+            semibold(text_size::BODY),
             colors.ink,
             inner_width - 22.,
         );
@@ -1625,12 +1626,7 @@ impl BenchUpApp {
                     .inner_margin(12)
                     .show(ui, |ui| {
                         ui.set_width(216.);
-                        ui.label(
-                            RichText::new(tr!("shaping.section").to_uppercase())
-                                .size(11.)
-                                .weak()
-                                .strong(),
-                        );
+                        ui.label(section_label(ui, tr!("shaping.section")));
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(216., 106.), Sense::hover());
                         if let Some(section) = section {
@@ -1639,6 +1635,7 @@ impl BenchUpApp {
                                 rect,
                                 section,
                                 ControlPalette::for_ui(ui),
+                                Palette::for_ui(ui).green,
                             );
                         } else {
                             profile_icon(
@@ -1808,7 +1805,7 @@ impl BenchUpApp {
                     };
                     let response = colors.dimension_frame(ui, 8, true, |ui| {
                         ui.set_width((field_width - 16.).max(1.));
-                        ui.label(RichText::new(label).weak().size(11.));
+                        ui.label(RichText::new(label).weak().size(text_size::SMALL));
                         ui.add(
                             egui::DragValue::new(&mut mm)
                                 .range(
@@ -1823,7 +1820,11 @@ impl BenchUpApp {
                     if let Some(flat) = show_flat {
                         colors.dimension_frame(ui, 8, false, |ui| {
                             ui.set_width((field_width - 16.).max(1.));
-                            ui.label(RichText::new(tr!("shaping.flat_left")).weak().size(11.));
+                            ui.label(
+                                RichText::new(tr!("shaping.flat_left"))
+                                    .weak()
+                                    .size(text_size::SMALL),
+                            );
                             ui.label(shaping_length(flat))
                         });
                     }

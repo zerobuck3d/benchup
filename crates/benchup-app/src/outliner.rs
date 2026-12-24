@@ -7,6 +7,9 @@ use egui::{AtomExt as _, collapsing_header::CollapsingState};
 use std::collections::BTreeMap;
 
 const MATERIAL_SWATCH_SIZE: f32 = 12.;
+// Rows in the parts tree repeat every 29 points, one of which separates highlights.
+const PART_ROW_HEIGHT: f32 = 28.;
+const PART_ROW_GAP: f32 = 1.;
 const ROOT_GEOMETRY_SECTION: &str = "outliner_geometry/None";
 
 #[derive(Clone, Copy)]
@@ -1131,7 +1134,7 @@ impl Outliner<'_> {
                     let dimensions = measurement.map(|value| {
                         egui::WidgetText::from(
                             RichText::new(value)
-                                .size(12.)
+                                .size(text_size::SECONDARY)
                                 .color(dim_color),
                         )
                         .into_galley(
@@ -1203,16 +1206,28 @@ impl Outliner<'_> {
                     minimum_height,
                 ));
                 let row = Rect::from_x_y_ranges(row_left..=row_right, row.y_range());
-                ui.place(
-                    row,
-                    egui::Button::selectable(selected, contents)
-                        .min_size(row.size())
-                        .gap(column_gap)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(8)
-                        .truncate()
-                        .sense(sense),
-                )
+                let mut button = egui::Button::selectable(selected, contents)
+                    .min_size(row.size())
+                    .gap(column_gap)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(8)
+                    .truncate()
+                    .sense(sense);
+                if selected {
+                    button = button.fill(crate::theme::ControlPalette::for_ui(ui).selected);
+                }
+                let response = ui.place(row, button);
+                // The button already has the focus ring. Rows only lack the border.
+                if response.has_focus() || response.is_pointer_button_down_on() {
+                    let focus = crate::theme::ControlPalette::for_ui(ui).focus;
+                    ui.painter().rect_stroke(
+                        response.rect,
+                        8,
+                        Stroke::new(1., focus),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                response
             })
             .inner;
         if response.secondary_clicked()
@@ -1520,17 +1535,18 @@ impl Outliner<'_> {
             let faint = PartsTextColors::for_ui(ui).faint;
             let heading = if self.grouping != PartsGrouping::Shape {
                 RichText::new(label)
-                    .font(crate::theme::sidebar_title_font(ui.style()))
-                    .variation(b"wght", 700.)
-                    .color(faint)
+                    .semibold()
+                    .color(crate::theme::ControlPalette::for_ui(ui).muted)
             } else {
-                RichText::new(label.to_uppercase())
-                    .size(11.)
-                    .strong()
-                    .color(faint)
+                section_label(ui, label)
             };
             ui.add(egui::Label::new(heading).truncate());
-            ui.label(RichText::new(count.to_string()).size(11.).color(faint));
+            ui.label(
+                RichText::new(count.to_string())
+                    .size(text_size::SMALL)
+                    .medium()
+                    .color(faint),
+            );
         });
         let id = ui.make_persistent_id(&key);
         let header = heading.response.rect;
@@ -2849,7 +2865,8 @@ mod tests {
         };
         let (output, mut previous_height) = frame(&mut app, 0., vec![]);
         let pos = text_position(&output, "Geometry").unwrap();
-        let selected_fill = ctx.global_style().visuals.selection.bg_fill;
+        let selected_fill =
+            crate::theme::ControlPalette::new(ctx.global_style().visuals.dark_mode).selected;
         let row_highlighted = |output: &egui::FullOutput| {
             output.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Rect(rect)
@@ -3042,12 +3059,7 @@ fn component_library_row(
         painter.rect_filled(rect, 8, colors.hover);
     }
     if response.has_focus() {
-        painter.rect_stroke(
-            rect,
-            8,
-            Stroke::new(1., colors.focus),
-            egui::StrokeKind::Inside,
-        );
+        colors.paint_focus_at(painter, rect, 8);
     }
 
     let center = egui::pos2(rect.left() + 23., rect.center().y);
@@ -3058,7 +3070,7 @@ fn component_library_row(
         egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), width, style)
     };
     let action = text(
-        RichText::new(tr!("sidebar.place_instance")).strong(),
+        RichText::new(tr!("sidebar.place_instance")).semibold(),
         egui::TextStyle::Small,
         rect.width() * 0.3,
     );
@@ -3068,7 +3080,11 @@ fn component_library_row(
     );
     let x = rect.left() + 46.;
     let name_width = (action_rect.left() - x - 8.).max(0.);
-    let title = text(RichText::new(name).strong(), egui::TextStyle::Body, name_width);
+    let title = text(
+        RichText::new(name).semibold(),
+        egui::TextStyle::Body,
+        name_width,
+    );
     let truncated = title.elided;
     let detail = text(RichText::new(instances), egui::TextStyle::Small, name_width);
     let y = center.y - (title.size().y + detail.size().y + 2.) * 0.5;
@@ -3137,12 +3153,12 @@ impl BenchUpApp {
         let focus_search = button.clicked() && open && !ui.input(|i| i.has_touch_screen());
         let screen = ui.ctx().content_rect();
         let width = (screen.width() - 36.).clamp(1., 336.);
-        egui::Popup::menu(&button)
+        crate::menu::popup(&button)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .gap(5.)
             .width(width + 24.)
-            .frame(egui::Frame::popup(ui.style()).inner_margin(12).corner_radius(10))
+            .frame(crate::menu::frame(ui, 12))
             .accessible_name(label)
             .show(|ui| {
                 ui.set_width(width);
@@ -3154,7 +3170,11 @@ impl BenchUpApp {
     fn component_library(&mut self, ui: &mut egui::Ui, list_height: f32, focus_search: bool) {
         const SCROLL_KEY: &str = "parts/component_library";
         let colors = crate::theme::ControlPalette::for_ui(ui);
-        ui.text_label(RichText::new(tr!("outliner.place_component")).size(18.).strong());
+        ui.text_label(
+            RichText::new(tr!("outliner.place_component"))
+                .size(text_size::TITLE)
+                .semibold(),
+        );
 
         let mut definitions = BTreeMap::new();
         for object in self.doc.model.objects.values() {
@@ -3341,18 +3361,45 @@ impl BenchUpApp {
             } else {
                 tr!("design.parts_selected", count = selected)
             };
-            ui.text_label(RichText::new(summary).color(text_colors.muted));
+            let action = tr!("design.select_identical");
+            let text_width = |ui: &egui::Ui, text: &str| {
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(text.into(), font, Color32::WHITE);
+                galley.size().x.ceil()
+            };
+            // Both texts share the row. The count gives way only beyond half of it,
+            // and the action elides in whatever remains.
+            let available = (ui.available_width() - ui.spacing().item_spacing.x).max(0.);
+            let action_width = text_width(ui, action);
+            let summary_width =
+                text_width(ui, &summary).min((available - action_width).max(available * 0.5));
+            ui.scope(|ui| {
+                ui.set_max_width(summary_width);
+                ui.add(
+                    crate::natural_text::Label::new(
+                        RichText::new(summary).color(text_colors.muted),
+                    )
+                    .truncate(),
+                );
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                let elided = ui.available_width() < action_width;
                 let enabled = !identical.is_empty();
                 ui.visuals_mut().hyperlink_color = if enabled {
                     colors.accent
                 } else {
                     text_colors.muted
                 };
-                if ui
-                    .add_enabled(enabled, egui::Link::new(tr!("design.select_identical")))
-                    .clicked()
-                {
+                let mut response = ui.add_enabled(enabled, egui::Link::new(action));
+                if elided {
+                    response = response
+                        .on_hover_text(action)
+                        .on_disabled_hover_text(action);
+                }
+                if response.clicked() {
                     self.selected.extend(identical);
                     self.hover = None;
                 }
@@ -3418,7 +3465,10 @@ impl BenchUpApp {
         )
         .horizontal_scroll_offset(0.)
         .show(ui, |ui| {
-            ui.spacing_mut().indent = 20.;
+            let spacing = ui.spacing_mut();
+            spacing.indent = 20.;
+            spacing.interact_size.y = PART_ROW_HEIGHT;
+            spacing.item_spacing.y = PART_ROW_GAP;
             ui.visuals_mut().indent_has_left_vline = true;
             let right_edge = ui.max_rect().right().min(ui.clip_rect().right());
             tree.level(ui, roots, None, right_edge);
@@ -3473,7 +3523,11 @@ impl BenchUpApp {
             ));
             let colors = Palette::for_ui(ui);
             let label = tr!("outliner.drag_move_objects", count = payload.ids.len());
-            let text = painter.layout_no_wrap(label, FontId::proportional(12.), colors.ink);
+            let text = painter.layout_no_wrap(
+                label,
+                FontId::proportional(text_size::SECONDARY),
+                colors.ink,
+            );
             let rect = Rect::from_min_size(
                 pointer + egui::vec2(16., 16.),
                 text.size() + egui::vec2(16., 10.),

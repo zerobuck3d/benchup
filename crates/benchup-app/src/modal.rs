@@ -1,7 +1,10 @@
 use benchup_core::tr;
 #[cfg(test)]
 use crate::test_ui::ContextExt as _;
-use crate::{icons, theme::Palette};
+use crate::{
+    icons,
+    theme::{Palette, TextWeight as _},
+};
 use eframe::egui::{self, Color32, Margin, Stroke};
 
 const RESIZE_OUTSET: f32 = 6.;
@@ -591,7 +594,7 @@ pub(crate) fn primary_button_with_icon(
             state.weak_bg_fill = fill;
             state.bg_stroke = Stroke::new(1., border);
         }
-        let label = egui::RichText::new(label).color(colors.surface).strong();
+        let label = egui::RichText::new(label).color(colors.surface).semibold();
         let button = match icon {
             Some(icon) => icons::labeled_button(icon, label, colors.surface),
             None => egui::Button::new(label),

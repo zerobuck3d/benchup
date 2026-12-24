@@ -425,7 +425,7 @@ impl BenchUpApp {
         let p = ui.painter().with_clip_rect(rect);
         let galley = p.layout(
             message,
-            FontId::proportional(13.),
+            FontId::proportional(text_size::BODY),
             color,
             (rect.width() - 32.).clamp(20., 520.),
         );

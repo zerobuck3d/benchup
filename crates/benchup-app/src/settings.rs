@@ -685,7 +685,7 @@ impl BenchUpApp {
             ui.text_label(
                 RichText::new(*title)
                     .small()
-                    .strong()
+                    .semibold()
                     .color(Palette::for_ui(ui).muted),
             );
             for &section in *sections {
@@ -785,7 +785,7 @@ impl BenchUpApp {
             Section::Navigation => {
                 self.navigation_settings_contents(ui);
                 ui.separator();
-                ui.text_label(RichText::new(tr!("settings.walking_person")).strong());
+                ui.text_label(RichText::new(tr!("settings.walking_person")).semibold());
                 inspector_field(ui, "walk_speed", tr!("settings.walking_speed"), |ui| {
                     ui.add(egui::DragValue::new(&mut self.general_settings.walk.speed_kmh)
                         .speed(0.1).range(0.5..=12.).suffix(" km/h"))

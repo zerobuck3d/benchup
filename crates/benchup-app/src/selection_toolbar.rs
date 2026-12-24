@@ -733,8 +733,8 @@ fn header(ui: &mut egui::Ui, content: Rect, summary: &Summary, colors: Palette) 
         name,
         egui::Label::new(
             RichText::new(&summary.name)
-                .size(13.)
-                .strong()
+                .size(text_size::BODY)
+                .semibold()
                 .color(colors.ink),
         )
         .truncate()
@@ -748,7 +748,7 @@ fn header(ui: &mut egui::Ui, content: Rect, summary: &Summary, colors: Palette) 
             details,
             egui::Label::new(
                 RichText::new(&summary.details)
-                    .size(12.)
+                    .size(text_size::SECONDARY)
                     .color(colors.muted),
             )
             .truncate()
@@ -779,19 +779,19 @@ fn dimension_input(
         cell.min + egui::vec2(8., 5.),
         Align2::LEFT_TOP,
         short,
-        FontId::proportional(11.),
+        FontId::proportional(text_size::SMALL),
         colors.muted,
     );
     let field = Rect::from_min_max(
         cell.min + egui::vec2(7., 15.),
         cell.max - egui::vec2(7., 4.),
     );
-    dimension_field(ui, id, display, editable, None, |ui, field_edit| {
+    dimension_field(ui, id, display, editable, |ui, field_edit| {
         let response = ui
             .put(
                 field,
                 field_edit
-                    .font(FontId::proportional(15.))
+                    .font(FontId::proportional(text_size::SUBTITLE))
                     .text_color(if editable { colors.ink } else { colors.muted })
                     .desired_width(field.width())
                     .frame(egui::Frame::NONE)
@@ -810,15 +810,11 @@ fn dimension_input(
     })
 }
 
-type DimensionLayouter<'a> =
-    &'a mut dyn FnMut(&egui::Ui, &dyn egui::TextBuffer, f32) -> std::sync::Arc<egui::Galley>;
-
 pub(super) fn dimension_field(
     ui: &mut egui::Ui,
     id: egui::Id,
     display: &str,
     editable: bool,
-    layouter: Option<DimensionLayouter<'_>>,
     layout: impl FnOnce(&mut egui::Ui, egui::TextEdit<'_>) -> egui::Response,
 ) -> Option<String> {
     let draft_id = egui::Id::unique(DIMENSION_DRAFT);
@@ -841,11 +837,6 @@ pub(super) fn dimension_field(
         .interactive(editable)
         .event_filter(event_filter)
         .char_limit(precision::MAX_INPUT_LEN);
-    let field = if let Some(layouter) = layouter {
-        field.layouter(layouter)
-    } else {
-        field
-    };
     let response = layout(ui, field);
     if response.gained_focus() {
         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
@@ -951,7 +942,7 @@ fn footer(
             ui.painter().rect_stroke(
                 rect,
                 8,
-                Stroke::new(1.5, colors.accent),
+                Stroke::new(1.5, colors.ink),
                 egui::StrokeKind::Inside,
             );
         }
@@ -968,7 +959,7 @@ fn footer(
                 .circle_filled(rect.center() + egui::vec2(x, 0.), 1.5, colors.muted);
         }
         if material_editable {
-            egui::Popup::menu(&response)
+            crate::menu::popup(&response)
                 .accessible_name(label)
                 .gap(5.)
                 .show(|ui| {

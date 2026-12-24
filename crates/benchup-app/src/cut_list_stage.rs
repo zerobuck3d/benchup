@@ -15,6 +15,8 @@ use cutting_view::{Pick, Totals};
 use sidebar::{DockSection, InspectorHeaderAction, InspectorSection, InspectorSide, SectionContents};
 
 const CENTRE_MIN_WIDTH: f32 = 360.;
+/// How much of the footer the labels button takes next to the PDF export.
+const LABELS_BUTTON_SHARE: f32 = 0.44;
 const TABLE_SCROLL: &str = "cut_list/table";
 
 /// The sections of the Cut list stage's sidebars.
@@ -148,15 +150,29 @@ impl SectionContents<CutListSection> for Sections<'_> {
 
     fn section_footer(&mut self, ui: &mut egui::Ui, _side: InspectorSide) {
         let enabled = !self.app.project.blocked();
-        ui.columns(2, |columns| {
-            self.labels |= columns[0].with_layout(
-                egui::Layout::top_down_justified(egui::Align::Center),
-                |ui| ui.add_enabled(
-                    enabled,
-                    icons::labeled_button("printer", tr!("common.labels"), Palette::for_ui(ui).ink),
-                ),
-            ).inner.clicked();
-            self.pdf |= workshop_controls::export_pdf_button(&mut columns[1], enabled && self.view.is_some()).clicked();
+        // The export label is the longer one in every language, so it gets the wider share.
+        let gap = ui.spacing().item_spacing.x;
+        let labels_width = ((ui.available_width() - gap) * LABELS_BUTTON_SHARE).floor();
+        ui.horizontal_top(|ui| {
+            self.labels |= ui
+                .allocate_ui_with_layout(
+                    egui::vec2(labels_width, 0.),
+                    egui::Layout::top_down_justified(egui::Align::Center),
+                    |ui| {
+                        ui.add_enabled(
+                            enabled,
+                            icons::labeled_button(
+                                "printer",
+                                tr!("common.labels"),
+                                Palette::for_ui(ui).ink,
+                            ),
+                        )
+                    },
+                )
+                .inner
+                .clicked();
+            self.pdf |=
+                workshop_controls::export_pdf_button(ui, enabled && self.view.is_some()).clicked();
         });
     }
 
@@ -344,13 +360,8 @@ impl BenchUpApp {
                 return;
             }
             let input_id = ui.make_persistent_id(("cut_allowance_input", id, current));
-            input = selection_toolbar::dimension_field(
-                ui,
-                input_id,
-                &display,
-                editable,
-                None,
-                |ui, edit| {
+            input =
+                selection_toolbar::dimension_field(ui, input_id, &display, editable, |ui, edit| {
                     ui.add(edit.desired_width(ui.available_width()))
                         .accessible_name(label)
                         .on_hover_text(hint)

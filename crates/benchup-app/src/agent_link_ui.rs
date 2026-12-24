@@ -235,7 +235,12 @@ impl BenchUpApp {
             Some(client) => format!("{text}\n{client}"),
             None => text.clone(),
         };
-        let label = ui.add(crate::natural_text::Label::new(RichText::new(text).size(12.).color(color)).truncate());
+        let label = ui.add(
+            crate::natural_text::Label::new(
+                RichText::new(text).size(text_size::SECONDARY).color(color),
+            )
+            .truncate(),
+        );
         label.on_hover_text(tooltip);
         // The dot reports the live connection; text and buttons report control.
         dot(ui, Color32::from_rgb(34, 197, 94));

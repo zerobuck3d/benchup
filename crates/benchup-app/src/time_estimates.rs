@@ -584,7 +584,12 @@ fn price_text(ui: &mut egui::Ui, text: RichText) {
 fn cost_group(ui: &mut egui::Ui, label: &str) {
     let colors = Palette::for_ui(ui);
     ui.separator();
-    ui.add(crate::natural_text::Label::new(RichText::new(label).small().strong().color(colors.muted)).truncate());
+    ui.add(
+        crate::natural_text::Label::new(
+            RichText::new(label).small().semibold().color(colors.muted),
+        )
+        .truncate(),
+    );
 }
 
 fn finishing_cost_rows(
@@ -628,10 +633,10 @@ fn finishing_cost_rows(
                         .unwrap_or_else(|| "—".into()),
                 };
                 if column >= 2 {
-                    price_text(ui, RichText::new(text).strong());
+                    price_text(ui, RichText::new(text).semibold());
                     return;
                 }
-                let mut lines = vec![RichText::new(text).strong()];
+                let mut lines = vec![RichText::new(text).semibold()];
                 if column == 0 {
                     if let Some(issue) = cost.issue {
                         lines.push(RichText::new(issue).small().color(colors.accent));
@@ -691,7 +696,15 @@ fn joinery_controls(ui: &mut egui::Ui, rows: &[JoineryRow], rates: &mut JoineryR
             .striped();
             table.row(ui, "joinery_headers", |column, ui| {
                 ui.text_label(
-                    RichText::new([tr!("time_estimates.joint"), tr!("time_estimates.count"), tr!("time_estimates.min_joint"), tr!("time_estimates.hands_on")][column]).strong(),
+                    RichText::new(
+                        [
+                            tr!("time_estimates.joint"),
+                            tr!("time_estimates.count"),
+                            tr!("time_estimates.min_joint"),
+                            tr!("time_estimates.hands_on"),
+                        ][column],
+                    )
+                    .semibold(),
                 );
             });
             for row in rows {
@@ -1483,8 +1496,7 @@ impl BenchUpApp {
                     ("material_cost", &required.material.name),
                     |column, ui| {
                         if column == 0 {
-                            let mut lines =
-                                vec![RichText::new(&required.material.name).strong()];
+                            let mut lines = vec![RichText::new(&required.material.name).semibold()];
                             if price.is_none() {
                                 lines.push(
                                     RichText::new(tr!("time_estimates.price_unavailable"))
@@ -1504,7 +1516,7 @@ impl BenchUpApp {
                             }
                             product_cell_text(ui, lines);
                         } else {
-                            price_text(ui, RichText::new(&values[column - 1]).strong());
+                            price_text(ui, RichText::new(&values[column - 1]).semibold());
                         }
                     },
                 );
@@ -1523,7 +1535,11 @@ impl BenchUpApp {
         if partial {
             inspector_inset(ui, false, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.text_label(RichText::new(tr!("time_estimates.estimate_incomplete")).strong().color(colors.accent));
+                ui.text_label(
+                    RichText::new(tr!("time_estimates.estimate_incomplete"))
+                        .semibold()
+                        .color(colors.accent),
+                );
                 if unpriced > 0 {
                     ui.text_label(tr!("time_estimates.stock_pieces_without_price", count = unpriced));
                 }
@@ -1653,7 +1669,7 @@ impl BenchUpApp {
                         if column == 0 {
                             ui.text_label(label);
                         } else {
-                            let text = RichText::new(&value).strong().color(value_color);
+                            let text = RichText::new(&value).semibold().color(value_color);
                             if key == "price" {
                                 price_text(ui, text);
                             } else {
@@ -1717,8 +1733,8 @@ impl BenchUpApp {
                     );
                     ui.text_label(
                         RichText::new(format_minutes(duration.work + duration.wait))
-                            .size(19.)
-                            .strong()
+                            .size(text_size::TITLE)
+                            .semibold()
                             .color(colors.green),
                     );
                     ui.separator();
@@ -1782,7 +1798,7 @@ impl BenchUpApp {
                                 }
                             }
                         };
-                        ui.text_label(RichText::new(text).small().strong());
+                        ui.text_label(RichText::new(text).small().semibold());
                     });
                     ui.text_label(
                         RichText::new(tr!("time_estimates.includes_final_drying_objects_dry_together_between_steps"))

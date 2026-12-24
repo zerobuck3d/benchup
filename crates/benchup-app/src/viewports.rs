@@ -342,8 +342,8 @@ impl BenchUpApp {
             && self.tool != Tool::Walk
         {
             match self.main_section {
-                MainSection::Joinery => { response.context_menu(|ui| self.joinery_viewport_menu(ui)); }
-                MainSection::Shaping => { response.context_menu(|ui| self.shaping_viewport_menu(ui)); }
+                MainSection::Joinery => crate::menu::context(&response, |ui| self.joinery_viewport_menu(ui)),
+                MainSection::Shaping => crate::menu::context(&response, |ui| self.shaping_viewport_menu(ui)),
                 _ => self.context_menu(&response),
             }
         }
@@ -370,7 +370,7 @@ impl BenchUpApp {
                 rect.center(),
                 Align2::CENTER_CENTER,
                 tr!("viewports.a_compatible_gpu_renderer_is_required_try_updating"),
-                FontId::proportional(15.),
+                FontId::proportional(text_size::SUBTITLE),
                 ACCENT,
             );
         }
@@ -461,7 +461,7 @@ impl BenchUpApp {
         let colors = Palette::for_ui(ui);
         let title = ui.painter().layout_no_wrap(
             tr!("viewports.axis_lock").into(),
-            sidebar_title_font(ui.style()),
+            semibold(text_size::BODY),
             colors.ink,
         );
         let status_color = if self.lock.is_some() {
@@ -471,7 +471,7 @@ impl BenchUpApp {
         };
         let status = ui.painter().layout(
             self.axis_lock_status(),
-            sidebar_title_font(ui.style()),
+            FontId::proportional(text_size::BODY),
             status_color,
             inner_width,
         );
@@ -486,7 +486,11 @@ impl BenchUpApp {
         let clear = tr!("common.clear");
         let clear_width = ui
             .painter()
-            .layout_no_wrap(clear.into(), FontId::proportional(13.), colors.ink)
+            .layout_no_wrap(
+                clear.into(),
+                FontId::proportional(text_size::BODY),
+                colors.ink,
+            )
             .size()
             .x;
         let columns = if inner_width >= 4. * (clear_width + 32.).max(44.) + 3. * TOOL_PANEL_GAP {
@@ -637,9 +641,9 @@ impl BenchUpApp {
                 colors.muted
             };
             let font = if axis.is_some() {
-                sidebar_title_font(ui.style())
+                medium(text_size::BODY)
             } else {
-                FontId::proportional(13.)
+                FontId::proportional(text_size::BODY)
             };
             let label =
                 ui.painter()
@@ -673,7 +677,7 @@ impl BenchUpApp {
                 keycap.center(),
                 Align2::CENTER_CENTER,
                 shortcut,
-                FontId::proportional(12.),
+                FontId::proportional(text_size::SECONDARY),
                 ink,
             );
             if exposed {
@@ -703,7 +707,7 @@ impl BenchUpApp {
         let painter = ui.painter().with_clip_rect(rect);
         let galley = painter.layout(
             notice.text.clone(),
-            FontId::proportional(12.),
+            FontId::proportional(text_size::SECONDARY),
             colors.ink,
             (rect.width() - 64.).clamp(1., 600.),
         );

@@ -908,7 +908,6 @@ impl BenchUpApp {
         let colors = crate::theme::ControlPalette::for_ui(ui);
         let secondary = crate::theme::PartsTextColors::for_ui(ui);
         let border = Stroke::new(1., Palette::for_ui(ui).border);
-        let family = crate::theme::sidebar_title_font(ui.style()).family;
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().button_padding.x = 8.;
         let widgets = &mut ui.visuals_mut().widgets;
@@ -967,7 +966,7 @@ impl BenchUpApp {
                 title,
                 0.,
                 egui::TextFormat {
-                    font_id: FontId::new(13., family.clone()),
+                    font_id: medium(text_size::BODY),
                     color: colors.ink,
                     ..Default::default()
                 },
@@ -976,7 +975,7 @@ impl BenchUpApp {
                 &format!("\n{names}"),
                 0.,
                 egui::TextFormat {
-                    font_id: FontId::new(11., family.clone()),
+                    font_id: FontId::proportional(text_size::SMALL),
                     color: secondary.muted,
                     ..Default::default()
                 },
@@ -1082,21 +1081,65 @@ impl BenchUpApp {
                 if response.hovered() {
                     self.outliner_hover.extend(members);
                 }
-                let fill = if selected {Surfaces::for_ui(ui).selected_row} else if response.hovered() || response.has_focus() {
-                        palette::quiet_fill(ui)
-                    } else {Color32::TRANSPARENT};
-                ui.painter().rect_filled(row,8,fill);
-                let center = egui::pos2(row.left()+17.,row.center().y);
-                let ink = if error.is_some() {Color32::from_rgb(183,113,19)} else {Color32::from_rgb(61,129,82)};
-                ui.painter().circle_filled(center,9.,ink.gamma_multiply(0.16));
-                if error.is_some() {ui.painter().text(center,Align2::CENTER_CENTER,"!",palette::label_font(12.),ink);}
-                else {palette::icon(ui,13,Rect::from_center_size(center,Vec2::splat(13.)),ink);}
-                let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(row.shrink2(egui::vec2(8.,0.))));
-                p.text(row.left_top()+egui::vec2(36.,6.),Align2::LEFT_TOP,&names,palette::label_font(13.),ui.visuals().text_color());
-                p.text(row.left_top()+egui::vec2(36.,23.),Align2::LEFT_TOP,&location,palette::label_font(11.5),palette::muted(ui));
-                response.widget_info(||egui::WidgetInfo::selected(egui::Role::RadioButton,ui.is_enabled(),selected,format!("{names} · {location}")));
+                let fill = if selected {
+                    ControlPalette::for_ui(ui).selected
+                } else if response.hovered() || response.has_focus() {
+                    palette::quiet_fill(ui)
+                } else {
+                    Color32::TRANSPARENT
+                };
+                ui.painter().rect_filled(row, 8, fill);
+                let center = egui::pos2(row.left() + 17., row.center().y);
+                let ink = if error.is_some() {
+                    Color32::from_rgb(183, 113, 19)
+                } else {
+                    Color32::from_rgb(61, 129, 82)
+                };
+                ui.painter()
+                    .circle_filled(center, 9., ink.gamma_multiply(0.16));
+                if error.is_some() {
+                    ui.painter().text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        "!",
+                        semibold(text_size::SECONDARY),
+                        ink,
+                    );
+                } else {
+                    palette::icon(
+                        ui,
+                        13,
+                        Rect::from_center_size(center, Vec2::splat(13.)),
+                        ink,
+                    );
+                }
+                let p = ui
+                    .painter()
+                    .with_clip_rect(ui.clip_rect().intersect(row.shrink2(egui::vec2(8., 0.))));
+                p.text(
+                    row.left_top() + egui::vec2(36., 6.),
+                    Align2::LEFT_TOP,
+                    &names,
+                    FontId::proportional(text_size::BODY),
+                    ui.visuals().text_color(),
+                );
+                p.text(
+                    row.left_top() + egui::vec2(36., 23.),
+                    Align2::LEFT_TOP,
+                    &location,
+                    FontId::proportional(text_size::SMALL),
+                    palette::muted(ui),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::RadioButton,
+                        ui.is_enabled(),
+                        selected,
+                        format!("{names} · {location}"),
+                    )
+                });
                 let status = error.unwrap_or(tr!("joinery.geometry_valid"));
-                response.context_menu(|ui| {
+                crate::menu::context(&response, |ui| {
                     Self::configure_entity_menu(ui);
                     if ui.add_enabled(
                         self.can_delete_saved_joint(id, ui.ctx()),
@@ -1277,8 +1320,13 @@ impl BenchUpApp {
                     vec![point + egui::vec2(0., -10.), point + egui::vec2(10., 9.), point + egui::vec2(-10., 9.)],
                     Color32::from_rgb(255, 199, 66), Stroke::new(1.5, Color32::from_rgb(94, 52, 0)),
                 ));
-                ui.painter().text(point + egui::vec2(0., 2.), Align2::CENTER_CENTER,
-                    "!", FontId::proportional(17.), Color32::from_rgb(65, 36, 0));
+                ui.painter().text(
+                    point + egui::vec2(0., 2.),
+                    Align2::CENTER_CENTER,
+                    "!",
+                    FontId::proportional(text_size::VALUE),
+                    Color32::from_rgb(65, 36, 0),
+                );
             } else {
                 // Separate outlines keep both mating parts visible at icon size.
                 for (index, path) in [
@@ -1296,7 +1344,7 @@ impl BenchUpApp {
             if response.clicked() {
                 self.open_saved_joint(id, ui.ctx());
             }
-            response.context_menu(|ui| {
+            crate::menu::context(&response, |ui| {
                 Self::configure_entity_menu(ui);
                 self.joinery_edit_menu_item(ui, id, &tr!("joinery.edit_wood_joint", id = id));
                 self.joinery_delete_menu_item(ui, id, tr!("joinery.delete_joint"));
@@ -1682,8 +1730,12 @@ impl BenchUpApp {
                 } else {
                     tr!("joinery.wood_joint_suspended", id = id, error = error)
                 };
-                let galley = p.layout(message,
-                    FontId::proportional(12.), text, (rect.width() - 48.).max(1.));
+                let galley = p.layout(
+                    message,
+                    FontId::proportional(text_size::SECONDARY),
+                    text,
+                    (rect.width() - 48.).max(1.),
+                );
                 let bounds = Rect::from_min_size(position, galley.size());
                 p.rect_filled(bounds.expand(6.), 4, background);
                 let height = bounds.height();

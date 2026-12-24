@@ -338,7 +338,7 @@ impl BenchUpApp {
             } else {
                 f32::INFINITY
             };
-            let text = p.layout(text, FontId::proportional(11.), color, wrap_width);
+            let text = p.layout(text, FontId::proportional(text_size::SMALL), color, wrap_width);
             let size = text.size() + padding;
             let inset = (size * 0.5 + egui::Vec2::splat(margin)).min(rect.size() * 0.5);
             let place = |dy| Rect::from_center_size(rect.shrink2(inset).clamp(point + egui::vec2(0., dy)), size);
