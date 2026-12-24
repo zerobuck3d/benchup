@@ -963,6 +963,39 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn color_theme_defaults_restores_and_saves_without_a_model_edit() {
+        let old: InspectorPreferences =
+            serde_json::from_str(r#"{"general":{"middle_mouse_pan":true}}"#).unwrap();
+        assert_eq!(old.general.color_theme, ColorTheme::BenchUp);
+        // A theme from a newer version must not discard the other preferences.
+        let unknown: InspectorPreferences = serde_json::from_str(
+            r#"{"general":{"middle_mouse_pan":true,"color_theme":"midnight"}}"#,
+        )
+        .unwrap();
+        assert_eq!(unknown.general.color_theme, ColorTheme::BenchUp);
+        assert!(unknown.general.middle_mouse_pan);
+
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let mut storage = Storage::default();
+        for theme in [ColorTheme::Workshop, ColorTheme::BenchUp] {
+            app.general_settings.color_theme = theme;
+            storage.flushed = false;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            assert!(app.dirty_since.is_none());
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            let restored_ctx = egui::Context::default();
+            restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
+            assert_eq!(restored.general_settings.color_theme, theme);
+            // The first frame already uses the restored theme.
+            eframe::App::raw_input_hook(&mut restored, &restored_ctx, &mut Default::default());
+            assert_eq!(ColorTheme::active(&restored_ctx), theme);
+        }
+    }
+
+    #[test]
     fn hold_v_to_orbit_defaults_on_and_saves_without_a_model_edit() {
         let old: InspectorPreferences =
             serde_json::from_str(r#"{"general":{"middle_mouse_pan":true}}"#).unwrap();

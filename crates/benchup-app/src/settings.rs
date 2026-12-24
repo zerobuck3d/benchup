@@ -196,6 +196,7 @@ impl NavigationType {
 pub(super) struct GeneralSettings {
     pub section: Section,
     pub language: String,
+    pub color_theme: ColorTheme,
     pub autosave: bool,
     pub navigation_type: NavigationType,
     pub middle_mouse_pan: bool,
@@ -226,6 +227,7 @@ impl Default for GeneralSettings {
         Self {
             section: Section::default(),
             language: DEFAULT_LANGUAGE.into(),
+            color_theme: ColorTheme::default(),
             autosave: true,
             navigation_type: NavigationType::default(),
             middle_mouse_pan: false,
@@ -700,6 +702,22 @@ impl BenchUpApp {
                     tr!("settings.autosave_project_locally"),
                 );
                 ui.text_weak(tr!("settings.autosave_off_hint"));
+                ui.separator();
+                ui.text_label(RichText::new(tr!("app.appearance")).strong());
+                // Light and dark mode are chosen in the title bar.
+                let theme = &mut self.general_settings.color_theme;
+                inspector_field(ui, "settings/color_theme", tr!("settings.color_theme"), |ui| {
+                    crate::theme::select_box("settings_color_theme")
+                        .width(ui.available_width())
+                        .selected_text(theme.label())
+                        .show_ui(ui, |ui| {
+                            for choice in ColorTheme::ALL {
+                                ui.selectable_value(theme, choice, choice.label());
+                            }
+                        })
+                        .response
+                });
+                ui.text_weak(tr!("settings.color_theme_hint"));
             }
             Section::Tools => {
                 ui.control_checkbox(

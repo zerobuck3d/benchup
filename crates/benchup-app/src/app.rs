@@ -1,3 +1,4 @@
+use crate::color_theme::{Appearance, ColorTheme, Surfaces, error_text, warning_text};
 #[cfg(test)]
 use crate::cutting_plan::CutReport;
 use crate::natural_text::TextUi as _;
@@ -2724,7 +2725,7 @@ impl BenchUpApp {
         }
         if self.tool == Tool::Scale {
             let parameters = (edit.center, value, edit.scale_constraint);
-            let display = display_scene::effective_display(&self.doc.display, &edit.base, false);
+            let display = display_scene::effective_display(&self.doc.display, &edit.base, Appearance { theme: Default::default(), dark: false });
             let gpu_factors = edit
                 .scale_preview
                 .as_ref()
@@ -4385,11 +4386,7 @@ impl BenchUpApp {
             .exact_size(64.)
             .frame(
                 egui::Frame::new()
-                    .fill(if dark {
-                        colors.canvas
-                    } else {
-                        Color32::from_gray(235)
-                    })
+                    .fill(Surfaces::for_ui(ui).header)
                     .inner_margin(egui::Margin::symmetric(18, 12)),
             )
             .show(ui, |ui| {
@@ -7258,7 +7255,7 @@ impl BenchUpApp {
     }
 
     fn add_drawing_preview(&self, mesh: &mut renderer::Mesh, camera: &Camera, ui: &egui::Ui) {
-        let colors = Palette::for_ui(ui);
+        let colors = Palette::for_model(ui);
         if matches!(self.tool, Tool::Router | Tool::Clean)
             && self.history_preview.is_none()
             && let Some(edge) = self.hover.and_then(|id| self.doc.model.edges.get(&id))
@@ -7328,6 +7325,7 @@ impl BenchUpApp {
                 })
             });
         let colors = Palette::for_ui(ui);
+        let model_colors = Palette::for_model(ui);
         let faces = FacePalette::for_ui(ui);
         let committed = self.history_preview.is_none()
             && self
@@ -7529,7 +7527,7 @@ impl BenchUpApp {
         let view = camera.view(size);
         let p = ui.painter().with_clip_rect(rect);
         let mut themed_display =
-            display_scene::effective_display(&self.doc.display, model, ui.visuals().dark_mode);
+            display_scene::effective_display(&self.doc.display, model, Appearance::for_ui(ui));
         // Include the effective guide visibility in the retained scene key
         // without changing the user's display preference when switching sections.
         themed_display.wood_joinery = self.joint_indicators_visible();
@@ -7676,7 +7674,7 @@ impl BenchUpApp {
                 ..display.clone()
             },
             surface_catalog: surface_catalog.clone(),
-            dark: ui.visuals().dark_mode,
+            appearance: Appearance::for_ui(ui),
             reference_bounds,
             tool: self.tool,
             selected: selected.clone(),
@@ -8134,21 +8132,21 @@ impl BenchUpApp {
                     let pending =
                         erasing.is_some_and(|ids| root.is_some_and(|id| ids.contains(&id)));
                     let color = if muted {
-                        colors.muted.gamma_multiply(0.55)
+                        model_colors.muted.gamma_multiply(0.55)
                     } else if root.is_none() && !outliner_hover {
                         if ui.visuals().dark_mode {
-                            colors.border
+                            model_colors.border
                         } else {
                             Color32::from_rgb(184, 193, 181)
                         }
                     } else if pending {
                         Color32::from_rgb(220, 91, 76)
                     } else if solid_hover {
-                        colors.green
+                        model_colors.green
                     } else if entity.locked {
                         Color32::from_rgb(90, 133, 176)
                     } else if joinery_color(e.id).is_some() {
-                        colors.ink
+                        model_colors.ink
                     } else if selected {
                         ACCENT
                     } else if hover
@@ -8157,9 +8155,9 @@ impl BenchUpApp {
                     {
                         ACCENT
                     } else if hover {
-                        colors.green
+                        model_colors.green
                     } else {
-                        colors.ink
+                        model_colors.ink
                     };
                     let (a, b) = model.points(e);
                     // Emphasis changes the surrounding geometry, preserving interaction feedback.
@@ -8217,7 +8215,7 @@ impl BenchUpApp {
                     mesh.draw_edges(&wireframe_draws, false, false);
                 }
             }
-            self.add_route_selection(&mut mesh, camera, model, colors.accent, colors.green);
+            self.add_route_selection(&mut mesh, camera, model, model_colors.accent, model_colors.green);
             self.add_drawing_preview(&mut mesh, camera, ui);
             if let Some(preview) = &self.paste_preview {
                 self.paste_face_cache.update(&preview.clipboard.model);
@@ -8237,7 +8235,7 @@ impl BenchUpApp {
                     .filter(|e| !preview.clipboard.model.is_hidden(e.id))
                 {
                     let (a, b) = preview.clipboard.model.points(edge);
-                    mesh.world_line(camera, a + offset, b + offset, 2.4, colors.green);
+                    mesh.world_line(camera, a + offset, b + offset, 2.4, model_colors.green);
                 }
             }
             mesh.set_entity(None);
@@ -8277,7 +8275,7 @@ impl BenchUpApp {
             let mut overlay = renderer::Mesh::cached(camera, size, &mut self.drill_overlay);
             overlay.set_pixels_per_point(ui.ctx().pixels_per_point());
             overlay.set_display(display);
-            self.drill_overlay_lines(&mut overlay, colors.accent, colors.green);
+            self.drill_overlay_lines(&mut overlay, model_colors.accent, model_colors.green);
             overlay.paint_cached(&p, rect, &mut self.drill_overlay);
         }
         self.scene_cache.last_edit_context = model.edit_context;
@@ -9122,7 +9120,7 @@ impl BenchUpApp {
         let colors = Palette::for_ui(ui);
         let ctx = ui.ctx().clone();
         let [r, g, b] =
-            crate::environment::for_theme(&self.doc.display, ui.visuals().dark_mode).background;
+            crate::environment::for_theme(&self.doc.display, Appearance::for_ui(ui)).background;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(r, g, b)))
             .show(ui, |ui| {
@@ -9585,6 +9583,7 @@ impl eframe::App for BenchUpApp {
         if let Some(theme) = self.pending_theme.take() {
             ctx.set_theme(theme);
         }
+        crate::theme::set_color_theme(ctx, self.general_settings.color_theme);
         if self.main_section.has_modeling_tools() {
             self.space_mouse.filter_input(raw_input);
         }

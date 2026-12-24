@@ -281,7 +281,7 @@ impl Preferences {
                 size = scale * 1000.
             ));
         } else {
-            ui.colored_label(egui::Color32::RED, tr!("export_scale.invalid_ratio"));
+            ui.colored_label(error_text(ui, egui::Color32::RED), tr!("export_scale.invalid_ratio"));
         }
         ui.text_weak(tr!("export_scale.stl_units_hint"));
         ui.text_weak(tr!("export_scale.manage_presets_hint"));

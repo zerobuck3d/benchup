@@ -4,9 +4,12 @@ use crate::natural_text::TextUi as _;
 use crate::inspector_table::{Column, InspectorTable};
 use eframe::egui::{self, Color32, Rect};
 use benchup_core::{Camera, DisplaySettings, Projection};
+use crate::color_theme::{Appearance, viewport_background};
 
 /// Adapt the default environment without changing saved or custom project colors.
-pub fn for_theme(display: &DisplaySettings, dark: bool) -> DisplaySettings {
+pub fn for_theme(display: &DisplaySettings, appearance: impl Into<Appearance>) -> DisplaySettings {
+    let appearance = appearance.into();
+    let dark = appearance.dark;
     const LEGACY_BACKGROUND: [u8; 3] = [240, 242, 234];
     const PREVIOUS_BACKGROUND: [u8; 3] = [244; 3];
     let mut themed = display.clone();
@@ -17,7 +20,11 @@ pub fn for_theme(display: &DisplaySettings, dark: bool) -> DisplaySettings {
         || display.background == PREVIOUS_BACKGROUND
         || (!display.environment_horizon && legacy_default)
     {
-        themed.background = if dark {
+        themed.background = if let Some(background) = viewport_background(appearance)
+            && (dark || !display.environment_horizon)
+        {
+            background
+        } else if dark {
             [32; 3]
         } else if display.environment_horizon {
             display.background
@@ -25,7 +32,7 @@ pub fn for_theme(display: &DisplaySettings, dark: bool) -> DisplaySettings {
             defaults.background
         };
     } else if dark && legacy_default {
-        themed.background = [28, 34, 30];
+        themed.background = viewport_background(appearance).unwrap_or([28, 34, 30]);
     }
     if dark {
         for (color, light, dark) in [
@@ -207,7 +214,7 @@ pub fn controls(ui: &mut egui::Ui, display: &mut DisplaySettings) {
             tr!("environment.sky_and_ground"),
         );
     });
-    let mut themed = for_theme(display, ui.visuals().dark_mode);
+    let mut themed = for_theme(display, Appearance::for_ui(ui));
     ui.separator();
     let mut table =
         InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::flex(1.)]).centered();
@@ -285,7 +292,7 @@ pub fn controls(ui: &mut egui::Ui, display: &mut DisplaySettings) {
 }
 
 pub fn background_control(ui: &mut egui::Ui, display: &mut DisplaySettings) -> egui::Response {
-    let mut background = for_theme(display, ui.visuals().dark_mode).background;
+    let mut background = for_theme(display, Appearance::for_ui(ui)).background;
     let response = ui.color_edit_button_srgb(&mut background);
     if response.changed() {
         display.background = background;
@@ -447,6 +454,28 @@ mod tests {
             restored.display.ground_color,
             DisplaySettings::default().ground_color
         );
+    }
+
+    #[test]
+    fn workshop_changes_only_a_background_the_user_has_not_chosen() {
+        use crate::color_theme::ColorTheme::Workshop;
+        let themed = |display: &DisplaySettings, dark| {
+            for_theme(display, Appearance { theme: Workshop, dark })
+        };
+        let mut display = DisplaySettings::default();
+        assert_eq!(themed(&display, false).background, [245, 244, 241]);
+        assert_eq!(themed(&display, true).background, [31, 30, 26]);
+        for dark in [false, true] {
+            let expected = DisplaySettings {
+                background: themed(&display, dark).background,
+                ..for_theme(&display, dark)
+            };
+            assert_eq!(themed(&display, dark), expected);
+        }
+        display.background = [97, 111, 105];
+        for dark in [false, true] {
+            assert_eq!(themed(&display, dark).background, display.background);
+        }
     }
 
     #[test]

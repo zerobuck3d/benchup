@@ -207,7 +207,7 @@ impl BenchUpApp {
                         && self.modeling.is_none()
                         && self.joint_highlight_preview_key().is_none())
                         .then(|| self.scene_cache.capture_resident(
-                            &capture_display(source, ctx.global_style().visuals.dark_mode),
+                            &capture_display(source, Appearance::of(ctx)),
                             self.render_model.shared(), self.render_model.revision(),
                         )).flatten()
                         .map(|scene| (scene, screenshots::visible_points_with_entities(
@@ -327,10 +327,10 @@ fn screenshot_controls(
         }
     });
     if let Err(error) = settings.validate() {
-        ui.text_colored_label(ACCENT, error);
+        ui.text_colored_label(error_text(ui, ACCENT), error);
     }
     if let Some(error) = error {
-        ui.text_colored_label(ACCENT, error);
+        ui.text_colored_label(error_text(ui, ACCENT), error);
     }
 }
 
@@ -520,13 +520,13 @@ pub(super) fn paint_paper(
 
 // Preserve the viewport's effective shadows, materials, theme and fog colors.
 // Export hides editing aids without silently choosing a different render style.
-fn capture_document(doc: &Document, dark: bool) -> Document {
+fn capture_document(doc: &Document, appearance: impl Into<Appearance>) -> Document {
     // Large imports can have more undo history than geometry. Capture only the scene.
     let mut source = Document {
         name: doc.name.clone(),
         model: doc.model.clone(),
         camera: doc.camera.clone(),
-        display: capture_display(doc, dark),
+        display: capture_display(doc, appearance),
         ..Default::default()
     };
     source.model.edit_context = None;
@@ -535,8 +535,8 @@ fn capture_document(doc: &Document, dark: bool) -> Document {
     source
 }
 
-pub(super) fn capture_display(doc: &Document, dark: bool) -> benchup_core::DisplaySettings {
-    let mut display = display_scene::effective_display(&doc.display, &doc.model, dark);
+pub(super) fn capture_display(doc: &Document, appearance: impl Into<Appearance>) -> benchup_core::DisplaySettings {
+    let mut display = display_scene::effective_display(&doc.display, &doc.model, appearance);
     display.axes = false;
     display.grid = false;
     display.guides = false;
@@ -666,7 +666,12 @@ impl Capture {
         apply(&ctx);
         // Drawings are ink on white paper, including when the editor is dark.
         let drawing = matches!(&doc, std::borrow::Cow::Owned(_));
-        let dark = !drawing && parent.global_style().visuals.dark_mode;
+        let appearance = if drawing {
+            Appearance { theme: Default::default(), dark: false }
+        } else {
+            Appearance::of(parent)
+        };
+        appearance.theme.store(&ctx);
         ctx.set_visuals(if drawing { egui::Visuals::light() } else { parent.global_style().visuals.clone() });
         let scale = viewport_scale.unwrap_or_else(|| (page_size[0] as f32 / settings.pixels()[0] as f32
             * settings.dpi.clamp(72, 300) as f32
@@ -732,9 +737,9 @@ impl Capture {
         let mut sheet_offsets=Vec::new();
         let mut app = retained.is_none().then(|| {
             let source = match doc {
-                std::borrow::Cow::Borrowed(doc) => capture_document(doc, dark),
+                std::borrow::Cow::Borrowed(doc) => capture_document(doc, appearance),
                 std::borrow::Cow::Owned(mut drawing) => {
-                    drawing.display = capture_display(&drawing, dark);
+                    drawing.display = capture_display(&drawing, appearance);
                     drawing
                 }
             };

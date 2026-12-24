@@ -554,7 +554,7 @@ impl BenchUpApp {
                 && self.history_preview.is_none() && self.modeling.is_none()
                 && self.joint_highlight_preview_key().is_none())
                 .then(|| self.scene_cache.capture_resident(
-                    &super::screenshot_dialog::capture_display(&self.doc, ctx.global_style().visuals.dark_mode),
+                    &super::screenshot_dialog::capture_display(&self.doc, Appearance::of(ctx)),
                     self.render_model.shared(), self.render_model.revision(),
                 )).flatten().map(|scene| (scene, crate::screenshots::visible_points_with_entities(&self.doc.model, &self.entity_cache)));
             match super::screenshot_dialog::Capture::with_scene(

@@ -287,11 +287,8 @@ impl BenchUpApp {
             .min(760.)
             .max(160.);
         let (fill, ink, border) = if ui.visuals().dark_mode {
-            (
-                Color32::from_rgb(59, 63, 65),
-                Color32::from_rgb(245, 245, 245),
-                Stroke::NONE,
-            )
+            let surfaces = Surfaces::for_ui(ui);
+            (surfaces.hint, surfaces.hint_ink, Stroke::NONE)
         } else {
             let palette = Palette::for_ui(ui);
             (palette.paper, palette.ink, Stroke::new(1., palette.border))

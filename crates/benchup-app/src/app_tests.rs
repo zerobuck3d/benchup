@@ -943,6 +943,49 @@ fn theme_toggle_applies_before_the_next_frame() {
 }
 
 #[test]
+fn choosing_a_color_theme_in_settings_recolors_the_next_frame() {
+    let mut h = Harness::new();
+    h.ctx.set_theme(egui::Theme::Light);
+    h.app.settings_open = true;
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let picker = accessible_control_position(&mut h, tr!("settings.color_theme"));
+    h.click(picker);
+    let workshop = accessible_control_position(&mut h, tr!("settings.color_theme_workshop"));
+    h.click(workshop);
+    assert_eq!(h.app.general_settings.color_theme, ColorTheme::Workshop);
+
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        h.ctx.set_theme(theme);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        assert_eq!(h.ctx.theme(), theme);
+        let dark = theme == egui::Theme::Dark;
+        let colors = Palette::new(Appearance { theme: ColorTheme::Workshop, dark });
+        let header = Surfaces::new(Appearance { theme: ColorTheme::Workshop, dark }).header;
+        let [r, g, b] = crate::environment::for_theme(
+            &h.app.doc.display,
+            Appearance { theme: ColorTheme::Workshop, dark },
+        )
+        .background;
+        let fills: BTreeSet<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) => Some(rect.fill.to_array()),
+                _ => None,
+            })
+            .collect();
+        for expected in [header, colors.paper, Color32::from_rgb(r, g, b)] {
+            assert!(fills.contains(&expected.to_array()), "{theme:?}: {expected:?}");
+        }
+        let old = Palette::new(Appearance { theme: ColorTheme::BenchUp, dark });
+        for stale in [old.paper, old.canvas] {
+            assert!(!fills.contains(&stale.to_array()), "{theme:?}: {stale:?}");
+        }
+    }
+}
+
+#[test]
 fn planning_tabs_require_a_part_in_both_full_and_compact_layouts() {
     for width in [1440., 800.] {
         let mut h = Harness::new();

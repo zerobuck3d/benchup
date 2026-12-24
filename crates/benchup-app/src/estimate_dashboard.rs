@@ -134,11 +134,13 @@ struct Paper {
 }
 
 impl Paper {
-    fn new(dark: bool) -> Self {
-        let colors = Palette::new(dark);
+    fn new(appearance: impl Into<Appearance>) -> Self {
+        let appearance = appearance.into();
+        let colors = Palette::new(appearance);
+        let surfaces = Surfaces::new(appearance);
         Self {
-            bg: if dark { colors.paper } else { colors.canvas },
-            panel: colors.surface,
+            bg: surfaces.estimate,
+            panel: surfaces.estimate_card,
             line: colors.border,
             ink: colors.ink,
             muted: colors.muted,
@@ -1666,7 +1668,7 @@ impl BenchUpApp {
         ui: &mut Ui,
         reveal: Option<BreakdownCategory>,
     ) {
-        let p = Paper::new(ui.visuals().dark_mode);
+        let p = Paper::new(Appearance::for_ui(ui));
         let d = Data::frame(self, ui.ctx());
         let curr = self.general_settings.stock.currency.clone();
         let totals = self.estimate_pricing.totals(

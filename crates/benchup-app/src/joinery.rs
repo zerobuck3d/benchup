@@ -1082,8 +1082,7 @@ impl BenchUpApp {
                 if response.hovered() {
                     self.outliner_hover.extend(members);
                 }
-                let fill = if selected && !ui.visuals().dark_mode {Color32::from_rgb(251,232,229)}
-                    else if selected {ui.visuals().selection.bg_fill} else if response.hovered() || response.has_focus() {
+                let fill = if selected {Surfaces::for_ui(ui).selected_row} else if response.hovered() || response.has_focus() {
                         palette::quiet_fill(ui)
                     } else {Color32::TRANSPARENT};
                 ui.painter().rect_filled(row,8,fill);
