@@ -1980,6 +1980,42 @@ fn drawings_remove_assembly_save_empty_set_and_add_again() {
 }
 
 #[test]
+fn app_bar_tabs_and_buttons_share_their_heights() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.size.x = 1440.;
+    h.ctx.enable_accesskit();
+    let mut nodes = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        if let Some(update) = frame.platform_output.accesskit_update {
+            nodes.extend(update.nodes);
+        }
+    }
+    let size = |label: &str| {
+        nodes
+            .values()
+            .filter(|node| node.label() == Some(label))
+            .filter_map(|node| node.bounds())
+            .find(|bounds| bounds.y1 <= 64.)
+            .map(|bounds| (bounds.width().round(), bounds.height().round()))
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    };
+    for label in ["Design", "Joinery", "Shaping", "Cut list", "Estimate", "Drawings"] {
+        assert_eq!(size(label).1, 34., "{label}");
+    }
+    let theme = if h.ctx.global_style().visuals.dark_mode {
+        tr!("app.switch_to_light_mode")
+    } else {
+        tr!("app.switch_to_dark_mode")
+    };
+    for label in [tr!("common.undo"), tr!("common.redo"), theme] {
+        assert_eq!(size(label), (32., 32.), "{label}");
+    }
+    assert_eq!(size(tr!("app.suggest_a_feature")).1, 32.);
+}
+
+#[test]
 fn app_bar_indicator_slides_and_retargets_between_sections() {
     let mut h = Harness::new();
     crate::test_ui::add_part(&mut h.app.doc.model);

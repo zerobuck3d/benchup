@@ -318,7 +318,7 @@ fn hints_mark_the_same_number_of_keys_in_every_language() {
 }
 
 #[test]
-fn the_open_stage_has_a_heavier_label_and_the_bar_keeps_its_layout() {
+fn stage_labels_share_a_medium_weight_and_the_bar_keeps_its_layout() {
     let mut h = Harness::new();
     let family = |output: &egui::FullOutput, label: &str| {
         let mut found = None;
@@ -332,7 +332,6 @@ fn the_open_stage_has_a_heavier_label_and_the_bar_keeps_its_layout() {
         });
         found.unwrap_or_else(|| panic!("Missing stage {label}"))
     };
-    let regular = FontId::proportional(crate::theme::text_size::BODY);
     let medium = crate::theme::medium(crate::theme::text_size::BODY);
     let left = |output: &egui::FullOutput| {
         let mut left = f32::INFINITY;
@@ -348,10 +347,10 @@ fn the_open_stage_has_a_heavier_label_and_the_bar_keeps_its_layout() {
     };
     let design = h.frame(vec![], egui::Modifiers::NONE);
     assert_eq!(family(&design, tr!("app.main_section.design")), medium);
-    assert_eq!(family(&design, tr!("app.main_section.joinery")), regular);
+    assert_eq!(family(&design, tr!("app.main_section.joinery")), medium);
     h.app.main_section = MainSection::Joinery;
     let joinery = h.frame(vec![], egui::Modifiers::NONE);
-    assert_eq!(family(&joinery, tr!("app.main_section.design")), regular);
+    assert_eq!(family(&joinery, tr!("app.main_section.design")), medium);
     assert_eq!(family(&joinery, tr!("app.main_section.joinery")), medium);
     assert_eq!(left(&design), left(&joinery));
 }
