@@ -270,7 +270,7 @@ fn scenes() -> Vec<Scene> {
             h.app
                 .switch_main_section(MainSection::Shaping, &h.ctx.clone());
             h.time += 1.;
-            let pos = h.app.viewport.center() + egui::vec2(250., 250.);
+            let pos = h.app.viewport.center() + egui::vec2(250., 80.);
             let output = right_click(h, pos);
             let pos = menu_text_position(&output, tr!("shaping.routing"));
             hover(h, pos);
