@@ -227,6 +227,18 @@ fn scenes() -> Vec<Scene> {
         ("app-menu-view", "en_US", SIZE, |h| {
             main_menu(h, &[tr!("app.view"), tr!("view_controls.sections")])
         }),
+        ("app-menu-keyboard", "en_US", SIZE, |h| {
+            h.open_main_menu();
+            for key in [
+                Key::ArrowDown,
+                Key::ArrowRight,
+                Key::ArrowDown,
+                Key::ArrowDown,
+            ] {
+                h.key(key);
+                h.frame(vec![], egui::Modifiers::NONE);
+            }
+        }),
         ("app-menu-help", "en_US", SIZE, |h| {
             main_menu(h, &[tr!("app.help")])
         }),
