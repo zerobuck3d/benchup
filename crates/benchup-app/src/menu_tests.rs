@@ -316,3 +316,61 @@ fn hints_mark_the_same_number_of_keys_in_every_language() {
         assert_eq!(counts, [counts[0]; 7], "{key}");
     }
 }
+
+#[test]
+fn the_open_stage_has_a_heavier_label_and_the_bar_keeps_its_layout() {
+    let mut h = Harness::new();
+    let family = |output: &egui::FullOutput, label: &str| {
+        let mut found = None;
+        each_shape(output, |shape| {
+            if let egui::Shape::Text(text) = shape
+                && text.galley.job.text == label
+                && text.pos.y < 64.
+            {
+                found = Some(text.galley.job.sections[0].format.font_id.clone());
+            }
+        });
+        found.unwrap_or_else(|| panic!("Missing stage {label}"))
+    };
+    let regular = FontId::proportional(crate::theme::text_size::BODY);
+    let medium = crate::theme::medium(crate::theme::text_size::BODY);
+    let left = |output: &egui::FullOutput| {
+        let mut left = f32::INFINITY;
+        each_shape(output, |shape| {
+            if let egui::Shape::Rect(rect) = shape
+                && rect.corner_radius == egui::CornerRadius::same(11)
+                && rect.rect.bottom() < 64.
+            {
+                left = left.min(rect.rect.left());
+            }
+        });
+        left
+    };
+    let design = h.frame(vec![], egui::Modifiers::NONE);
+    assert_eq!(family(&design, tr!("app.main_section.design")), medium);
+    assert_eq!(family(&design, tr!("app.main_section.joinery")), regular);
+    h.app.main_section = MainSection::Joinery;
+    let joinery = h.frame(vec![], egui::Modifiers::NONE);
+    assert_eq!(family(&joinery, tr!("app.main_section.design")), regular);
+    assert_eq!(family(&joinery, tr!("app.main_section.joinery")), medium);
+    assert_eq!(left(&design), left(&joinery));
+}
+
+#[test]
+fn the_active_viewport_segment_is_dark() {
+    let mut h = Harness::new();
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let colors = ControlPalette::new(h.ctx.global_style().visuals.dark_mode);
+    let label = text_position(&output, tr!("screenshots.front"));
+    let mut fills = Vec::new();
+    each_shape(&output, |shape| {
+        if let egui::Shape::Rect(rect) = shape
+            && rect.fill == colors.ink
+            && (rect.rect.center().y - label.y).abs() < 4.
+        {
+            fills.push(rect.rect);
+        }
+    });
+    assert!(!fills.is_empty());
+    assert!(fills.iter().all(|rect| !rect.contains(label)));
+}

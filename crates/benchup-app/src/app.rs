@@ -4158,9 +4158,11 @@ impl BenchUpApp {
             entries
                 .iter()
                 .map(|&button| {
+                    // Every stage has room for the heavier label it gets when open,
+                    // so the bar keeps its layout when the stage changes.
                     let label = painter.layout_no_wrap(
                         button.label().into(),
-                        FontId::proportional(text_size::BODY),
+                        crate::theme::medium(text_size::BODY),
                         Color32::PLACEHOLDER,
                     );
                     (button, label)
@@ -4354,6 +4356,15 @@ impl BenchUpApp {
                 Self::paint_section_badge(&painter, center, position + 1, selected, colors, dark);
             }
             if show_label {
+                let label = if selected {
+                    label
+                } else {
+                    painter.layout_no_wrap(
+                        button.label().into(),
+                        FontId::proportional(text_size::BODY),
+                        Color32::PLACEHOLDER,
+                    )
+                };
                 let pos = egui::pos2(
                     center.x + symbol / 2. + LABEL_GAP,
                     center.y - label.size().y / 2.,
