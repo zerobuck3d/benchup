@@ -185,9 +185,10 @@ fn tools(args: Args) -> Result<Output, String> {
         tool
     });
     let shared_tools = || mcp_tools().into_iter().map(|mut tool| {
-        if tool["name"].as_str().is_some_and(is_live_only) {
+        if let Some(name) = tool["name"].as_str().filter(|name| is_live_only(name)).map(str::to_owned) {
             tool["live_only"] = json!(true);
-            tool["changes_model"] = json!(false);
+            // Plan progress is the live-only change recorded in the project's history.
+            tool["changes_model"] = json!(is_mutating(&name));
         }
         tool
     });

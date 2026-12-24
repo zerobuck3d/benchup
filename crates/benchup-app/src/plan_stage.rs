@@ -8,6 +8,10 @@ use benchup_core::{connections::ConnectionOperation, document::PlanStep};
 use serde::{Deserialize, Serialize};
 use sidebar::{DockSection, InspectorSide, SectionContents};
 
+#[path = "plan_agent.rs"]
+mod agent;
+pub(super) use agent::AgentPlan;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Section {

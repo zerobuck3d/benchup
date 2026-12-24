@@ -218,7 +218,7 @@ struct MaterialEstimate {
 impl EstimateCache {
     /// For a single report, such as an agent's estimate. It keeps no copy of
     /// the model to compare later reads against.
-    fn single_use() -> Self {
+    pub(super) fn single_use() -> Self {
         Self { single_use: true, ..Self::default() }
     }
 
