@@ -588,17 +588,10 @@ impl BenchUpApp {
                 .corner_radius(8)
                 .min_size(height),
             );
-            egui::Popup::menu(&import)
+            crate::menu::popup(&import)
                 .align(egui::RectAlign::BOTTOM_START)
                 .gap(8.)
                 .width(300.)
-                .frame(
-                    egui::Frame::popup(ui.style())
-                        .fill(colors.paper)
-                        .stroke(Stroke::new(1., colors.border))
-                        .corner_radius(12)
-                        .inner_margin(6),
-                )
                 .show(|ui| self.start_import_formats(ui));
         });
     }

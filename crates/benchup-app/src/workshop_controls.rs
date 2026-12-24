@@ -80,7 +80,7 @@ fn tile_label(
     ink: Color32,
     width: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    tool_rail::tool_label_galley(ui, label, "", ink, (width - 8.).max(1.), usize::MAX)
+    tool_rail::tool_label_galley(ui, label, ink, (width - 8.).max(1.), usize::MAX)
 }
 
 pub(super) fn tile(

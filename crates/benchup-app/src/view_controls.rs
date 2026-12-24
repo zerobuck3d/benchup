@@ -182,7 +182,7 @@ impl ViewportMenus {
         } else {
             egui::PopupCloseBehavior::CloseOnClickOutside
         };
-        let popup = egui::Popup::menu(button).close_behavior(behavior);
+        let popup = crate::menu::popup(button).close_behavior(behavior);
         // Reserve egui's single memory slot for child pickers in the settings and paint menus.
         let popup = if matches!(menu, ViewportMenu::Fit | ViewportMenu::Snap) {
             popup.open_memory((previous != active).then_some(egui::SetOpenCommand::Bool(true)))
@@ -271,9 +271,7 @@ impl BenchUpApp {
             fn(&mut Self, &mut egui::Ui, f32),
         ) = match menu {
             Fit => {
-                return popup
-                    .style(Self::menu_style)
-                    .show(|ui| self.fit_view_menu_contents(ui));
+                return popup.show(|ui| self.fit_view_menu_contents(ui));
             }
             Snap => return popup.show(|ui| self.snapping_menu_contents(ui)),
             Paint => return popup.show(|ui| self.paint_menu_contents(ui)),
@@ -285,9 +283,7 @@ impl BenchUpApp {
         let screen = ui.ctx().content_rect();
         let width = (screen.width() - 36.).clamp(1., preferred_width);
         let gap = 6.;
-        let frame = egui::Frame::popup(ui.style())
-            .inner_margin(10)
-            .corner_radius(10);
+        let frame = crate::menu::frame(ui, 10);
         let available_height = screen.bottom() - popup.get_anchor_rect()?.bottom() - gap - 4.;
         let max_height = (available_height.min(screen.height() * height_fraction)
             - frame.total_margin().sum().y)
@@ -1011,7 +1007,6 @@ fn face_style_preview(
 
 impl BenchUpApp {
     fn paint_menu_contents(&mut self, ui: &mut egui::Ui) {
-        Self::menu_style(ui.style_mut());
         ui.set_width(256.);
         let padding = ui.spacing().button_padding.x as i8;
         egui::Frame::new()
@@ -1145,10 +1140,9 @@ impl BenchUpApp {
     pub(in crate::app) fn sections_menu(&mut self, ui: &mut egui::Ui) {
         let button = egui::Button::new((Self::menu_item_icon(ui, Some("sections")), tr!("view_controls.sections")))
             .gap(ui.spacing().icon_spacing)
-            .right_text(egui::menu::SubMenuButton::arrow_atom(None));
+            .right_text(crate::menu::submenu_arrow());
         let response = egui::menu::SubMenuButton::from_button(button)
             .ui(ui, |ui| {
-                Self::menu_style(ui.style_mut());
                 ui.set_width(208.);
                 self.section_controls(ui);
             })

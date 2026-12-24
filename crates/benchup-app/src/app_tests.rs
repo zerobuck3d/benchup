@@ -538,6 +538,10 @@ mod modeling_anchors;
 mod compass;
 #[path = "context_menu_tests.rs"]
 mod context_menus;
+#[path = "menu_tests.rs"]
+mod menus;
+#[path = "menu_visual_tests.rs"]
+mod menu_visuals;
 #[path = "drawing_inference_tests.rs"]
 mod drawing_inference;
 #[path = "feature_audit_tests.rs"]
@@ -578,6 +582,8 @@ struct Harness {
     time: f64,
     size: Vec2,
     maximized: bool,
+    /// Collected only for GPU captures; interaction tests discard them.
+    textures: Option<egui::TexturesDelta>,
 }
 
 #[path = "arc_tool_tests.rs"]
@@ -586,6 +592,10 @@ mod arc_tool_tests;
 mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
+        Self::with_textures(None)
+    }
+
+    fn with_textures(textures: Option<egui::TexturesDelta>) -> Self {
         let ctx = egui::Context::default();
         // egui reports the host platform by default, which makes Ctrl/Option
         // modifiers and shortcut labels differ between macOS and Linux runs.
@@ -603,6 +613,7 @@ impl Harness {
             time: 0.,
             size: egui::vec2(1440., 900.),
             maximized: false,
+            textures,
         };
         // Interaction tests use an explicit, expanded legacy workspace so
         // control access and cached row positions do not depend on defaults.
@@ -684,8 +695,11 @@ impl Harness {
         app.raw_input_hook(&self.ctx, &mut input);
         let mut output = self
             .ctx
-            .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
-        output.textures_delta.clear();
+            .run_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
+        match &mut self.textures {
+            Some(collected) => collected.append(std::mem::take(&mut output.textures_delta)),
+            None => output.textures_delta.clear(),
+        }
         output
     }
     fn pointer(
@@ -1971,14 +1985,26 @@ fn app_bar_indicator_slides_and_retargets_between_sections() {
     crate::test_ui::add_part(&mut h.app.doc.model);
     h.ctx
         .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.14);
-    let fill = ControlPalette::new(h.ctx.global_style().visuals.dark_mode).subtle;
+    // The open stage is the one raised surface in the recessed bar.
+    let dark = h.ctx.global_style().visuals.dark_mode;
+    let controls = ControlPalette::new(dark);
+    let fill = if dark { controls.subtle } else { controls.surface };
     let indicator = |output: egui::FullOutput| {
-        let mut rects = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.bottom() < 64. => {
-                Some(rect.rect)
-            }
-            _ => None,
-        });
+        let in_bar = |radius: u8| {
+            output.shapes.iter().filter_map(move |shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(radius)
+                        && rect.rect.bottom() < 64. =>
+                {
+                    Some((rect.rect, rect.fill))
+                }
+                _ => None,
+            })
+        };
+        let bars: Vec<Rect> = in_bar(11).map(|(rect, _)| rect).collect();
+        let mut rects = in_bar(8)
+            .filter(|(rect, color)| *color == fill && bars.iter().any(|bar| bar.contains(rect.center())))
+            .map(|(rect, _)| rect);
         let rect = rects.next().expect("stage indicator");
         assert!(rects.next().is_none());
         rect
@@ -9545,7 +9571,8 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
         fn height(shape: &egui::Shape, anchor: Pos2) -> Option<f32> {
             match shape {
                 egui::Shape::Rect(rect)
-                    if rect.corner_radius == egui::CornerRadius::same(10)
+                    if rect.corner_radius == egui::CornerRadius::same(crate::menu::MENU_RADIUS)
+                        && rect.blur_width == 0.
                         && rect.rect.contains(anchor) => {
                     Some(rect.rect.height())
                 }

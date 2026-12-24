@@ -3713,9 +3713,8 @@ impl BenchUpApp {
             app_menu::show_section(ui, tr!("app.file"), |ui| {
                 ui.visuals_mut().override_text_color = Some(colors.ink);
                 let file_command = |ui: &mut egui::Ui, label, icon, modifiers, key| {
-                    let shortcut =
-                        ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key));
-                    ui.add(Self::menu_item_button(ui, label, Some(icon)).shortcut_text(shortcut))
+                    let item = Self::menu_item_button(ui, label, Some(icon));
+                    ui.add(crate::menu::with_shortcut(&ctx, item, modifiers, key))
                         .menu_activated()
                 };
                 let command = egui::Modifiers::COMMAND;
@@ -3760,7 +3759,7 @@ impl BenchUpApp {
                     }
                 }
                 ui.separator();
-                Self::menu_submenu(ui, tr!("app.import"), None, |ui| {
+                Self::menu_submenu(ui, tr!("app.import"), Some("import"), |ui| {
                     for (extension, label, help) in [
                         (
                             "skp",
@@ -3784,7 +3783,7 @@ impl BenchUpApp {
                         ),
                     ] {
                         if ui
-                            .add(Self::menu_item_button(ui, label, None))
+                            .add(egui::Button::new(label))
                             .on_hover_text(help)
                             .menu_activated()
                             && !self.project.blocked()
@@ -3796,7 +3795,7 @@ impl BenchUpApp {
                     }
                 });
                 if !at_start {
-                    Self::menu_submenu(ui, tr!("app.export"), None, |ui| {
+                    Self::menu_submenu(ui, tr!("app.export"), Some("export"), |ui| {
                         for (stl, label, help) in [
                             (
                                 false,
@@ -3810,7 +3809,7 @@ impl BenchUpApp {
                             ),
                         ] {
                             if ui
-                                .add(Self::menu_item_button(ui, label, None))
+                                .add(egui::Button::new(label))
                                 .on_hover_text(help)
                                 .menu_activated()
                                 && !self.project.blocked()
@@ -3854,10 +3853,15 @@ impl BenchUpApp {
 
                 ui.visuals_mut().override_text_color = Some(colors.ink);
                 if ui
-                    .add(Self::menu_item_button(
-                        ui,
-                        tr!("app.keyboard_shortcuts"),
-                        None,
+                    .add(crate::menu::with_shortcut(
+                        &ctx,
+                        Self::menu_item_button(
+                            ui,
+                            tr!("app.keyboard_shortcuts"),
+                            Some("settings_shortcuts"),
+                        ),
+                        egui::Modifiers::NONE,
+                        Key::F1,
                     ))
                     .menu_activated()
                 {
@@ -3866,7 +3870,11 @@ impl BenchUpApp {
                 }
                 ui.separator();
                 if ui
-                    .add(Self::menu_item_button(ui, tr!("app.report_a_bug"), None))
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.report_a_bug"),
+                        Some("suggest_feature"),
+                    ))
                     .menu_activated()
                 {
                     crate::system_info::request_issue(&ctx);
@@ -3901,7 +3909,11 @@ impl BenchUpApp {
                     ui.close();
                 }
                 if ui
-                    .add(Self::menu_item_button(ui, tr!("app.release_notes"), None))
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.release_notes"),
+                        Some("history"),
+                    ))
                     .menu_activated()
                 {
                     self.release_notes.open();
@@ -3925,7 +3937,7 @@ impl BenchUpApp {
                     .add(Self::menu_item_button(
                         ui,
                         tr!("app.system_information"),
-                        None,
+                        Some("diagnostics"),
                     ))
                     .menu_activated()
                 {
@@ -3969,12 +3981,12 @@ impl BenchUpApp {
                 let label = label
                     .map(|label| tr!("app.history_menu_action", action = action, label = label))
                     .unwrap_or_else(|| action.to_owned());
-                let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, Key::Z));
+                let item =
+                    Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" }));
                 if ui
                     .add_enabled(
                         enabled,
-                        Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" }))
-                            .shortcut_text(shortcut),
+                        crate::menu::with_shortcut(ctx, item, modifiers, Key::Z),
                     )
                     .menu_activated()
                 {
@@ -4209,6 +4221,12 @@ impl BenchUpApp {
         let total_width = widths.iter().sum::<f32>() + group_gap;
         let mut left = gap.center().x - total_width / 2.;
         let border = Stroke::new(1., controls.border);
+        // The bar is recessed and the open stage is the one surface that rises from it.
+        let (well, tab) = if dark {
+            (colors.paper, controls.subtle)
+        } else {
+            (controls.subtle, controls.surface)
+        };
         let mut buttons = Vec::with_capacity(groups.iter().map(Vec::len).sum());
         for (index, entries) in groups.into_iter().enumerate() {
             if entries.is_empty() {
@@ -4228,7 +4246,7 @@ impl BenchUpApp {
                     Stroke::new(1., colors.muted.gamma_multiply(0.55)),
                 );
             }
-            painter.rect(group, 8, controls.surface, border, egui::StrokeKind::Inside);
+            painter.rect(group, 11, well, border, egui::StrokeKind::Inside);
             // Presses between buttons must not start a native title-bar drag.
             ui.interact(
                 group,
@@ -4270,7 +4288,7 @@ impl BenchUpApp {
 
         for (button, _, _, _, _, response) in &buttons {
             if *button != self.main_section && response.hovered() {
-                painter.rect_filled(response.rect, 6, controls.hover);
+                painter.rect_filled(response.rect, 8, controls.hover);
             }
         }
         if let Some((_, _, _, _, _, response)) =
@@ -4295,9 +4313,15 @@ impl BenchUpApp {
                     origin.y + edge(3, target.bottom() - origin.y),
                 ),
             );
-            painter
-                .with_clip_rect(gap)
-                .rect_filled(indicator, 6, controls.subtle);
+            let painter = painter.with_clip_rect(gap);
+            let shadow = egui::Shadow {
+                offset: [0, 1],
+                blur: 3,
+                spread: 0,
+                color: Color32::from_black_alpha(if dark { 100 } else { 28 }),
+            };
+            painter.add(shadow.as_shape(indicator, 8));
+            painter.rect(indicator, 8, tab, border, egui::StrokeKind::Inside);
         }
         for (button, label, position, show_label, symbol, response) in buttons {
             let rect = response.rect;
@@ -4310,7 +4334,7 @@ impl BenchUpApp {
                     button.label(),
                 )
             });
-            controls.paint_focus(ui, &response, 6);
+            controls.paint_focus(ui, &response, 8);
             let center = if show_label {
                 egui::pos2(rect.left() + BUTTON_PADDING + symbol / 2., rect.center().y)
             } else {
@@ -4821,7 +4845,7 @@ impl BenchUpApp {
                 )
             };
             ui.text_strong(title);
-            ui.text_label(tool.instructions());
+            ui.text_label(crate::key_hint::plain(ui.ctx(), tool.instructions()));
             if self.main_section == MainSection::Shaping
                 && matches!(
                     tool,
@@ -4835,7 +4859,7 @@ impl BenchUpApp {
     fn tool_menu_item(&mut self, ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
         let colors = ControlPalette::for_ui(ui);
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 32.),
+            egui::vec2(ui.available_width(), crate::menu::ITEM_HEIGHT),
             Sense::click_and_drag(),
         );
         response.widget_info(|| {
@@ -4843,9 +4867,13 @@ impl BenchUpApp {
         });
         if active || response.contains_pointer() || response.has_focus() {
             ui.painter()
-                .rect_filled(rect, 6, if active { colors.subtle } else { colors.hover });
+                .rect_filled(
+                    rect,
+                    crate::menu::ITEM_RADIUS,
+                    if active { colors.subtle } else { colors.hover },
+                );
         }
-        colors.paint_focus(ui, &response, 6);
+        colors.paint_focus(ui, &response, crate::menu::ITEM_RADIUS);
         let color = if active || response.hovered() {
             colors.ink
         } else {
@@ -4855,18 +4883,17 @@ impl BenchUpApp {
             ui.painter(),
             Rect::from_center_size(
                 egui::pos2(rect.left() + 18., rect.center().y),
-                egui::vec2(22., 22.),
+                egui::vec2(20., 20.),
             ),
             tool,
             color,
         );
         let shortcut = self.general_settings.tool_shortcut(tool);
-        let label = ui.painter().layout_job(tool_rail::tool_label_layout(
-            tool.label(),
-            shortcut,
+        let label = ui.painter().layout_no_wrap(
+            tool.label().to_owned(),
             FontId::proportional(text_size::BODY),
             color,
-        ));
+        );
         let label_rect = Align2::LEFT_CENTER
             .anchor_size(egui::pos2(rect.left() + 38., rect.center().y), label.size());
         ui.painter().galley(label_rect.min, label, color);
@@ -8932,7 +8959,6 @@ impl BenchUpApp {
         }
     }
     fn snapping_menu_contents(&mut self, ui: &mut egui::Ui) {
-        Self::menu_style(ui.style_mut());
         let edges_changed =
             Self::menu_checkbox(ui, &mut self.snap_to_edge, tr!("app.snap_to_edge"))
                 .on_hover_text(tr!(

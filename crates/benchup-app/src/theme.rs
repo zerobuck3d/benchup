@@ -523,6 +523,7 @@ impl StyleProvider<TextEditStyle> for ControlStyle {
 pub(crate) fn select_box<'a>(id_salt: impl egui::AsIdSalt) -> egui::ComboBox<'a> {
     egui::ComboBox::from_id_salt(id_salt)
         .with_class(SELECT_BOX)
+        .popup_style(crate::menu::style.into())
         .icon(|ui, rect, _, _| {
             crate::icons::dropdown_chevron(
                 ui.painter(),
@@ -839,6 +840,7 @@ fn style(dark: bool) -> egui::Style {
     visuals.selection.bg_fill = controls.selected;
     visuals.selection.stroke = Stroke::new(1., controls.focus);
     visuals.menu_corner_radius = egui::CornerRadius::same(10);
+    visuals.popup_shadow = crate::menu::shadow(dark);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., colors.border);
     visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
     for (state, fill, border) in [

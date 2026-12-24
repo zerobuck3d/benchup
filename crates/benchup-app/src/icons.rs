@@ -61,6 +61,17 @@ pub fn dropdown_chevron(p: &egui::Painter, center: Pos2, color: Color32) {
     p.add(egui::Shape::line(points.to_vec(), Stroke::new(1.2, color)));
 }
 
+/// The same stroke, pointing toward a submenu.
+pub fn submenu_chevron(p: &egui::Painter, center: Pos2, color: Color32) {
+    let points = [
+        egui::vec2(-1.5, -3.5),
+        egui::vec2(2., 0.),
+        egui::vec2(-1.5, 3.5),
+    ]
+    .map(|offset| center + offset);
+    p.add(egui::Shape::line(points.to_vec(), Stroke::new(1.2, color)));
+}
+
 /// A fixed pivot: center dot, target ring, and four axis ticks.
 pub fn origin_atom(color: Color32) -> egui::Atom<'static> {
     egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
