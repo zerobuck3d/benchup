@@ -182,7 +182,7 @@ fn geometry_key(key: &SceneKey) -> SceneKey {
         joint_preview: key.joint_preview.clone(),
         model_revision: key.model_revision,
         edit_context: None, camera: Camera::default(), size: DVec2::ZERO,
-        pixels_per_point: 1., display: key.display.clone(), surface_catalog: key.surface_catalog.clone(), dark: key.dark,
+        pixels_per_point: 1., display: key.display.clone(), surface_catalog: key.surface_catalog.clone(), appearance: key.appearance.for_model(),
         tool: benchup_core::Tool::Orbit, selected: Default::default(), hover: None,
         hidden_wireframes: Default::default(),
         outliner_hover: Default::default(), solid_sidebar_hover: false, erasing: Default::default(), reference_bounds: None,
@@ -687,7 +687,7 @@ impl SceneCache {
             self.resident.states = Arc::new(OnceLock::new());
             self.resident.state_capacity = appearance.len();
         }
-        let palette = Palette::for_ui(ui);
+        let palette = Palette::for_model(ui);
         let face_palette = FacePalette::for_ui(ui);
         let rgba = |color: Color32| color.to_array().map(|v| v as f32 / 255.);
         let previous_shadow = self.resident.shadows.clone();
@@ -748,7 +748,7 @@ impl SceneCache {
                 } else {
                     palette.green
                 }),
-                edge_inactive: rgba(if key.dark {
+                edge_inactive: rgba(if key.appearance.dark {
                     palette.border
                 } else {
                     Color32::from_rgb(184, 193, 181)
@@ -839,7 +839,7 @@ impl Geometry {
         dirty: Option<&std::collections::BTreeSet<u64>>,
         origin: Option<DVec3>,
     ) -> Self {
-        let palette = Palette::for_ui(ui);
+        let palette = Palette::for_model(ui);
         let face_palette = FacePalette::for_ui(ui);
         let bounds = model.vertices.values().map(|v| v.position).fold(
             (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
@@ -1705,7 +1705,7 @@ mod tests {
                 ..Default::default()
             },
             surface_catalog: None,
-            dark: false,
+            appearance: false.into(),
             tool: benchup_core::Tool::Orbit,
             selected: Default::default(),
             hidden_wireframes: Default::default(),

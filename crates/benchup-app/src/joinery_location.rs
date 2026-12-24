@@ -8,7 +8,7 @@ struct Key {
     members: [u64; 2],
     hovered: BTreeSet<u64>,
     rect: Rect,
-    dark: bool,
+    appearance: Appearance,
 }
 
 #[derive(Clone)]
@@ -117,7 +117,7 @@ fn plan(model: &Model, key: Key, hover_color: Color32) -> Plan {
             mesh.add_triangle(start, start + i - 1, start + i);
         }
     };
-    let stock = shaded(if key.dark {
+    let stock = shaded(if key.appearance.dark {
         Color32::from_rgb(130, 118, 99)
     } else {
         Color32::from_rgb(220, 210, 190)
@@ -180,7 +180,7 @@ impl BenchUpApp {
             members,
             hovered: self.outliner_hover.clone(),
             rect: rect.shrink(9.),
-            dark: ui.visuals().dark_mode,
+            appearance: Appearance::for_ui(ui),
         };
         let id = ui.make_persistent_id(("joinery_location_mesh", key.hovered.is_empty()));
         let cached = ui
@@ -228,7 +228,7 @@ mod tests {
                 revision: 1,
                 members,
                 hovered: BTreeSet::new(),
-                dark,
+                appearance: dark.into(),
                 rect: Rect::from_min_size(Pos2::ZERO, egui::vec2(188., 110.)),
             };
             let plan = |model: &Model, key| plan(model, key, crate::theme::GREEN);

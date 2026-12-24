@@ -1139,7 +1139,7 @@ impl BenchUpApp {
                     )
                 });
                 let status = error.unwrap_or(tr!("joinery.geometry_valid"));
-                response.context_menu(|ui| {
+                crate::menu::context(&response, |ui| {
                     Self::configure_entity_menu(ui);
                     if ui.add_enabled(
                         self.can_delete_saved_joint(id, ui.ctx()),
@@ -1344,7 +1344,7 @@ impl BenchUpApp {
             if response.clicked() {
                 self.open_saved_joint(id, ui.ctx());
             }
-            response.context_menu(|ui| {
+            crate::menu::context(&response, |ui| {
                 Self::configure_entity_menu(ui);
                 self.joinery_edit_menu_item(ui, id, &tr!("joinery.edit_wood_joint", id = id));
                 self.joinery_delete_menu_item(ui, id, tr!("joinery.delete_joint"));

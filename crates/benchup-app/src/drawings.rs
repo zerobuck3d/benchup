@@ -478,17 +478,9 @@ impl SectionContents<Section> for Sections<'_> {
         let set = &mut self.doc.drawings;
         match side {
             InspectorSide::Left => {
-                egui::containers::menu::MenuButton::from_button(
-                    egui::Button::new(tr!("drawings.add")).min_size(egui::vec2(
-                        ui.available_width(),
-                        ui.spacing().interact_size.y,
-                    )),
-                )
-                .config(
-                    egui::containers::menu::MenuConfig::new()
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-                )
-                .ui(ui, |ui| {
+                let add = egui::Button::new(tr!("drawings.add"))
+                    .min_size(egui::vec2(ui.available_width(), ui.spacing().interact_size.y));
+                crate::menu::button(ui, add, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                     let has_assembly = set
                         .sheets
                         .iter()
@@ -779,7 +771,7 @@ impl SectionContents<Section> for Sections<'_> {
                             Some(n) if ![2, 5, 10].contains(&n) => format!("1:{n}"),
                             _ => "…".to_owned(),
                         };
-                        ui.menu_button(label, |ui| {
+                        crate::menu::button(ui, egui::Button::new(label), egui::PopupCloseBehavior::CloseOnClick, |ui| {
                             for n in [1, 20, 50, 100] {
                                 if ui
                                     .selectable_value(
@@ -793,7 +785,6 @@ impl SectionContents<Section> for Sections<'_> {
                                 }
                             }
                         })
-                        .response
                         .accessible_name(tr!("tools.scale"));
                     });
                     if !sheet.exploded {
@@ -836,7 +827,7 @@ impl SectionContents<Section> for Sections<'_> {
                         Paper::A5 | Paper::Legal => self.prefs.paper.label(),
                         _ => "…",
                     };
-                    ui.menu_button(label, |ui| {
+                    crate::menu::button(ui, egui::Button::new(label), egui::PopupCloseBehavior::CloseOnClick, |ui| {
                         for p in [Paper::A5, Paper::Legal] {
                             if ui
                                 .selectable_value(&mut self.prefs.paper, p, p.label())
@@ -846,7 +837,6 @@ impl SectionContents<Section> for Sections<'_> {
                             }
                         }
                     })
-                    .response
                     .accessible_name(tr!("screenshot_dialog.paper_size"));
                 });
                 workshop_controls::group(ui, |ui| {
@@ -2002,12 +1992,7 @@ impl BenchUpApp {
                 }
             }
         }
-        let colors = Palette::for_ui(ui);
-        let desk = if ui.visuals().dark_mode {
-            colors.canvas
-        } else {
-            Color32::from_rgb(232, 229, 224)
-        };
+        let desk = Surfaces::for_ui(ui).desk;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(desk).inner_margin(0))
             .show(ui, |ui| {
