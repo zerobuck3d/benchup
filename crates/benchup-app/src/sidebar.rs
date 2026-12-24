@@ -963,23 +963,30 @@ mod guide_preference_tests {
     }
 
     #[test]
-    fn color_theme_defaults_restores_and_saves_without_a_model_edit() {
+    fn light_and_dark_themes_default_restore_and_save_without_a_model_edit() {
+        use crate::color_theme::DEFAULT_THEME;
         let old: InspectorPreferences =
             serde_json::from_str(r#"{"general":{"middle_mouse_pan":true}}"#).unwrap();
-        assert_eq!(old.general.color_theme, ColorTheme::BenchUp);
+        assert_eq!(old.general.color_themes(), ColorThemes::both(DEFAULT_THEME));
         // A theme from a newer version must not discard the other preferences.
         let unknown: InspectorPreferences = serde_json::from_str(
-            r#"{"general":{"middle_mouse_pan":true,"color_theme":"midnight"}}"#,
+            r#"{"general":{"middle_mouse_pan":true,"light_theme":"midnight","dark_theme":"workshop"}}"#,
         )
         .unwrap();
-        assert_eq!(unknown.general.color_theme, ColorTheme::BenchUp);
+        assert_eq!(unknown.general.light_theme, DEFAULT_THEME);
+        assert_eq!(unknown.general.dark_theme, ColorTheme::Workshop);
         assert!(unknown.general.middle_mouse_pan);
 
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        assert_eq!(app.general_settings.color_themes(), ColorThemes::both(DEFAULT_THEME));
         let mut storage = Storage::default();
-        for theme in [ColorTheme::Workshop, ColorTheme::BenchUp] {
-            app.general_settings.color_theme = theme;
+        for (light, dark) in [
+            (ColorTheme::Workshop, ColorTheme::BenchUp),
+            (ColorTheme::BenchUp, ColorTheme::Workshop),
+        ] {
+            app.general_settings.light_theme = light;
+            app.general_settings.dark_theme = dark;
             storage.flushed = false;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             assert!(storage.flushed);
@@ -988,10 +995,11 @@ mod guide_preference_tests {
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             let restored_ctx = egui::Context::default();
             restored.restore_inspector_preferences(&restored_ctx, Some(&storage));
-            assert_eq!(restored.general_settings.color_theme, theme);
-            // The first frame already uses the restored theme.
+            let themes = ColorThemes { light, dark };
+            assert_eq!(restored.general_settings.color_themes(), themes);
+            // The first frame already uses the restored themes.
             eframe::App::raw_input_hook(&mut restored, &restored_ctx, &mut Default::default());
-            assert_eq!(ColorTheme::active(&restored_ctx), theme);
+            assert_eq!(ColorThemes::active(&restored_ctx), themes);
         }
     }
 

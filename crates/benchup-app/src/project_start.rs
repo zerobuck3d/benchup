@@ -485,7 +485,7 @@ impl BenchUpApp {
     pub(super) fn project_start(&mut self, ui: &mut egui::Ui) {
         let colors = Palette::for_ui(ui);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(colors.canvas))
+            .frame(egui::Frame::new().fill(crate::color_theme::Surfaces::for_ui(ui).start))
             .show(ui, |ui| {
                 self.viewport = ui.available_rect_before_wrap();
                 egui::ScrollArea::vertical()

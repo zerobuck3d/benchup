@@ -1,4 +1,4 @@
-use crate::color_theme::{Appearance, ColorTheme, Surfaces, error_text, warning_text};
+use crate::color_theme::{Appearance, ColorTheme, ColorThemes, Surfaces, error_text, warning_text};
 #[cfg(test)]
 use crate::cutting_plan::CutReport;
 use crate::natural_text::TextUi as _;
@@ -2725,7 +2725,7 @@ impl BenchUpApp {
         }
         if self.tool == Tool::Scale {
             let parameters = (edit.center, value, edit.scale_constraint);
-            let display = display_scene::effective_display(&self.doc.display, &edit.base, Appearance { theme: Default::default(), dark: false });
+            let display = display_scene::effective_display(&self.doc.display, &edit.base, Appearance::original(false));
             let gpu_factors = edit
                 .scale_preview
                 .as_ref()
@@ -9583,7 +9583,7 @@ impl eframe::App for BenchUpApp {
         if let Some(theme) = self.pending_theme.take() {
             ctx.set_theme(theme);
         }
-        crate::theme::set_color_theme(ctx, self.general_settings.color_theme);
+        crate::theme::set_color_themes(ctx, self.general_settings.color_themes());
         if self.main_section.has_modeling_tools() {
             self.space_mouse.filter_input(raw_input);
         }

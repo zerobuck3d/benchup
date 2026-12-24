@@ -667,11 +667,11 @@ impl Capture {
         // Drawings are ink on white paper, including when the editor is dark.
         let drawing = matches!(&doc, std::borrow::Cow::Owned(_));
         let appearance = if drawing {
-            Appearance { theme: Default::default(), dark: false }
+            Appearance::original(false)
         } else {
             Appearance::of(parent)
         };
-        appearance.theme.store(&ctx);
+        appearance.store(&ctx);
         ctx.set_visuals(if drawing { egui::Visuals::light() } else { parent.global_style().visuals.clone() });
         let scale = viewport_scale.unwrap_or_else(|| (page_size[0] as f32 / settings.pixels()[0] as f32
             * settings.dpi.clamp(72, 300) as f32

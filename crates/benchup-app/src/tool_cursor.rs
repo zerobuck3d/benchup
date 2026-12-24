@@ -40,7 +40,7 @@ fn show_impl(ctx: &egui::Context, tool: Tool, hotspot: egui::Vec2, offset: egui:
         let shapes = cache.entry(key.clone()).or_insert_with(|| {
             let icon_ctx = egui::Context::default();
             icon_ctx.set_global_style(ctx.global_style());
-            appearance.theme.store(&icon_ctx);
+            appearance.store(&icon_ctx);
             let painter = icon_ctx.layer_painter(egui::LayerId::background());
             // A 64-point image leaves room for measurement icons' offset.
             if focus {

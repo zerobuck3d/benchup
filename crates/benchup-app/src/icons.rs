@@ -288,7 +288,7 @@ fn cached_icon(
         // Collect vector shapes offscreen without adding them to the UI layer.
         let scratch = egui::Context::default();
         scratch.set_global_style(p.ctx().global_style());
-        key.appearance.theme.store(&scratch);
+        key.appearance.store(&scratch);
         let collector = scratch.layer_painter(egui::LayerId::background());
         paint(&collector, Rect::from_min_size(Pos2::ZERO, key.size));
         let mut shapes = Vec::new();

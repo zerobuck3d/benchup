@@ -1,15 +1,25 @@
 //! Color themes for the interface. Light and dark mode stay a separate
-//! preference, so every theme provides a variant for each mode.
+//! preference, and each mode has its own theme setting. Every theme therefore
+//! provides a light and a dark variant.
 use crate::theme::Palette;
 use eframe::egui::{self, Color32};
 
+/// The theme of both modes until the user chooses another one. This is the only
+/// line to edit in order to ship a different default.
+pub(crate) const DEFAULT_THEME: ColorTheme = ColorTheme::BenchUp;
+
 /// Saved by name. A missing or unknown name selects the default theme.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(from = "String", into = "String")]
 pub(crate) enum ColorTheme {
-    #[default]
     BenchUp,
     Workshop,
+}
+
+impl Default for ColorTheme {
+    fn default() -> Self {
+        DEFAULT_THEME
+    }
 }
 
 impl ColorTheme {
@@ -24,25 +34,9 @@ impl ColorTheme {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::BenchUp => benchup_core::tr!("settings.color_theme_default"),
-            Self::Workshop => benchup_core::tr!("settings.color_theme_workshop"),
+            Self::BenchUp => benchup_core::tr!("start.brand"),
+            Self::Workshop => benchup_core::tr!("settings.theme_workshop"),
         }
-    }
-
-    /// The theme in use by `ctx`. The saved preference is applied between
-    /// frames, so one frame never mixes two themes.
-    pub(crate) fn active(ctx: &egui::Context) -> Self {
-        ctx.data(|data| data.get_temp(Self::id())).unwrap_or_default()
-    }
-
-    /// Only records the theme. Use `theme::set_color_theme` for a context that
-    /// shows widgets, because its egui styles must change too.
-    pub(crate) fn store(self, ctx: &egui::Context) {
-        ctx.data_mut(|data| data.insert_temp(Self::id(), self));
-    }
-
-    fn id() -> egui::Id {
-        egui::Id::unique("benchup.color_theme")
     }
 }
 
@@ -58,6 +52,41 @@ impl From<String> for ColorTheme {
 impl From<ColorTheme> for String {
     fn from(theme: ColorTheme) -> Self {
         theme.name().into()
+    }
+}
+
+/// The themes chosen for light and dark mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ColorThemes {
+    pub light: ColorTheme,
+    pub dark: ColorTheme,
+}
+
+impl ColorThemes {
+    pub(crate) fn both(theme: ColorTheme) -> Self {
+        Self { light: theme, dark: theme }
+    }
+
+    pub(crate) fn of_mode(self, dark: bool) -> ColorTheme {
+        if dark { self.dark } else { self.light }
+    }
+
+    /// The themes in use by `ctx`. Saved preferences are applied between
+    /// frames, so one frame never mixes two themes. A context without themes,
+    /// such as the one that renders drawings, keeps the original colors.
+    pub(crate) fn active(ctx: &egui::Context) -> Self {
+        ctx.data(|data| data.get_temp(Self::id()))
+            .unwrap_or(Self::both(ColorTheme::BenchUp))
+    }
+
+    /// Only records the themes. Use `theme::set_color_themes` for a context
+    /// that shows widgets, because its egui styles must change too.
+    pub(crate) fn store(self, ctx: &egui::Context) {
+        ctx.data_mut(|data| data.insert_temp(Self::id(), self));
+    }
+
+    fn id() -> egui::Id {
+        egui::Id::unique("benchup.color_themes")
     }
 }
 
@@ -79,29 +108,37 @@ impl Appearance {
     }
 
     pub(crate) fn with_visuals(ctx: &egui::Context, visuals: &egui::Visuals) -> Self {
+        let dark = visuals.dark_mode;
         Self {
-            theme: ColorTheme::active(ctx),
-            dark: visuals.dark_mode,
+            theme: ColorThemes::active(ctx).of_mode(dark),
+            dark,
+        }
+    }
+
+    /// The original colors, which ignore the chosen theme.
+    pub(crate) fn original(dark: bool) -> Self {
+        Self {
+            theme: ColorTheme::BenchUp,
+            dark,
         }
     }
 
     /// Model edges and exported geometry look the same in every color theme.
     pub(crate) fn for_model(self) -> Self {
-        Self {
-            theme: ColorTheme::default(),
-            ..self
-        }
+        Self::original(self.dark)
+    }
+
+    /// Paint in `ctx` with this theme, for offscreen contexts of a single mode.
+    pub(crate) fn store(self, ctx: &egui::Context) {
+        ColorThemes::both(self.theme).store(ctx);
     }
 }
 
-/// Tests that predate color themes describe the default one.
+/// Tests that predate color themes describe the original one.
 #[cfg(test)]
 impl From<bool> for Appearance {
     fn from(dark: bool) -> Self {
-        Self {
-            theme: ColorTheme::default(),
-            dark,
-        }
+        Self::original(dark)
     }
 }
 
@@ -111,6 +148,8 @@ pub(crate) struct Surfaces {
     pub header: Color32,
     /// Behind the cards of a report, the estimate and the plan.
     pub report: Color32,
+    /// Behind the templates of the Start page.
+    pub start: Color32,
     pub estimate: Color32,
     pub estimate_card: Color32,
     pub plan: Color32,
@@ -133,6 +172,7 @@ impl Surfaces {
             (ColorTheme::BenchUp, false) => Self {
                 header: Color32::from_gray(235),
                 report: colors.canvas,
+                start: colors.canvas,
                 estimate: colors.canvas,
                 estimate_card: colors.surface,
                 plan: Color32::from_rgb(246, 245, 242),
@@ -145,6 +185,7 @@ impl Surfaces {
             (ColorTheme::BenchUp, true) => Self {
                 header: colors.canvas,
                 report: colors.paper.lerp_to_gamma(Color32::BLACK, 0.24),
+                start: colors.canvas,
                 estimate: colors.paper,
                 estimate_card: colors.surface,
                 plan: colors.canvas,
@@ -160,6 +201,7 @@ impl Surfaces {
                 Self {
                     header: card,
                     report: page,
+                    start: page,
                     estimate: page,
                     estimate_card: card,
                     plan: page,
@@ -263,7 +305,7 @@ pub(crate) fn workshop_grid(dark: bool) -> [Color32; 2] {
     }
 }
 
-/// Visuals that the default theme leaves at egui's neutral values.
+/// Visuals that the BenchUp theme leaves at egui's neutral values.
 pub(crate) fn workshop_visuals(visuals: &mut egui::Visuals) {
     let dark = visuals.dark_mode;
     let (link, warning, error) = if dark {
@@ -286,17 +328,17 @@ pub(crate) fn workshop_visuals(visuals: &mut egui::Visuals) {
     visuals.window_stroke.color = workshop_controls(dark)[0];
 }
 
-/// Some messages use a fixed color in the default theme. On the warm surfaces
+/// Some messages use a fixed color in the BenchUp theme. On the warm surfaces
 /// of Workshop those colors are hard to read, so it uses its own.
 pub(crate) fn error_text(ui: &egui::Ui, default: Color32) -> Color32 {
-    match ColorTheme::active(ui.ctx()) {
+    match Appearance::for_ui(ui).theme {
         ColorTheme::BenchUp => default,
         ColorTheme::Workshop => ui.visuals().error_fg_color,
     }
 }
 
 pub(crate) fn warning_text(ui: &egui::Ui, default: Color32) -> Color32 {
-    match ColorTheme::active(ui.ctx()) {
+    match Appearance::for_ui(ui).theme {
         ColorTheme::BenchUp => default,
         ColorTheme::Workshop => ui.visuals().warn_fg_color,
     }
@@ -326,17 +368,17 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
         ctx.set_theme(mode(dark));
-        crate::theme::set_color_theme(&ctx, theme);
+        crate::theme::set_color_themes(&ctx, ColorThemes::both(theme));
         ctx.run_test_ui(egui::RawInput::default(), |ui| check(ui));
     }
 
     #[test]
-    fn default_theme_keeps_the_colors_from_before_themes_existed() {
+    fn benchup_theme_keeps_the_colors_from_before_themes_existed() {
         struct Expected {
             palette: [[u8; 3]; 10],
             controls: [[u8; 3]; 3],
             grid: [[u8; 3]; 2],
-            surfaces: [[u8; 3]; 10],
+            surfaces: [[u8; 3]; 11],
             link: [u8; 3],
             viewport: [u8; 3],
         }
@@ -360,6 +402,7 @@ mod tests {
                     grid: [[161, 168, 148], [188, 194, 175]],
                     surfaces: [
                         [235, 235, 235],
+                        [240, 242, 234],
                         [240, 242, 234],
                         [240, 242, 234],
                         [255, 255, 255],
@@ -394,6 +437,7 @@ mod tests {
                     surfaces: [
                         [39, 47, 41],
                         rgb(Color32::from_rgb(30, 37, 32).lerp_to_gamma(Color32::BLACK, 0.24)),
+                        [39, 47, 41],
                         [30, 37, 32],
                         [35, 43, 37],
                         [39, 47, 41],
@@ -408,7 +452,7 @@ mod tests {
                 },
             ),
         ] {
-            with_ui(ColorTheme::default(), dark, |ui| {
+            with_ui(ColorTheme::BenchUp, dark, |ui| {
                 let p = Palette::for_ui(ui);
                 let palette = [
                     p.ink, p.accent, p.muted, p.border, p.paper, p.canvas, p.surface, p.green,
@@ -422,8 +466,8 @@ mod tests {
                 assert_eq!([g.major, g.minor].map(rgb), expected.grid);
                 let s = Surfaces::for_ui(ui);
                 let surfaces = [
-                    s.header, s.report, s.estimate, s.estimate_card, s.plan, s.plan_preview,
-                    s.desk, s.selected_row, s.hint, s.hint_ink,
+                    s.header, s.report, s.start, s.estimate, s.estimate_card, s.plan,
+                    s.plan_preview, s.desk, s.selected_row, s.hint, s.hint_ink,
                 ];
                 assert_eq!(surfaces.map(rgb), expected.surfaces, "dark: {dark}");
 
@@ -469,8 +513,8 @@ mod tests {
                 let [r, g, b] = viewport_background(Appearance::for_ui(ui)).unwrap();
                 let backgrounds = [
                     p.paper, p.canvas, p.surface, p.hovered, p.selected, c.subtle, c.hover,
-                    s.header, s.report, s.estimate, s.estimate_card, s.plan, s.plan_preview,
-                    s.desk, s.selected_row, s.hint, Color32::from_rgb(r, g, b),
+                    s.header, s.report, s.start, s.estimate, s.estimate_card, s.plan,
+                    s.plan_preview, s.desk, s.selected_row, s.hint, Color32::from_rgb(r, g, b),
                 ];
                 let visuals = ui.visuals();
                 let texts = [
@@ -504,7 +548,7 @@ mod tests {
         }
         assert_eq!(serde_json::to_string(&ColorTheme::Workshop).unwrap(), "\"workshop\"");
         for name in ["", "midnight", "Workshop "] {
-            assert_eq!(ColorTheme::from(name.to_owned()), ColorTheme::BenchUp);
+            assert_eq!(ColorTheme::from(name.to_owned()), DEFAULT_THEME);
         }
     }
 
@@ -515,7 +559,7 @@ mod tests {
         ctx.all_styles_mut(|style| style.animation_time = 0.5);
         let original = [egui::Theme::Light, egui::Theme::Dark].map(|mode| ctx.style_of(mode));
         for theme in [ColorTheme::Workshop, ColorTheme::BenchUp] {
-            crate::theme::set_color_theme(&ctx, theme);
+            crate::theme::set_color_themes(&ctx, ColorThemes::both(theme));
             for (dark, original) in [false, true].into_iter().zip(&original) {
                 let style = ctx.style_of(mode(dark));
                 let colors = Palette::new(appearance(theme, dark));
@@ -523,7 +567,26 @@ mod tests {
                 assert_eq!(style.visuals.override_text_color, Some(colors.ink));
                 assert_eq!(style.visuals.dark_mode, dark);
                 assert_eq!(style.animation_time, 0.5);
-                assert_eq!(style == *original, theme == ColorTheme::default());
+                assert_eq!(style == *original, theme == ColorTheme::BenchUp);
+            }
+        }
+    }
+
+    #[test]
+    fn light_and_dark_mode_use_their_own_theme() {
+        use ColorTheme::{BenchUp, Workshop};
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        for (light, dark) in [(BenchUp, Workshop), (Workshop, BenchUp)] {
+            crate::theme::set_color_themes(&ctx, ColorThemes { light, dark });
+            for (is_dark, theme) in [(false, light), (true, dark)] {
+                ctx.set_theme(mode(is_dark));
+                ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                    let expected = Palette::new(appearance(theme, is_dark));
+                    assert_eq!(Palette::for_ui(ui).paper, expected.paper);
+                    assert_eq!(Palette::for_painter(ui.painter()).paper, expected.paper);
+                    assert_eq!(ui.visuals().panel_fill, expected.paper);
+                });
             }
         }
     }
@@ -535,7 +598,7 @@ mod tests {
         ctx.set_theme(egui::Theme::Dark);
         let mut colors = Vec::new();
         for theme in [ColorTheme::BenchUp, ColorTheme::Workshop, ColorTheme::BenchUp] {
-            crate::theme::set_color_theme(&ctx, theme);
+            crate::theme::set_color_themes(&ctx, ColorThemes::both(theme));
             let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
                 let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::Vec2::splat(32.));
                 crate::icons::ui_tool(ui.painter(), rect, benchup_core::Tool::Line);

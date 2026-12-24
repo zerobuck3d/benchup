@@ -1,4 +1,4 @@
-use crate::color_theme::{self, Appearance, ColorTheme};
+use crate::color_theme::{self, Appearance, ColorTheme, ColorThemes};
 use eframe::egui::{
     self, Color32, FontFamily, FontId, Stroke, TextStyle,
     class::HasClasses,
@@ -644,21 +644,22 @@ pub fn apply(ctx: &egui::Context) {
     ctx.replace_widget_theme::<CheckboxStyle>(ControlStyle);
     ctx.replace_widget_theme::<ButtonStyle>(ControlStyle);
     ctx.replace_widget_theme::<TextEditStyle>(ControlStyle);
-    let theme = ColorTheme::active(ctx);
-    ctx.set_style_of(egui::Theme::Light, style(Appearance { theme, dark: false }));
-    ctx.set_style_of(egui::Theme::Dark, style(Appearance { theme, dark: true }));
+    let ColorThemes { light, dark } = ColorThemes::active(ctx);
+    ctx.set_style_of(egui::Theme::Light, style(Appearance { theme: light, dark: false }));
+    ctx.set_style_of(egui::Theme::Dark, style(Appearance { theme: dark, dark: true }));
     ctx.options_mut(|options| options.fallback_theme = egui::Theme::Light);
     ctx.set_theme(egui::ThemePreference::System);
 }
 
 /// Change the colors of `ctx` between frames. Light and dark mode, and any
 /// other style setting, stay as they are.
-pub(crate) fn set_color_theme(ctx: &egui::Context, theme: ColorTheme) {
-    if ColorTheme::active(ctx) == theme {
+pub(crate) fn set_color_themes(ctx: &egui::Context, themes: ColorThemes) {
+    if ColorThemes::active(ctx) == themes {
         return;
     }
-    theme.store(ctx);
+    themes.store(ctx);
     for (mode, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+        let theme = themes.of_mode(dark);
         let visuals = style(Appearance { theme, dark }).visuals;
         ctx.style_mut_of(mode, |style| style.visuals = visuals);
     }

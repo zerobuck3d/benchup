@@ -234,7 +234,7 @@ fn unchanged_views_skip_mesh_builds_and_appearance_changes_invalidate_them() {
     app.doc.display.background = [97, 111, 105];
     render(&mut app, &ctx, rect.shrink(10.));
     let previous = app.scene_cache.mesh_builds - 3;
-    crate::theme::set_color_theme(&ctx, ColorTheme::Workshop);
+    crate::theme::set_color_themes(&ctx, ColorThemes::both(ColorTheme::Workshop));
     render(&mut app, &ctx, rect.shrink(10.));
     assert_eq!(app.scene_cache.mesh_builds, previous + 4);
     let previous = previous + 1;

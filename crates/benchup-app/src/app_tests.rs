@@ -943,44 +943,56 @@ fn theme_toggle_applies_before_the_next_frame() {
 }
 
 #[test]
-fn choosing_a_color_theme_in_settings_recolors_the_next_frame() {
+fn choosing_a_theme_in_settings_recolors_only_its_mode_from_the_next_frame() {
+    use ColorTheme::{BenchUp, Workshop};
     let mut h = Harness::new();
-    h.ctx.set_theme(egui::Theme::Light);
-    h.app.settings_open = true;
-    h.frame(vec![], egui::Modifiers::NONE);
-    h.frame(vec![], egui::Modifiers::NONE);
-    let picker = accessible_control_position(&mut h, tr!("settings.color_theme"));
-    h.click(picker);
-    let workshop = accessible_control_position(&mut h, tr!("settings.color_theme_workshop"));
-    h.click(workshop);
-    assert_eq!(h.app.general_settings.color_theme, ColorTheme::Workshop);
-
-    for theme in [egui::Theme::Light, egui::Theme::Dark] {
-        h.ctx.set_theme(theme);
+    for (label, light, dark) in [
+        (tr!("settings.dark_theme"), BenchUp, Workshop),
+        (tr!("settings.light_theme"), Workshop, BenchUp),
+    ] {
+        h.app.general_settings.light_theme = BenchUp;
+        h.app.general_settings.dark_theme = BenchUp;
+        h.ctx.set_theme(egui::Theme::Light);
+        h.app.settings_open = true;
+        h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        assert_eq!(h.ctx.theme(), theme);
-        let dark = theme == egui::Theme::Dark;
-        let colors = Palette::new(Appearance { theme: ColorTheme::Workshop, dark });
-        let header = Surfaces::new(Appearance { theme: ColorTheme::Workshop, dark }).header;
-        let [r, g, b] = crate::environment::for_theme(
-            &h.app.doc.display,
-            Appearance { theme: ColorTheme::Workshop, dark },
-        )
-        .background;
-        let fills: BTreeSet<_> = output
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) => Some(rect.fill.to_array()),
-                _ => None,
-            })
-            .collect();
-        for expected in [header, colors.paper, Color32::from_rgb(r, g, b)] {
-            assert!(fills.contains(&expected.to_array()), "{theme:?}: {expected:?}");
-        }
-        let old = Palette::new(Appearance { theme: ColorTheme::BenchUp, dark });
-        for stale in [old.paper, old.canvas] {
-            assert!(!fills.contains(&stale.to_array()), "{theme:?}: {stale:?}");
+        // The label and its picker share a row of two equal columns.
+        let row = text_position(&output, label);
+        let picker = text_position_in(&output, BenchUp.label(), Rect::everything_right_of(row.x)
+            .intersect(Rect::from_x_y_ranges(egui::Rangef::EVERYTHING, row.y - 12. ..=row.y + 12.)));
+        h.click(picker);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        h.click(text_position(&output, Workshop.label()));
+        assert_eq!(h.app.general_settings.color_themes(), ColorThemes { light, dark });
+
+        for (mode, dark, theme) in
+            [(egui::Theme::Light, false, light), (egui::Theme::Dark, true, dark)]
+        {
+            h.ctx.set_theme(mode);
+            let output = h.frame(vec![], egui::Modifiers::NONE);
+            let fills: BTreeSet<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) => Some(rect.fill.to_array()),
+                    _ => None,
+                })
+                .collect();
+            let other = if theme == Workshop { BenchUp } else { Workshop };
+            let [current, other] = [theme, other].map(|theme| Appearance { theme, dark });
+            let [r, g, b] =
+                crate::environment::for_theme(&h.app.doc.display, current).background;
+            let expected = [
+                Surfaces::new(current).header,
+                Palette::new(current).paper,
+                Color32::from_rgb(r, g, b),
+            ];
+            for fill in expected {
+                assert!(fills.contains(&fill.to_array()), "{current:?}: {fill:?}");
+            }
+            // Other roles can share a value between themes; panels never do.
+            let stale = Palette::new(other).paper;
+            assert!(!fills.contains(&stale.to_array()), "{current:?}: {stale:?}");
         }
     }
 }
@@ -5348,6 +5360,20 @@ fn find_text_position(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
 
 fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
     find_text_position(output, label).unwrap_or_else(|| panic!("Missing UI text: {label}"))
+}
+
+fn text_position_in(output: &egui::FullOutput, label: &str, area: Rect) -> Pos2 {
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                let center = text.pos + text.galley.rect.center().to_vec2();
+                area.contains(center).then_some(center)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Missing UI text in {area:?}: {label}"))
 }
 
 fn menu_text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
