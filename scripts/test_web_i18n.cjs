@@ -10,8 +10,11 @@ const script = id => html.match(new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/s
 const startupLanguage = script('startup-language');
 const startup = script('startup-messages');
 
-function runStartup(document, fetch, {language = null, languages = ['en-US'], storageBlocked = false} = {}) {
+// The loading page also requests the release notes to show the app version.
+// Answer that here, so that `fetchCatalog` only receives catalog requests.
+function runStartup(document, fetchCatalog, {language = null, languages = ['en-US'], storageBlocked = false} = {}) {
     document.documentElement ??= {};
+    const fetch = async url => url === 'assets/release-notes.json' ? {ok: false} : fetchCatalog(url);
     return vm.runInNewContext(startupLanguage + startup, {document, fetch, window: {}, navigator: {languages},
         localStorage: {getItem() { if (storageBlocked) throw new Error('blocked'); return language; }},
         Math: {random: () => 0, floor: Math.floor}});

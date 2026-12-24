@@ -328,6 +328,12 @@ impl JoineryOptions {
         let (lo,hi) = self.geometry.bounds;
         joint_direction(a,b,lo,hi,axis).unwrap_or(a.0[axis]+a.1[axis] <= b.0[axis]+b.1[axis])
     }
+    pub fn requires_swapped_boards(&self, kind: JointKind) -> bool {
+        // Insertion profiles must follow the stem into the crossbar.
+        self.tee.is_some_and(|tee| tee.stem != 0)
+            && matches!(kind, JointKind::MortiseTenon | JointKind::Dovetail | JointKind::TongueGroove)
+    }
+
     pub fn validate_contact(&self, settings: &JointSettings) -> Result<(), &'static str> {
         if let Some(axis) = self.contact_axis {
             if !settings.kind.supports_face_contact() {
@@ -337,18 +343,14 @@ impl JoineryOptions {
                 return Err(tr!("joinery.no_supported_orientation"));
             }
         }
+        if self.requires_swapped_boards(settings.kind) {
+            return Err(tr!("joinery.tee_swap_boards"));
+        }
         if let Some(tee) = self.tee
             && !matches!(settings.kind, JointKind::HalfLap | JointKind::Rabbet)
+            && settings.depth_axis != tee.axis
         {
-            // Insertion profiles must follow the stem into the crossbar.
-            if tee.stem != 0 && matches!(settings.kind,
-                JointKind::MortiseTenon | JointKind::Dovetail | JointKind::TongueGroove)
-            {
-                return Err(tr!("joinery.tee_swap_boards"));
-            }
-            if settings.depth_axis != tee.axis {
-                return Err(tr!("joinery.tee_depth_axis"));
-            }
+            return Err(tr!("joinery.tee_depth_axis"));
         }
         let (depth, width) = (settings.depth_axis, settings.width_axis);
         if settings.kind == JointKind::PocketScrew && depth < 3 && width < 3 && depth != width {

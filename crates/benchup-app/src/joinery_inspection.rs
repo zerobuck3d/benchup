@@ -18,6 +18,7 @@ pub(super) struct Inspection {
     key: Key,
     defects: Vec<JointDefect>,
     detached: usize,
+    needs_create_overlap: bool,
     overlay: Option<(Projection, std::sync::Arc<egui::Mesh>)>,
 }
 
@@ -28,8 +29,18 @@ impl Inspection {
         } else {
             self.defects
                 .first()
-                .map_or("", |d| d.fault.label())
-                .to_owned()
+                .map_or_else(String::new, |defect| match defect.fault {
+                    JointFault::ReversedTee if self.needs_create_overlap => tr!(
+                        "joinery.swap_and_enable_create_overlap",
+                        swap = tr!("joinery.swap_first_and_second_boards"),
+                        overlap = tr!("joinery.create_overlap")
+                    ),
+                    JointFault::NoOverlap if self.needs_create_overlap => tr!(
+                        "joinery.enable_create_overlap",
+                        overlap = tr!("joinery.create_overlap")
+                    ),
+                    fault => fault.label().to_owned(),
+                })
         }
     }
 }
@@ -74,8 +85,8 @@ impl BenchUpApp {
         self.joinery_dialog
             .orientations
             .supported(&self.doc.model, revision, members, &key.settings);
-        let options = key.extension.map(JoineryExtension::options)
-            .or(self.joinery_dialog.orientations.entries[&members].stock);
+        let orientation = &self.joinery_dialog.orientations.entries[&members];
+        let options = key.extension.map(JoineryExtension::options).or(orientation.stock);
         let stock = preview.and_then(|_| self.joinery_dialog.preview_stock())
             .unwrap_or(&self.doc.model);
         let evaluated = if let Some(p) = preview {
@@ -87,22 +98,40 @@ impl BenchUpApp {
                 .as_ref()
                 .filter(|r| !r.errors.iter().any(|(id, _)| Some(*id) == saved))
         };
-        let defects = if let Some((result, options)) = evaluated.zip(options) {
+        let (defects, needs_create_overlap) = if let Some((result, options)) = evaluated.zip(options) {
             let mut defects = result
                 .model
                 .joint_defects(stock, members, options.overlap(), &key.settings)
                 .unwrap_or_default();
             adjacent_interference(stock, result, members, key.settings.kind, &mut defects);
-            defects
+            (defects, false)
         } else {
-            let mut regions = stock.invalid_joint_regions(members).unwrap_or_default();
-            if key.extension.is_some() {
+            let mut regions = orientation.stock.and_then(|stock| stock.face_contact_defect())
+                .map_or_else(
+                    || stock.invalid_joint_regions(members).unwrap_or_default(),
+                    |contact| vec![contact],
+                );
+            // A proposed new joint can require the stem first even before
+            // the user enables stock extension.
+            let proposed_extension = if saved.is_none() {
+                orientation.extension_for(key.settings.kind).map(JoineryExtension::options)
+            } else {
+                None
+            };
+            let fault = if proposed_extension.or(options)
+                .is_some_and(|options| options.requires_swapped_boards(key.settings.kind))
+            {
+                Some(JointFault::ReversedTee)
+            } else {
                 // A proposed extension failed, so mark the contact faces as an invalid cut.
+                key.extension.map(|_| JointFault::InvalidCut)
+            };
+            if let Some(fault) = fault {
                 for region in &mut regions {
-                    region.fault = JointFault::InvalidCut;
+                    region.fault = fault;
                 }
             }
-            regions
+            (regions, proposed_extension.is_some() && key.extension.is_none())
         };
         let fault = defects.first().map(|d| d.fault);
         let count = defects
@@ -113,6 +142,7 @@ impl BenchUpApp {
             key,
             defects,
             detached: count,
+            needs_create_overlap,
             overlay: None,
         });
         fault
@@ -336,7 +366,6 @@ mod tests {
             app.viewport = rect;
             app.open_joinery(&ctx);
             if !saved {
-                app.doc.display.joinery_preview = true;
                 app.refresh_joint_preview();
                 app.focus_stage_joint(&ctx);
             }
