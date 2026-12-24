@@ -3,10 +3,7 @@
 //! Every popup takes its spacing, corners, shadow and hover from here, so a
 //! change reaches the app menu, the context menus and the combo boxes at once.
 use crate::theme::{ControlPalette, Palette};
-use eframe::egui::{
-    self, Popup, Stroke,
-    menu::{MenuButton, MenuConfig},
-};
+use eframe::egui::{self, Popup, Stroke};
 
 /// Compact rows, still tall enough to aim at with a trackpad.
 pub(crate) const ITEM_HEIGHT: f32 = 26.;
@@ -80,14 +77,9 @@ pub(crate) fn button(
     close_behavior: egui::PopupCloseBehavior,
     content: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
-    MenuButton::from_button(button)
-        .config(
-            MenuConfig::new()
-                .close_behavior(close_behavior)
-                .style(style),
-        )
-        .ui(ui, content)
-        .0
+    let response = ui.add(button);
+    popup(&response).close_behavior(close_behavior).show(content);
+    response
 }
 
 /// Stroked chevron that replaces egui's solid submenu triangle.

@@ -360,6 +360,7 @@ fn gpu_renders_menus_in_both_themes() {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 open(&mut h);
                 // Let popups finish fading in.
+                h.frame(vec![], egui::Modifiers::NONE);
                 h.time += 1.;
                 gallery.save(&mut h, &name);
             }));

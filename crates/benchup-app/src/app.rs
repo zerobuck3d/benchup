@@ -3873,7 +3873,7 @@ impl BenchUpApp {
                     .add(Self::menu_item_button(
                         ui,
                         tr!("app.report_a_bug"),
-                        Some("suggest_feature"),
+                        None,
                     ))
                     .menu_activated()
                 {
