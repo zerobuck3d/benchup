@@ -730,7 +730,6 @@ pub struct SectionView {
     pub grain_direction: bool,
     pub x_ray: bool,
     pub color_by_tag: bool,
-    pub joinery_preview: bool,
     pub joinery_exploded: bool,
 }
 
@@ -744,7 +743,6 @@ impl SectionView {
             grain_direction: doc.display.grain_direction,
             x_ray: doc.display.x_ray,
             color_by_tag: doc.display.color_by_tag,
-            joinery_preview: doc.display.joinery_preview,
             joinery_exploded: doc.display.joinery_exploded,
         }
     }
@@ -754,7 +752,6 @@ impl SectionView {
         display.grain_direction = self.grain_direction;
         display.x_ray = self.x_ray;
         display.color_by_tag = self.color_by_tag;
-        display.joinery_preview = self.joinery_preview;
         display.joinery_exploded = self.joinery_exploded;
     }
 }

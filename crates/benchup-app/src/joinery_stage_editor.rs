@@ -266,11 +266,6 @@ impl BenchUpApp {
         } else {
             self.joinery_dialog.preview = None;
         }
-        palette::group_separator(ui);
-        ui.control_checkbox(
-            &mut self.doc.display.joinery_preview,
-            tr!("joinery.preview_cuts"),
-        );
         if let Some(stock) = self
             .joinery_dialog
             .orientations
@@ -336,9 +331,16 @@ impl BenchUpApp {
         let defect = self.paint_defect(&p, rect, members, offsets);
         let mut occupied = Vec::<Rect>::with_capacity(6);
         let mut chip = |point: Pos2, text: String, color: Color32, alert: bool| {
-            let text = p.layout_no_wrap(text, FontId::proportional(11.), color);
-            let size = text.size() + egui::vec2(13., 6.);
-            let inset = (size * 0.5 + egui::Vec2::splat(4.)).min(rect.size() * 0.5);
+            let padding = egui::vec2(13., 6.);
+            let margin = 4.;
+            let wrap_width = if alert {
+                (rect.width() - padding.x - 2. * margin).max(1.)
+            } else {
+                f32::INFINITY
+            };
+            let text = p.layout(text, FontId::proportional(11.), color, wrap_width);
+            let size = text.size() + padding;
+            let inset = (size * 0.5 + egui::Vec2::splat(margin)).min(rect.size() * 0.5);
             let place = |dy| Rect::from_center_size(rect.shrink2(inset).clamp(point + egui::vec2(0., dy)), size);
             let bounds = [0., -24., 24., -48., 48., -72., 72.].into_iter().map(place)
                 .find(|r| !occupied.iter().any(|b| b.intersects(*r))).unwrap_or_else(|| place(0.));
@@ -378,7 +380,7 @@ impl BenchUpApp {
             }
         }
         let s = self.draft_settings();
-        if s.kind != JointKind::MortiseTenon || !self.doc.display.joinery_preview {
+        if s.kind != JointKind::MortiseTenon {
             return;
         }
         let d = s.depth_axis;

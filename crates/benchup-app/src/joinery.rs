@@ -1143,7 +1143,7 @@ impl BenchUpApp {
     pub(super) fn stage_orbit_center(&self) -> Option<DVec3> {
         if self.main_section != MainSection::Joinery { return None; }
         let members = self.joinery_edit_members()?;
-        let extended = self.doc.display.joinery_preview.then(|| self.draft_extension(members)).flatten();
+        let extended = self.draft_extension(members);
         let stock = extended.map(JoineryExtension::options)
             .or_else(|| self.joinery_dialog.orientations.entries.get(&members).and_then(|e| e.stock))
             .or_else(|| self.doc.model.prepare_joinery(members).ok())?;
@@ -1418,7 +1418,6 @@ impl BenchUpApp {
                 if Self::menu_checkbox(ui, &mut exploded, tr!("joinery.explode")).changed() {
                     self.toggle_joinery_explosion();
                 }
-                Self::menu_checkbox(ui, &mut self.doc.display.joinery_preview, tr!("joinery.preview_cuts"));
                 if let Some(id) = self.saved_joint_for_pair(pair) {
                     ui.separator();
                     self.joinery_delete_menu_item(ui, id, tr!("joinery.delete_joint"));
@@ -1662,8 +1661,6 @@ impl BenchUpApp {
         self.joinery_dialog.initial_creation.get_or_insert_with(|| (self.joinery.settings.clone(), self.joinery.reverse));
         self.update_joint_scope(&ctx);
         if eligible && self.refresh_joint_preview() { ctx.request_repaint(); }
-        palette::group_separator(ui);
-        ui.control_checkbox(&mut self.doc.display.joinery_preview, tr!("joinery.preview_cuts"));
         let valid = self.joinery_dialog.preview.as_ref().is_some_and(|p| p.result.is_ok());
         if self.inspect_joint(revision).is_some() && valid {
             warning(ui, self.defect_message());
@@ -1697,7 +1694,7 @@ impl BenchUpApp {
         }
     }
     fn active_joint_preview(&self) -> Option<&Preview> {
-        if !self.joint_editor_active() || !self.doc.display.joinery_preview || self.history_preview.is_some()
+        if !self.joint_editor_active() || self.history_preview.is_some()
             || self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some()) { return None; }
         let members = self.joinery_edit_members()?;
         let preview = self.joinery_dialog.preview.as_ref()?;
@@ -2032,7 +2029,6 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1024., 720.));
         app.viewport = rect;
         app.open_joinery(&ctx);
-        app.doc.display.joinery_preview = true;
         app.refresh_joint_preview();
         app.focus_stage_joint(&ctx);
         app.view_transition = None;
@@ -2040,11 +2036,9 @@ mod tests {
         app.doc.camera.distance = 0.7;
         let stock = app.doc.model.clone();
         let mut assembled = None;
-        for (t, yaw, visible) in [(0., 1., true), (0.52, 1., true), (0.28, 1., true),
-            (1., 1., true), (1., 1.6, true), (0., 1., true), (1., 1., false)]
+        for (t, yaw) in [(0., 1.), (0.52, 1.), (0.28, 1.), (1., 1.), (1., 1.6), (0., 1.)]
         {
             app.doc.camera.yaw = yaw;
-            app.doc.display.joinery_preview = visible;
             app.joinery_dialog.separation = t;
             let output = ctx.run_test_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() },
                 |ui| { app.paint_scene(ui, rect); app.stage_joint_labels(ui, rect); });
@@ -2054,7 +2048,6 @@ mod tests {
             }).collect::<Vec<_>>();
             labels.sort_by(|a,b| a.0.cmp(&b.0));
             let names = labels.iter().map(|(s,_)| s.as_str()).collect::<Vec<_>>();
-            if !visible { assert_eq!(names, ["Leg", "Rail"]); continue; }
             assert_eq!(names, ["20.0", "50.0", "50.0", "Leg", "Rail"]);
             let positions = [labels[3].1, labels[4].1];
             let start = assembled.get_or_insert(positions);
@@ -2158,7 +2151,6 @@ mod tests {
             app.viewport = rect;
             app.open_joinery(&ctx);
             if !saved {
-                app.doc.display.joinery_preview = true;
                 assert!(app.refresh_joint_preview());
                 assert!(app.active_joint_preview().is_some());
                 app.focus_stage_joint(&ctx);
@@ -2391,7 +2383,9 @@ mod tests {
     }
 
     #[test]
-    fn reversed_tee_preview_is_invalid_until_the_stem_is_first() {
+    fn reversed_tee_asks_to_swap_boards_until_the_stem_is_first() {
+        use benchup_core::joinery::JointFault;
+
         let (mut app, ctx, members) = fixture();
         let stem = BTreeSet::from([members[1]]);
         app.doc.model.rotate_selection(&stem, DVec3::new(0.25, 0., 0.), DVec3::Z, 90.).unwrap();
@@ -2399,29 +2393,62 @@ mod tests {
         let original = app.doc.model.clone();
         app.main_section = MainSection::Joinery;
         app.connection_sidebar_selection(&ctx);
-        app.joinery.create_overlap = true;
         app.joinery.reverse = false;
         let render_editor = |app: &mut BenchUpApp| {
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
         };
 
-        render_editor(&mut app);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000., 800.));
+        app.doc.camera.target = DVec3::new(0.15, 0.19, 0.02);
+        app.doc.camera.distance = 0.95;
+        let warning_rows = |app: &mut BenchUpApp, rect, message: &str| {
+            let output = ctx.run_test_ui(
+                egui::RawInput { screen_rect: Some(rect), ..Default::default() },
+                |ui| app.stage_joint_labels(ui, rect),
+            );
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == message => Some(text.galley.rows.len()),
+                _ => None,
+            })
+        };
+        let swap = tr!("joinery.swap_first_and_second_boards");
+        let overlap = tr!("joinery.create_overlap");
+        let swap_and_overlap = tr!("joinery.swap_and_enable_create_overlap", swap = swap, overlap = overlap);
+        for create_overlap in [false, true] {
+            app.joinery.create_overlap = create_overlap;
+            render_editor(&mut app);
+            let defect = app.active_defect(members).unwrap();
+            assert_eq!(defect.fault, JointFault::ReversedTee);
+            assert_eq!(defect.member, None);
+            assert_eq!(defect.triangles.len(), 2);
+            let message = if create_overlap { swap } else { &swap_and_overlap };
+            assert_eq!(warning_rows(&mut app, rect, message), Some(1));
+            if !create_overlap {
+                let narrow = Rect::from_min_size(rect.min, egui::vec2(160., rect.height()));
+                assert!(warning_rows(&mut app, narrow, message).is_some_and(|rows| rows > 1));
+            }
+            assert!(!app.apply_joint_preview(&ctx));
+            assert_eq!(app.doc.model, original);
+        }
         let preview = app.joinery_dialog.preview.as_ref().unwrap();
         assert_eq!(preview.result.as_ref().err().map(String::as_str), Some(tr!("joinery.tee_swap_boards")));
-        assert_eq!(app.active_defect(members).map(|defect| defect.fault),
-            Some(benchup_core::joinery::JointFault::InvalidCut));
-        assert!(!app.apply_joint_preview(&ctx));
-        assert_eq!(app.doc.model, original);
 
         app.joinery.reverse = true;
-        render_editor(&mut app);
         let ordered = [members[1], members[0]];
+        app.joinery.create_overlap = false;
+        render_editor(&mut app);
+        assert_eq!(app.active_defect(ordered).map(|defect| defect.fault), Some(JointFault::NoOverlap));
+        let enable_overlap = tr!("joinery.enable_create_overlap", overlap = overlap);
+        assert_eq!(warning_rows(&mut app, rect, &enable_overlap), Some(1));
+
+        app.joinery.create_overlap = true;
+        render_editor(&mut app);
         assert!(app.joinery_dialog.preview_model().is_some());
         assert!(app.active_defect(ordered).is_none());
+        assert!(app.defect_message().is_empty());
         assert!(app.apply_joint_preview(&ctx));
 
-        // A legacy relation with the same invalid role order remains visible as
-        // an invalid cut when opened for editing.
+        // A saved joint with the same invalid order also shows the swap warning.
         let id = *app.doc.model.connections.keys().next().unwrap();
         app.doc.model.connections.get_mut(&id).unwrap().members.swap(0, 1);
         app.open_saved_joint(id, &ctx);
@@ -2430,7 +2457,8 @@ mod tests {
         let revision = app.document_revision(&ctx);
         app.inspect_joint(revision);
         assert_eq!(app.active_defect(members).map(|defect| defect.fault),
-            Some(benchup_core::joinery::JointFault::InvalidCut));
+            Some(JointFault::ReversedTee));
+        assert_eq!(warning_rows(&mut app, rect, swap), Some(1));
         assert_eq!(app.doc.model.evaluate_joinery().errors,
             vec![(id, tr!("joinery.tee_swap_boards").to_owned())]);
     }
@@ -2632,7 +2660,6 @@ mod tests {
             kind: JointKind::HalfLap, trim: TrimBoard::First, trim_axis: Some(0),
             clearance: 0., ..Default::default()
         };
-        app.doc.display.joinery_preview = true;
         app.doc.display.wood_joinery = true;
         (app, ctx, members)
     }
@@ -2690,16 +2717,15 @@ mod tests {
     }
 
     #[test]
-    fn stale_disabled_invalid_and_closed_drafts_restore_the_committed_viewport() {
+    fn stale_invalid_and_closed_drafts_restore_the_committed_viewport() {
         let (mut app, ctx, _) = trim_preview_fixture();
+        let mut saved_display = serde_json::to_value(&app.doc.display).unwrap();
+        saved_display["joinery_preview"] = serde_json::Value::Bool(false);
+        app.doc.display = serde_json::from_value(saved_display).unwrap();
         let stock = triangles(&app.doc.model);
         app.refresh_joint_preview();
         let preview = rendered_triangles(&mut app, &ctx);
         assert_ne!(preview, stock);
-        app.doc.display.joinery_preview = false;
-        assert_eq!(rendered_triangles(&mut app, &ctx), stock);
-        app.doc.display.joinery_preview = true;
-        assert_eq!(rendered_triangles(&mut app, &ctx), preview);
         app.joinery.settings.keep_end = KeepEnd::Upper;
         assert!(app.joint_highlight_preview_key().is_none());
         assert_eq!(rendered_triangles(&mut app, &ctx), stock, "do not render an out-of-date trim");
