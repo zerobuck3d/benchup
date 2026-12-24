@@ -68,6 +68,7 @@ Start with the [CLI installation and setup](docs/cli.md), then have your agent r
 
 This README covers developer installation, building, verification, and deployment.
 For instructions on using BenchUp, see the [user documentation](docs/README.md).
+For maintainer commands and automatic issue triage or PR review, see the [BenchUp GitHub assistant](.github/codex/README.md).
 For supported versions and instructions for reporting vulnerabilities, see the
 [security policy](SECURITY.md).
 

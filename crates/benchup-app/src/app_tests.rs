@@ -3758,7 +3758,6 @@ fn section_views_follow_number_keys_through_planning_without_sharing_modes_or_pi
     h.app.orbit_origin = sidebar::OrbitOrigin::View;
     h.app.doc.display.x_ray = true;
     h.app.doc.display.joinery_exploded = true;
-    h.app.doc.display.joinery_preview = false;
     let joinery = view(&h);
     h.app.switch_main_section(MainSection::Drawings, &h.ctx);
     h.key(Key::Num3);
@@ -7786,7 +7785,6 @@ fn joinery_viewport_context_menu_keeps_the_pair_and_only_offers_joinery_actions(
     assert!(find_text_position(&menu, tr!("context_menu.rename")).is_none());
     assert!(find_text_position(&menu, tr!("context_menu.duplicate")).is_none());
     menu_text_position(&menu, tr!("joinery.explode"));
-    menu_text_position(&menu, tr!("joinery.preview_cuts"));
     menu_text_position(&menu, tr!("joinery.delete_joint"));
     h.click(menu_text_position(&menu, tr!("joinery.see_inside")));
     assert!(h.app.doc.display.x_ray);

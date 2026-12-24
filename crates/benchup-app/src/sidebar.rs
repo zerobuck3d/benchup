@@ -2194,7 +2194,6 @@ mod preference_tests {
         assert_eq!(defaults.joinery.settings.trim_axis, None);
         assert_eq!(defaults.joinery.settings.keep_end, benchup_core::joinery::KeepEnd::Lower);
         let display:DisplaySettings=serde_json::from_str("{}").unwrap();
-        assert!(display.joinery_preview);
         assert!(!display.joinery_exploded);
         let ctx=egui::Context::default();
         let mut storage=SavedPreferences::default();
@@ -2225,7 +2224,6 @@ mod preference_tests {
         app.joinery.settings.trim_axis=Some(1);
         app.joinery.settings.keep_end=benchup_core::joinery::KeepEnd::Upper;
         app.joinery.reverse=true;
-        app.doc.display.joinery_preview=false;
         app.doc.display.joinery_exploded=true;
         app.joinery.settings.pegged=true;
         app.joinery.settings.haunched=true;
@@ -2237,7 +2235,6 @@ mod preference_tests {
         let mut restored=BenchUpApp::with_document(Document::default(),None,true);
         restored.restore_inspector_preferences(&egui::Context::default(),Some(&storage));
         assert_eq!(restored.joinery,app.joinery);
-        assert!(!restored.doc.display.joinery_preview);
         assert!(restored.doc.display.joinery_exploded);
         assert!(restored.joinery_dialog.members.is_none());
         assert!(!restored.project.modified);
