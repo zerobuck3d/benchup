@@ -874,12 +874,12 @@ impl Model {
             solids[index] = trim_excess(source, members, index, settings,
                 &stock.solids[1 - index], &overlap, solids[index].clone(), frame)?;
         }
-        // Output and validate both members before replacing any live document data.
+        // Output and validate both members before replacing any live document
+        // data. The volume check reads each board back as it will be saved.
         let mut next = self.clone();
         for (id, polygons) in members.into_iter().zip(solids) {
             let temp = solids::output(&mut next, polygons, frame, tr!("core.joinery.joint_result"), false, true)?
                 .ok_or(tr!("core.joinery.the_joint_would_remove_an_entire_board"))?;
-            next.solid_volume(temp)?;
             let mut contents = next
                 .object_contents(temp)
                 .ok_or(tr!("core.joinery.cannot_read_joint_result"))?;
@@ -890,6 +890,7 @@ impl Model {
             }
             next.objects.remove(&temp);
             next.replace_contents(id, &contents)?;
+            next.copy_entities(&BTreeSet::from([id])).solid_volume(id)?;
             let object = next.objects.get_mut(&id).unwrap();
             if matches!(object.kind, ObjectKind::Component { .. }) {
                 object.kind = ObjectKind::Component {
@@ -933,9 +934,6 @@ impl Model {
 
         next.validate()
             .map_err(|_| tr!("core.joinery.the_joint_cannot_be_represented_as_valid_solid"))?;
-        for id in members {
-            next.copy_entities(&BTreeSet::from([id])).solid_volume(id)?;
-        }
         *self = next;
         Ok(())
     }

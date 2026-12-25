@@ -1,6 +1,6 @@
 //! Group/component operands, BSP booleans, surface intersections, and planar output.
 use crate::{
-    DVec2, DVec3, Face, Model, Object, ObjectKind, Vertex,
+    DVec2, DVec3, Edge, Face, Model, Object, ObjectKind, Vertex,
     csg::{self, Boolean, Polygon},
     faces,
 };
@@ -73,16 +73,22 @@ impl Pool {
     }
     fn add(&mut self, p: DVec3) -> usize {
         let key = self.key(p);
+        // Most points repeat a corner already added. Points kept here are more
+        // than the tolerance apart, so an exact repeat has no other match.
+        if let Some(&id) = self.bins.get(&key)
+            .and_then(|ids| ids.iter().find(|&&id| self.points[id] == p))
+        {
+            return id;
+        }
         for x in -1..=1 {
             for y in -1..=1 {
-                for z in -1..=1 {
-                    if let Some(ids) = self.bins.get(&[key[0] + x, key[1] + y, key[2] + z]) {
-                        if let Some(&id) = ids
-                            .iter()
-                            .find(|&&id| self.points[id].distance(p) <= self.epsilon)
-                        {
-                            return id;
-                        }
+                let (x, y) = (key[0] + x, key[1] + y);
+                for (_, ids) in self.bins.range([x, y, key[2] - 1]..=[x, y, key[2] + 1]) {
+                    if let Some(&id) = ids
+                        .iter()
+                        .find(|&&id| self.points[id].distance(p) <= self.epsilon)
+                    {
+                        return id;
                     }
                 }
             }
@@ -91,6 +97,54 @@ impl Pool {
         self.points.push(p);
         self.bins.entry(key).or_default().push(id);
         id
+    }
+}
+/// Points sorted along each axis, so an edge is only compared with the points
+/// beside it instead of every point of the solid.
+struct PointIndex<'a> {
+    points: &'a [DVec3],
+    axes: [Vec<(f64, usize)>; 3],
+}
+impl<'a> PointIndex<'a> {
+    fn new(points: &'a [DVec3]) -> Self {
+        let axes = std::array::from_fn(|axis| {
+            let mut sorted: Vec<_> = points.iter().enumerate().map(|(id, p)| (p[axis], id)).collect();
+            sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+            sorted
+        });
+        Self { points, axes }
+    }
+    /// Points lying inside the edge from `a` to `b`, ordered along it.
+    fn splits(&self, a: usize, b: usize, epsilon: f64) -> Vec<(f64, usize)> {
+        let (start, end) = (self.points[a], self.points[b]);
+        let delta = end - start;
+        let length = delta.length_squared();
+        // Twice the tolerance leaves room for rounding. The exact distance
+        // below still decides which points split the edge.
+        let lo = start.min(end) - 2. * epsilon;
+        let hi = start.max(end) + 2. * epsilon;
+        let nearby = (0..3)
+            .map(|axis| {
+                let sorted = &self.axes[axis];
+                let first = sorted.partition_point(|(v, _)| *v < lo[axis]);
+                let last = sorted.partition_point(|(v, _)| *v <= hi[axis]);
+                &sorted[first..last]
+            })
+            .min_by_key(|points| points.len())
+            .unwrap();
+        let mut splits = vec![];
+        for &(_, id) in nearby {
+            let p = self.points[id];
+            if id == a || id == b || p.cmplt(lo).any() || p.cmpgt(hi).any() {
+                continue;
+            }
+            let t = (p - start).dot(delta) / length;
+            if t > 0. && t < 1. && (start + delta * t).distance(p) <= epsilon {
+                splits.push((t, id));
+            }
+        }
+        splits.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        splits
     }
 }
 fn indexed(
@@ -122,6 +176,7 @@ fn indexed(
         return Err(tr!("core.solids.these_solids_have_too_many_vertices_for_this"));
     }
     // Split T-junctions introduced by clipping or by collinear triangulation vertices.
+    let index = PointIndex::new(&pool.points);
     for (ring, _) in &mut rings {
         let original = ring.clone();
         ring.clear();
@@ -130,20 +185,8 @@ fn indexed(
             if a == b {
                 continue;
             }
-            let delta = pool.points[b] - pool.points[a];
-            let length = delta.length_squared();
-            let mut splits = vec![(0., a)];
-            for (id, p) in pool.points.iter().enumerate() {
-                if id == a || id == b {
-                    continue;
-                }
-                let t = (*p - pool.points[a]).dot(delta) / length;
-                if t > 0. && t < 1. && (pool.points[a] + delta * t).distance(*p) <= epsilon {
-                    splits.push((t, id));
-                }
-            }
-            splits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, id) in splits {
+            let splits = index.splits(a, b, epsilon);
+            for id in std::iter::once(a).chain(splits.into_iter().map(|(_, id)| id)) {
                 // A point within tolerance of two edges can make the stitched
                 // ring walk out and back along the same segment.
                 if ring.len() >= 2 && ring[ring.len() - 2] == id {
@@ -198,8 +241,7 @@ fn edges(mesh: &Indexed) -> EdgeMap {
     }
     edges
 }
-fn components(mesh: &Indexed) -> Result<Vec<Vec<usize>>, &'static str> {
-    let edges = edges(mesh);
+fn components(mesh: &Indexed, edges: &EdgeMap) -> Result<Vec<Vec<usize>>, &'static str> {
     if edges.values().any(|v| v.len() != 2) {
         return Err(
             tr!("core.solids.each_body_must_be_a_closed_solid_fill"),
@@ -232,7 +274,7 @@ fn components(mesh: &Indexed) -> Result<Vec<Vec<usize>>, &'static str> {
 pub(crate) fn material_shells(surfaces: &[Polygon], frame: Frame) -> Result<Vec<Vec<Polygon>>, &'static str> {
     let mesh = indexed(surfaces, [], frame.epsilon)?;
     let surfaces = polygons(&mesh, frame.epsilon)?;
-    let mut shells = components(&mesh)?.into_iter().map(|indices| {
+    let mut shells = components(&mesh, &edges(&mesh))?.into_iter().map(|indices| {
         let shell: Vec<_> = indices.into_iter().map(|i| surfaces[i].clone()).collect();
         (csg::volume(&shell), shell)
     }).filter(|(volume, _)| *volume > 1e-15).collect::<Vec<_>>();
@@ -350,7 +392,7 @@ fn import_mesh(model: &Model, frame: Frame) -> Result<Vec<Polygon>, &'static str
         frame.epsilon,
     )?;
     let edge_map = edges(&mesh);
-    let groups = components(&mesh)?;
+    let groups = components(&mesh, &edge_map)?;
     let mut adjacency = vec![vec![]; mesh.polygons.len()];
     for pair in edge_map.values() {
         let ((a, da), (b, db)) = (pair[0], pair[1]);
@@ -634,7 +676,7 @@ pub(crate) fn output(
     let weld = frame.epsilon.max(crate::document::EPS / frame.scale);
     let mut mesh = indexed(&surfaces, [], weld)?;
     let groups = if closed {
-        components(&mesh).map_err(|_| tr!("core.solids.the_result_cannot_form_a_closed_solid_at"))?
+        components(&mesh, &edges(&mesh)).map_err(|_| tr!("core.solids.the_result_cannot_form_a_closed_solid_at"))?
     } else {
         vec![]
     };
@@ -668,6 +710,8 @@ pub(crate) fn output(
     }
     let surfaces = merged_surfaces(&mesh, frame.epsilon)?;
     let (mut vertices, mut entities) = (BTreeMap::new(), BTreeSet::new());
+    // Every vertex below is new, so an edge can only repeat one added here.
+    let mut edges = BTreeMap::new();
     for surface in surfaces {
         let mut rings = vec![];
         for ring in std::iter::once(surface.vertices).chain(surface.holes) {
@@ -687,7 +731,13 @@ pub(crate) fn output(
                 ids.push(id);
             }
             for i in 0..ids.len() {
-                entities.insert(model.insert_edge(ids[i], ids[(i + 1) % ids.len()]));
+                let (a, b) = (ids[i], ids[(i + 1) % ids.len()]);
+                let edge = *edges.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    let id = model.id();
+                    model.edges.insert(id, Edge { id, a, b });
+                    id
+                });
+                entities.insert(edge);
             }
             rings.push(ids);
         }
@@ -1022,5 +1072,58 @@ impl Model {
         }
         *self = next;
         Ok((result, replacements))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compare every point with the edge, as a plain search would.
+    fn every_split(points: &[DVec3], a: usize, b: usize, epsilon: f64) -> Vec<(f64, usize)> {
+        let delta = points[b] - points[a];
+        let mut splits: Vec<_> = points.iter().enumerate().filter_map(|(id, p)| {
+            let t = (*p - points[a]).dot(delta) / delta.length_squared();
+            (id != a && id != b && t > 0. && t < 1.
+                && (points[a] + delta * t).distance(*p) <= epsilon).then_some((t, id))
+        }).collect();
+        splits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        splits
+    }
+
+    #[test]
+    fn edges_find_the_same_split_points_as_a_search_of_every_point() {
+        let epsilon = 1e-6;
+        // Aligned rows as on a drilled board, points just inside and just
+        // outside the tolerance, and two points at the same place on an edge.
+        let mut points = vec![];
+        for x in 0..5 {
+            for y in 0..5 {
+                for z in 0..3 {
+                    let p = DVec3::new(x as f64 * 0.1, y as f64 * 0.07, z as f64 * 0.018);
+                    points.push(p);
+                    if (x + y + z) % 3 == 0 {
+                        points.push(p + DVec3::new(0.05, 0., 0.9 * epsilon));
+                        points.push(p + DVec3::new(0.05, 0., -0.9 * epsilon));
+                        points.push(p + DVec3::new(0.05, 1.1 * epsilon, 0.));
+                    }
+                }
+            }
+        }
+        let turned: Vec<_> = points.iter()
+            .map(|p| glam::DQuat::from_euler(glam::EulerRot::XYZ, 0.4, 0.3, 0.7) * *p).collect();
+        for points in [points, turned] {
+            let index = PointIndex::new(&points);
+            let mut found = 0;
+            for a in 0..points.len() {
+                for b in 0..points.len() {
+                    if a == b { continue; }
+                    let splits = index.splits(a, b, epsilon);
+                    assert_eq!(splits, every_split(&points, a, b, epsilon), "edge {a} to {b}");
+                    found += splits.len();
+                }
+            }
+            assert!(found > 1000, "the edges must contain points to split at");
+        }
     }
 }
