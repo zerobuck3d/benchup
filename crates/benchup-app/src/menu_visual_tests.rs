@@ -348,6 +348,9 @@ fn scenes() -> Vec<Scene> {
             let pos = text_position(&output, tr!("app.import"));
             h.click(pos);
         }),
+        ("icon-sheet", "en_US", egui::vec2(1240., 1000.), |h| {
+            h.ctx.on_end_pass("icon_sheet", std::sync::Arc::new(|ui| paint_icon_sheet(ui.ctx())));
+        }),
         ("selected-part-design", "en_US", SIZE, |h| select_part(h)),
         ("selected-part-cut-list", "en_US", SIZE, |h| {
             select_part(h);
@@ -364,6 +367,42 @@ fn scenes() -> Vec<Scene> {
             h.click(pos);
         }),
     ]
+}
+
+/// Every icon on one page, to compare their weight and style.
+fn paint_icon_sheet(ctx: &egui::Context) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Debug,
+        egui::Id::unique("icon_sheet"),
+    ));
+    let colors = ControlPalette::new(crate::color_theme::Appearance::of(ctx));
+    let page = ctx.viewport_rect();
+    painter.rect_filled(page, 0, colors.surface);
+    let cell = egui::vec2(100., 74.);
+    let mut index = 0;
+    let mut place = |label: &str| {
+        let columns = (page.width() / cell.x) as usize;
+        let corner = page.min + egui::vec2((index % columns) as f32, (index / columns) as f32) * cell;
+        index += 1;
+        painter.text(
+            corner + egui::vec2(cell.x / 2., 58.),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(8.),
+            colors.muted,
+        );
+        corner + egui::vec2(cell.x / 2., 28.)
+    };
+    for tool in crate::icons::ALL_TOOLS {
+        let center = place(&format!("{tool:?}"));
+        let rect = Rect::from_center_size(center, Vec2::splat(36.));
+        crate::icons::rail_tool(&painter, rect, tool, colors.ink);
+    }
+    for kind in crate::icons::LINE_ICONS {
+        let center = place(kind);
+        crate::icons::line_icon(&painter, center - egui::vec2(18., 0.), kind, colors.ink);
+        crate::icons::menu_icon(&painter, center + egui::vec2(18., 0.), kind);
+    }
 }
 
 /// Rows, tools and pieces that show the selection color of the theme.

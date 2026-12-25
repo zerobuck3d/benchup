@@ -14,6 +14,7 @@ mod fonts;
 mod web_assets;
 mod pdf_header;
 mod icons;
+mod stroke_icons;
 mod inspector_table;
 mod key_hint;
 mod menu;
