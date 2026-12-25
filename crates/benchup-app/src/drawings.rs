@@ -21,6 +21,9 @@ use machining::MachiningNotes;
 #[path = "drawing_part_groups.rs"]
 mod part_groups;
 use part_groups::PartGroups;
+#[path = "drawings_agent.rs"]
+mod agent;
+pub(super) use agent::{AgentSet, call as agent_call, geometry as agent_geometry};
 
 // Screenshot view indices in DrawingSheet field order (views, then additional_views).
 const VIEWS: [usize; 7] = [1, 2, 5, 7, 3, 4, 6];
@@ -487,12 +490,6 @@ impl SectionContents<Section> for Sections<'_> {
                         .any(|sheet| !sheet.exploded && sheet.object.is_none());
                     let can_add_exploded = model.objects.len() >= 2
                         && !set.sheets.iter().any(|sheet| sheet.exploded);
-                    let exploded_sheet = || DrawingSheet {
-                        exploded: true,
-                        views: [false, false, false, true],
-                        dimensions: false,
-                        ..Default::default()
-                    };
                     if ui
                         .add_enabled(!has_assembly, egui::Button::new(tr!("drawings.assembly")))
                         .clicked()
@@ -969,6 +966,16 @@ fn consolidate_part_sheets(set: &mut DrawingSet, groups: &PartGroups, current: &
     });
 }
 
+/// A new exploded sheet shows the isometric view without dimensions.
+fn exploded_sheet() -> DrawingSheet {
+    DrawingSheet {
+        exploded: true,
+        views: [false, false, false, true],
+        dimensions: false,
+        ..Default::default()
+    }
+}
+
 fn marked_part_name(mark: &str, name: &str) -> String {
     let name = name.trim();
     if name.is_empty() {
@@ -985,7 +992,7 @@ struct Scene {
     geometry: Arc<SheetGeometry>,
 }
 
-struct SheetGeometry {
+pub(super) struct SheetGeometry {
     stock: Arc<Model>,
     evaluated: [OnceLock<benchup_core::joinery::GeometryEvaluation>; 3],
     part_groups: OnceLock<PartGroups>,

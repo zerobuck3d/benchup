@@ -49,6 +49,9 @@ fn cutting_allowance_schema() -> Value {
 fn quote_text() -> Value {
     json!({"type": "string", "maxLength": MAX_QUOTE_TEXT})
 }
+fn plan_step() -> Value {
+    json!({"type": "string", "enum": ["stock", "cut", "rout", "join", "assemble", "finish"]})
+}
 fn step_schema() -> Value {
     json!({"type": "object", "properties": {
         "enabled": {"type": "boolean"},
@@ -209,6 +212,75 @@ pub(super) fn definitions() -> Vec<ToolDefinition> {
                     "payment": quote_text(), "description": quote_text(), "notes": quote_text()}},
             }),
             &[],
+        ),
+        def(
+            "get_drawings",
+            "Live only. The Drawings stage's sheet set. sheets lists every sheet in order with its number, kind (assembly, exploded or part), title, whether it is included in the PDF and on which page, its views, scale, dimensions and hidden edges. A part sheet adds the part it draws (id, name, cut-list mark, quantity of identical parts, material) and whether its joinery and shaping are drawn; an exploded sheet adds its assembly sequence. Also returns the title block (designer, client, revision), the set options (paper, orientation, units, part indicators), the sheet shown in the app, the sheets that could still be added (missing) and whether the set is ready to export, with the issues that prevent it. Identical parts share one sheet. Exporting the PDF is done in the app.",
+            json!({}),
+            &[],
+        ),
+        def(
+            "set_drawing_options",
+            "Live only. Change the options of the Drawings set and return them. paper is a5, a4, a3, letter, legal or tabloid, and orientation is landscape or portrait. units is project (the project's own units) or a length unit for the dimensions, and length_format is decimal or fractional for inches and feet. part_indicators numbers the parts on assembly and exploded sheets. current_sheet is the sheet shown in the app. Those persist in device settings. designer, client and revision fill the title block of every sheet and are saved in the open project; client and designer are also the quote's client and issuer. Omitted values stay as they are. None of it is part of project undo.",
+            json!({
+                "paper": {"type": "string", "enum": ["a5", "a4", "a3", "letter", "legal", "tabloid"]},
+                "orientation": {"type": "string", "enum": ["landscape", "portrait"]},
+                "units": {"type": "string", "enum": ["project", "millimeters", "centimeters", "meters", "inches", "feet", "yards"]},
+                "length_format": {"type": "string", "enum": ["decimal", "fractional"]},
+                "part_indicators": {"type": "boolean"},
+                "current_sheet": {"type": "integer", "minimum": 1},
+                "designer": quote_text(), "client": quote_text(), "revision": quote_text()}),
+            &[],
+        ),
+        def(
+            "add_drawing_sheet",
+            "Live only. Add sheets to the Drawings set and return them in added, with the number of the first one in sheet. kind assembly adds the sheet of the whole project and exploded adds its exploded view (two parts or more); a set has one of each. kind part adds the sheet of the object in id, titled with its cut-list mark; identical parts share one sheet, so a part that already has one is refused. kind all_missing adds every sheet get_drawings lists in missing. New sheets go at the end and the last one is shown in the app. Change a sheet's views and scale with set_drawing_sheet. Saved in the open project, outside project undo.",
+            json!({"kind": {"type": "string", "enum": ["assembly", "exploded", "part", "all_missing"]}, "id": id()}),
+            &["kind"],
+        ),
+        def(
+            "set_drawing_sheet",
+            "Live only. Change one sheet of the Drawings set, by its number in get_drawings, and return it. title replaces the default name, and an empty title restores it. included keeps the sheet in the PDF. views replaces the projections drawn: top, front, right, isometric, back, left and bottom. scale is fit or the N of 1:N (1, 2, 5, 10, 20, 50 or 100). dimensions draws the overall sizes (not on the exploded sheet) and back_edges the hidden edges. joinery and shaping draw a part sheet's joints and routed profiles with their machining notes. assembly_sequence is the exploded sheet's list of steps, one per line. Omitted values stay as they are. Saved in the open project, outside project undo.",
+            json!({
+                "sheet": {"type": "integer", "minimum": 1},
+                "title": {"type": "string", "maxLength": MAX_SHEET_TITLE},
+                "included": {"type": "boolean"},
+                "views": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {
+                    "type": "string", "enum": ["top", "front", "right", "isometric", "back", "left", "bottom"]}},
+                "scale": {"oneOf": [{"type": "string", "enum": ["fit"]}, {"type": "integer", "enum": [1, 2, 5, 10, 20, 50, 100]}]},
+                "dimensions": {"type": "boolean"}, "back_edges": {"type": "boolean"},
+                "joinery": {"type": "boolean"}, "shaping": {"type": "boolean"},
+                "assembly_sequence": quote_text()}),
+            &["sheet"],
+        ),
+        def(
+            "remove_drawing_sheet",
+            "Live only. Remove a sheet from the Drawings set by its number in get_drawings. The sheets after it move up one number. The part or view can be added again with add_drawing_sheet, but the removed sheet's own settings are lost: the set is saved in the open project, outside project undo.",
+            json!({"sheet": {"type": "integer", "minimum": 1}}),
+            &["sheet"],
+        ),
+        def(
+            "get_plan",
+            "Live only. The Plan stage's workshop sequence for the visible parts. steps lists the steps that apply, in order (stock, cut, rout, join, assemble, finish), each with its title, whether it is marked done, its instruction, the tools it needs and whether the workshop has them, and its lines as the stage and its PDF show them, in the app's language. Also returns the progress, the hands-on and waiting minutes of the whole project, the workshop options (plan_with, the tools available, the tools the project needs and the ones missing) and the step shown in the app. The stock to buy is in get_cutting_plan and the labour cost in get_estimate.",
+            json!({}),
+            &[],
+        ),
+        def(
+            "set_plan_options",
+            "Live only. Change the Plan stage's workshop options and return them. plan_with is shop_tools (plan with the tools marked available, so the cut step is guided only when the workshop has a track saw) or ideal_tools (always plan a guided cut). tools marks tools as available or not: measure (tape measure), saw (hand saw), track_saw, router and clamps; tools you leave out keep their state. current_step selects the step shown in the app, one of the steps in get_plan. They persist in device settings, outside project undo.",
+            json!({
+                "plan_with": {"type": "string", "enum": ["shop_tools", "ideal_tools"]},
+                "tools": {"type": "object", "additionalProperties": false, "properties": {
+                    "measure": {"type": "boolean"}, "saw": {"type": "boolean"}, "track_saw": {"type": "boolean"},
+                    "router": {"type": "boolean"}, "clamps": {"type": "boolean"}}},
+                "current_step": plan_step()}),
+            &[],
+        ),
+        def(
+            "set_plan_progress",
+            "Live only. Mark a step of the Plan stage as done or not done, like the designer's Mark done button. step is one of the steps in get_plan. Progress is saved in the open project as one undo step.",
+            json!({"step": plan_step(), "done": {"type": "boolean"}}),
+            &["step", "done"],
         ),
         def(
             "measure_space",

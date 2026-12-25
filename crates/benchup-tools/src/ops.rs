@@ -23,8 +23,11 @@ const MAX_COORDINATE_MM: f64 = 1.0e5;
 const MAX_RESULT_M: f64 = 1000.;
 /// Longest tag name core accepts (`Model::add_tag` counts bytes).
 const MAX_TAG_BYTES: usize = 128;
-/// Longest quote text `set_estimate_settings` accepts, in characters.
+/// Longest quote text `set_estimate_settings` accepts, in characters. The
+/// title block of the Drawings set and an assembly sequence share the limit.
 pub const MAX_QUOTE_TEXT: usize = 2000;
+/// Longest title `set_drawing_sheet` accepts, in characters.
+pub const MAX_SHEET_TITLE: usize = 200;
 const MIN_SCALE: f64 = 1.0e-3;
 const MAX_SCALE: f64 = 1.0e3;
 
@@ -121,6 +124,14 @@ const TOOLS: &[(&str, bool)] = &[
     ("set_cutting_options", false),
     ("get_estimate_settings", false),
     ("set_estimate_settings", false),
+    ("get_drawings", false),
+    ("set_drawing_options", false),
+    ("add_drawing_sheet", false),
+    ("set_drawing_sheet", false),
+    ("remove_drawing_sheet", false),
+    ("get_plan", false),
+    ("set_plan_options", false),
+    ("set_plan_progress", true),
     ("measure_space", false),
     ("find_surfaces", false),
     ("create_stock_material", true),
@@ -180,15 +191,39 @@ pub fn is_catalog_tool(name: &str) -> bool {
     name == "list_stock_catalog" || changes_catalog(name)
 }
 
-/// Cut list and Estimate options. They are saved with the catalog in the
-/// app's settings, except the quote texts, which belong to the open project.
+/// Workshop stage options that are not part of the project's undo history:
+/// Cut list and Estimate options, the Plan's workshop tools and the Drawings
+/// set. They are saved with the catalog in the app's settings, except the quote
+/// texts, the drawing sheets and the title block, which belong to the open project.
 pub fn changes_workshop_settings(name: &str) -> bool {
-    matches!(name, "set_cutting_options" | "set_estimate_settings")
+    matches!(
+        name,
+        "set_cutting_options" | "set_estimate_settings" | "set_plan_options" | "set_drawing_options"
+    ) || changes_drawing_sheets(name)
 }
 
-/// The Cut list and Estimate stages as the open app computes them.
+/// The sheets of the Drawings set, saved in the open project.
+fn changes_drawing_sheets(name: &str) -> bool {
+    matches!(name, "add_drawing_sheet" | "set_drawing_sheet" | "remove_drawing_sheet")
+}
+
+/// The Drawings stage: its sheet set, title block and paper options.
+pub fn is_drawing_tool(name: &str) -> bool {
+    matches!(name, "get_drawings" | "set_drawing_options") || changes_drawing_sheets(name)
+}
+
+/// The Plan stage: its steps, workshop options and progress. Progress is the
+/// one live-only change recorded in the project's undo history.
+pub fn is_plan_tool(name: &str) -> bool {
+    matches!(name, "get_plan" | "set_plan_options" | "set_plan_progress")
+}
+
+/// The Cut list, Estimate, Drawings and Plan stages as the open app computes them.
 pub fn is_workshop_tool(name: &str) -> bool {
-    matches!(name, "get_cutting_plan" | "get_estimate_settings") || changes_workshop_settings(name)
+    matches!(name, "get_cutting_plan" | "get_estimate_settings")
+        || changes_workshop_settings(name)
+        || is_drawing_tool(name)
+        || is_plan_tool(name)
 }
 
 /// Tools the open app answers from its own settings; a project file cannot.
@@ -314,7 +349,7 @@ pub fn mcp_tools() -> Vec<Value> {
             let mut tool = json!({"name": d.name, "description": d.description, "inputSchema": d.input_schema});
             if is_live_only(&d.name) {
                 tool["annotations"] = json!({
-                    "readOnlyHint": !changes_settings(&d.name),
+                    "readOnlyHint": !changes_settings(&d.name) && !is_mutating(&d.name),
                     "openWorldHint": false,
                 });
             }
@@ -2533,7 +2568,11 @@ pub fn execute(model: &mut Model, call: &Call, env: &mut ToolEnv) -> ToolOutcome
     if is_workshop_tool(name) {
         return error_outcome(
             format!("{name} is only available in live mode"),
-            Some("BenchUp computes the cutting plan and the Estimate breakdown with the options saved in its settings. Connect to the open app with --live; in a file, get_cut_list and get_estimate report sizes and default time allowances.".into()),
+            Some(if is_drawing_tool(name) || is_plan_tool(name) {
+                "BenchUp builds the Drawings set and the Plan steps in the open app, with the options saved in its settings. Connect to the open app with --live.".into()
+            } else {
+                "BenchUp computes the cutting plan and the Estimate breakdown with the options saved in its settings. Connect to the open app with --live; in a file, get_cut_list and get_estimate report sizes and default time allowances.".into()
+            }),
         );
     }
     if name == "agent_activity" {
