@@ -231,6 +231,19 @@ pub(crate) fn viewport_background(appearance: Appearance) -> Option<[u8; 3]> {
     }
 }
 
+/// Colors at the center and at the edges of the default viewport background.
+pub(crate) fn viewport_glow(appearance: Appearance) -> Option<[Color32; 2]> {
+    match (appearance.theme, appearance.dark) {
+        (ColorTheme::BenchUp, _) => None,
+        (ColorTheme::Workshop, false) => {
+            Some([Color32::from_rgb(251, 251, 250), Color32::from_rgb(236, 234, 230)])
+        }
+        (ColorTheme::Workshop, true) => {
+            Some([Color32::from_rgb(42, 40, 35), Color32::from_rgb(20, 19, 16)])
+        }
+    }
+}
+
 pub(crate) fn workshop_palette(dark: bool) -> Palette {
     if dark {
         Palette {

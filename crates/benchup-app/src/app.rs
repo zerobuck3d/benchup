@@ -7624,7 +7624,7 @@ impl BenchUpApp {
                 rect,
                 camera,
                 display,
-                ui.visuals().dark_mode,
+                Appearance::for_ui(ui),
                 self.doc.display.shadows,
             );
             if self.gpu_ready

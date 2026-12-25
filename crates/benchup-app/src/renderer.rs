@@ -2032,9 +2032,9 @@ impl Mesh {
         {
             let end = direction * length;
             let color = Color32::from_rgb(r, g, b);
-            // Keep both halves distinct from the subpixel grid strokes.
-            self.axis_line(&fade, -end, DVec3::ZERO, 1.5, color.gamma_multiply(0.6));
-            self.axis_line(&fade, DVec3::ZERO, end, 2., color.gamma_multiply(0.95));
+            // Quiet reference lines that still stand out from the grid strokes.
+            self.axis_line(&fade, -end, DVec3::ZERO, 1.25, color.gamma_multiply(0.35));
+            self.axis_line(&fade, DVec3::ZERO, end, 1.5, color.gamma_multiply(0.65));
         }
     }
 
@@ -8607,7 +8607,7 @@ mod reference_axis_tests {
         let mut mesh = Mesh::new(&camera, size);
         mesh.world_axes(&camera, &display);
         for [r, g, b] in display.axis_colors {
-            let color = Color32::from_rgb(r, g, b).gamma_multiply(0.95).to_array();
+            let color = Color32::from_rgb(r, g, b).gamma_multiply(0.65).to_array();
             assert!(mesh.vertices.iter().any(|vertex| vertex.color == color));
         }
         display.axes = false;
