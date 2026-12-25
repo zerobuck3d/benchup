@@ -942,12 +942,7 @@ fn theme_toggle_applies_before_the_next_frame() {
 
         let output = h.frame(vec![], egui::Modifiers::NONE);
         assert_eq!(h.ctx.theme(), after);
-        let toolbar_fill = match after {
-            egui::Theme::Dark => {
-                Palette::for_painter(&h.ctx.layer_painter(egui::LayerId::background())).canvas
-            }
-            egui::Theme::Light => Color32::from_gray(235),
-        };
+        let toolbar_fill = crate::color_theme::Surfaces::new(Appearance::of(&h.ctx)).header;
         assert!(output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
                 if rect.rect.width() == h.size.x && (rect.rect.height() - APP_BAR_HEIGHT).abs() <= 1.
@@ -9002,9 +8997,10 @@ fn dimensions_locked_during_selection_or_placement_keep_three_lines_and_a_label(
             }
             let placed_layout = dimension.layout(&h.app.doc.model).map(|point| h.at(point));
             assert_eq!(placed_layout, layout);
+            let accent = Palette::new(Appearance::of(&h.ctx)).accent;
             let mut ink = vec![];
             for shape in &placed.shapes {
-                colored_points(&shape.shape, ACCENT, &mut ink);
+                colored_points(&shape.shape, accent, &mut ink);
             }
             for [a, b] in lines {
                 assert!(

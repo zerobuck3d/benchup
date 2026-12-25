@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32};
 
 /// The theme of both modes until the user chooses another one. This is the only
 /// line to edit in order to ship a different default.
-pub(crate) const DEFAULT_THEME: ColorTheme = ColorTheme::BenchUp;
+pub(crate) const DEFAULT_THEME: ColorTheme = ColorTheme::Workshop;
 
 /// Saved by name. A missing or unknown name selects the default theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

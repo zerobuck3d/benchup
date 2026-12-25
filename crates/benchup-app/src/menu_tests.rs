@@ -359,7 +359,7 @@ fn stage_labels_share_a_medium_weight_and_the_bar_keeps_its_layout() {
 fn the_active_viewport_segment_is_dark() {
     let mut h = Harness::new();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let colors = ControlPalette::new(h.ctx.global_style().visuals.dark_mode);
+    let colors = ControlPalette::new(Appearance::of(&h.ctx));
     let label = text_position(&output, tr!("screenshots.front"));
     let mut fills = Vec::new();
     each_shape(&output, |shape| {
