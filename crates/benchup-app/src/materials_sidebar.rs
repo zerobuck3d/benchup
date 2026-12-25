@@ -629,7 +629,7 @@ impl BenchUpApp {
         let label = tr!("design.replace_material_with");
         if targets.is_empty() || locked || choices.is_empty() {
             let button = Self::menu_item_button(ui, label, None)
-                .right_text(egui::menu::SubMenuButton::arrow_atom(None));
+                .right_text(crate::menu::submenu_arrow());
             let disabled = ui.add_enabled(false, button);
             if locked {
                 disabled.on_disabled_hover_text(tr!("app.locked"));
@@ -824,7 +824,7 @@ impl BenchUpApp {
             }
             if editable {
                 let mut replacement = None;
-                response.context_menu(|ui| {
+                crate::menu::context(&response, |ui| {
                     replacement = self.material_replacement_menu(ui, key, material);
                 });
                 if let Some((targets, replacement)) = replacement {

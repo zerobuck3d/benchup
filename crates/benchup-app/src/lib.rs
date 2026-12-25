@@ -15,6 +15,8 @@ mod web_assets;
 mod pdf_header;
 mod icons;
 mod inspector_table;
+mod key_hint;
+mod menu;
 pub(crate) use benchup_io::{interchange, mesh_exchange};
 mod modal;
 mod natural_text;
@@ -27,6 +29,7 @@ mod shadows;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_workers;
 mod storage;
+mod color_theme;
 mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 mod updates;

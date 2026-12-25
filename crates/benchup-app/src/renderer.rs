@@ -1,6 +1,7 @@
 use eframe::{egui, egui_wgpu, wgpu};
 use egui::{Color32, Rect};
 use crate::app::JoineryScope;
+use crate::color_theme::Appearance;
 use crate::app::surface_appearance::{Catalog, FaceMaterial};
 use benchup_core::{Camera, CameraView, DVec2, DVec3, Face, Model};
 use std::collections::BTreeMap;
@@ -285,7 +286,7 @@ pub struct SceneKey {
     pub pixels_per_point: f32,
     pub display: benchup_core::DisplaySettings,
     pub(crate) surface_catalog: Option<Arc<Catalog>>,
-    pub dark: bool,
+    pub(crate) appearance: Appearance,
     pub tool: benchup_core::Tool,
     pub selected: std::collections::BTreeSet<u64>,
     pub hidden_wireframes: std::collections::BTreeSet<u64>,
@@ -372,7 +373,7 @@ pub(crate) fn scale_preview_supported(camera: &Camera, display: &benchup_core::D
     resident_supported(&SceneKey {
         stage_joint: false, joinery_members: None, joint_preview: None, model_revision: 0,
         edit_context: model.edit_context, camera: camera.clone(), size: DVec2::ONE,
-        pixels_per_point: 1., display: display.clone(), surface_catalog: None, dark: false,
+        pixels_per_point: 1., display: display.clone(), surface_catalog: None, appearance: Appearance::original(false),
         tool: benchup_core::Tool::Scale, selected: Default::default(), hover: None,
         hidden_wireframes: Default::default(),
         outliner_hover: Default::default(), solid_sidebar_hover: false, erasing: Default::default(), reference_bounds: None,

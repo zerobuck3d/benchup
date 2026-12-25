@@ -538,6 +538,10 @@ mod modeling_anchors;
 mod compass;
 #[path = "context_menu_tests.rs"]
 mod context_menus;
+#[path = "menu_tests.rs"]
+mod menus;
+#[path = "menu_visual_tests.rs"]
+mod menu_visuals;
 #[path = "drawing_inference_tests.rs"]
 mod drawing_inference;
 #[path = "feature_audit_tests.rs"]
@@ -578,6 +582,8 @@ struct Harness {
     time: f64,
     size: Vec2,
     maximized: bool,
+    /// Collected only for GPU captures; interaction tests discard them.
+    textures: Option<egui::TexturesDelta>,
 }
 
 #[path = "arc_tool_tests.rs"]
@@ -586,6 +592,10 @@ mod arc_tool_tests;
 mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
+        Self::with_textures(None)
+    }
+
+    fn with_textures(textures: Option<egui::TexturesDelta>) -> Self {
         let ctx = egui::Context::default();
         // egui reports the host platform by default, which makes Ctrl/Option
         // modifiers and shortcut labels differ between macOS and Linux runs.
@@ -603,6 +613,7 @@ impl Harness {
             time: 0.,
             size: egui::vec2(1440., 900.),
             maximized: false,
+            textures,
         };
         // Interaction tests use an explicit, expanded legacy workspace so
         // control access and cached row positions do not depend on defaults.
@@ -684,8 +695,11 @@ impl Harness {
         app.raw_input_hook(&self.ctx, &mut input);
         let mut output = self
             .ctx
-            .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
-        output.textures_delta.clear();
+            .run_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
+        match &mut self.textures {
+            Some(collected) => collected.append(std::mem::take(&mut output.textures_delta)),
+            None => output.textures_delta.clear(),
+        }
         output
     }
     fn pointer(
@@ -939,6 +953,61 @@ fn theme_toggle_applies_before_the_next_frame() {
                 if rect.rect.width() == h.size.x && (rect.rect.height() - APP_BAR_HEIGHT).abs() <= 1.
                     && rect.fill == toolbar_fill)
         }));
+    }
+}
+
+#[test]
+fn choosing_a_theme_in_settings_recolors_only_its_mode_from_the_next_frame() {
+    use ColorTheme::{BenchUp, Workshop};
+    let mut h = Harness::new();
+    for (label, light, dark) in [
+        (tr!("settings.dark_theme"), BenchUp, Workshop),
+        (tr!("settings.light_theme"), Workshop, BenchUp),
+    ] {
+        h.app.general_settings.light_theme = BenchUp;
+        h.app.general_settings.dark_theme = BenchUp;
+        h.ctx.set_theme(egui::Theme::Light);
+        h.app.settings_open = true;
+        h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        // The label and its picker share a row of two equal columns.
+        let row = text_position(&output, label);
+        let picker = text_position_in(&output, BenchUp.label(), Rect::everything_right_of(row.x)
+            .intersect(Rect::from_x_y_ranges(egui::Rangef::EVERYTHING, row.y - 12. ..=row.y + 12.)));
+        h.click(picker);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        h.click(text_position(&output, Workshop.label()));
+        assert_eq!(h.app.general_settings.color_themes(), ColorThemes { light, dark });
+
+        for (mode, dark, theme) in
+            [(egui::Theme::Light, false, light), (egui::Theme::Dark, true, dark)]
+        {
+            h.ctx.set_theme(mode);
+            let output = h.frame(vec![], egui::Modifiers::NONE);
+            let fills: BTreeSet<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) => Some(rect.fill.to_array()),
+                    _ => None,
+                })
+                .collect();
+            let other = if theme == Workshop { BenchUp } else { Workshop };
+            let [current, other] = [theme, other].map(|theme| Appearance { theme, dark });
+            let [r, g, b] =
+                crate::environment::for_theme(&h.app.doc.display, current).background;
+            let expected = [
+                Surfaces::new(current).header,
+                Palette::new(current).paper,
+                Color32::from_rgb(r, g, b),
+            ];
+            for fill in expected {
+                assert!(fills.contains(&fill.to_array()), "{current:?}: {fill:?}");
+            }
+            // Other roles can share a value between themes; panels never do.
+            let stale = Palette::new(other).paper;
+            assert!(!fills.contains(&stale.to_array()), "{current:?}: {stale:?}");
+        }
     }
 }
 
@@ -1966,19 +2035,67 @@ fn drawings_remove_assembly_save_empty_set_and_add_again() {
 }
 
 #[test]
+fn app_bar_tabs_and_buttons_share_their_heights() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.size.x = 1440.;
+    h.ctx.enable_accesskit();
+    let mut nodes = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        if let Some(update) = frame.platform_output.accesskit_update {
+            nodes.extend(update.nodes);
+        }
+    }
+    let size = |label: &str| {
+        nodes
+            .values()
+            .filter(|node| node.label() == Some(label))
+            .filter_map(|node| node.bounds())
+            .find(|bounds| bounds.y1 <= 64.)
+            .map(|bounds| (bounds.width().round(), bounds.height().round()))
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    };
+    for label in ["Design", "Joinery", "Shaping", "Cut list", "Estimate", "Drawings"] {
+        assert_eq!(size(label).1, 34., "{label}");
+    }
+    let theme = if h.ctx.global_style().visuals.dark_mode {
+        tr!("app.switch_to_light_mode")
+    } else {
+        tr!("app.switch_to_dark_mode")
+    };
+    for label in [tr!("common.undo"), tr!("common.redo"), theme] {
+        assert_eq!(size(label), (32., 32.), "{label}");
+    }
+    assert_eq!(size(tr!("app.suggest_a_feature")).1, 32.);
+}
+
+#[test]
 fn app_bar_indicator_slides_and_retargets_between_sections() {
     let mut h = Harness::new();
     crate::test_ui::add_part(&mut h.app.doc.model);
     h.ctx
         .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.14);
-    let fill = ControlPalette::new(h.ctx.global_style().visuals.dark_mode).subtle;
+    // The open stage is the one raised surface in the recessed bar.
+    let dark = h.ctx.global_style().visuals.dark_mode;
+    let controls = ControlPalette::new(dark);
+    let fill = if dark { controls.subtle } else { controls.surface };
     let indicator = |output: egui::FullOutput| {
-        let mut rects = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.bottom() < 64. => {
-                Some(rect.rect)
-            }
-            _ => None,
-        });
+        let in_bar = |radius: u8| {
+            output.shapes.iter().filter_map(move |shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(radius)
+                        && rect.rect.bottom() < 64. =>
+                {
+                    Some((rect.rect, rect.fill))
+                }
+                _ => None,
+            })
+        };
+        let bars: Vec<Rect> = in_bar(11).map(|(rect, _)| rect).collect();
+        let mut rects = in_bar(8)
+            .filter(|(rect, color)| *color == fill && bars.iter().any(|bar| bar.contains(rect.center())))
+            .map(|(rect, _)| rect);
         let rect = rects.next().expect("stage indicator");
         assert!(rects.next().is_none());
         rect
@@ -5304,6 +5421,20 @@ fn find_text_position(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
 
 fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
     find_text_position(output, label).unwrap_or_else(|| panic!("Missing UI text: {label}"))
+}
+
+fn text_position_in(output: &egui::FullOutput, label: &str, area: Rect) -> Pos2 {
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                let center = text.pos + text.galley.rect.center().to_vec2();
+                area.contains(center).then_some(center)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Missing UI text in {area:?}: {label}"))
 }
 
 fn menu_text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
@@ -9543,7 +9674,8 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
         fn height(shape: &egui::Shape, anchor: Pos2) -> Option<f32> {
             match shape {
                 egui::Shape::Rect(rect)
-                    if rect.corner_radius == egui::CornerRadius::same(10)
+                    if rect.corner_radius == egui::CornerRadius::same(crate::menu::MENU_RADIUS)
+                        && rect.blur_width == 0.
                         && rect.rect.contains(anchor) => {
                     Some(rect.rect.height())
                 }

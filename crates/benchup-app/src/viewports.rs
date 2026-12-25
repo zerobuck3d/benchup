@@ -342,8 +342,8 @@ impl BenchUpApp {
             && self.tool != Tool::Walk
         {
             match self.main_section {
-                MainSection::Joinery => { response.context_menu(|ui| self.joinery_viewport_menu(ui)); }
-                MainSection::Shaping => { response.context_menu(|ui| self.shaping_viewport_menu(ui)); }
+                MainSection::Joinery => crate::menu::context(&response, |ui| self.joinery_viewport_menu(ui)),
+                MainSection::Shaping => crate::menu::context(&response, |ui| self.shaping_viewport_menu(ui)),
                 _ => self.context_menu(&response),
             }
         }

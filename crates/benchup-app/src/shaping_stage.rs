@@ -389,7 +389,7 @@ impl BenchUpApp {
             if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) {
                 self.outliner_hover.extend(edges);
             }
-            row.context_menu(|ui| {
+            crate::menu::context(&row, |ui| {
                 if let Some(action) = self.shaping_edge_menu(ui, edges) {
                     menu_action = Some((edges.clone(), action));
                 }
@@ -428,7 +428,7 @@ impl BenchUpApp {
             }).inner;
             if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) { self.outliner_hover.extend(&hole.walls); }
             if row.clicked() { drill_action = Some((id, false)); }
-            row.context_menu(|ui| {
+            crate::menu::context(&row, |ui| {
                 if let Some(remove) = drill::menu(ui) { drill_action = Some((id, remove)); }
             });
         }
@@ -497,7 +497,7 @@ impl BenchUpApp {
             if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) {
                 self.outliner_hover.insert(id);
             }
-            row.context_menu(|ui| {
+            crate::menu::context(&row, |ui| {
                 if let Some(action) = self.shaping_edge_menu(ui, &edges) {
                     menu_action = Some((edges.clone(), action));
                 }

@@ -3,32 +3,6 @@ use crate::test_ui::ContextExt as _;
 
 const VIEWPORT: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1200., 800.));
 
-#[test]
-fn only_the_first_matching_shortcut_letter_is_underlined() {
-    for (label, shortcut, expected) in [
-        ("Orbit", "O", Some(0..1)),
-        ("échelle", "L", Some(5..6)),
-        ("Orbit", "Q", None),
-        ("Select", "Space", None),
-        ("Arc", "", None),
-    ] {
-        let job = tool_rail::tool_label_layout(
-            label,
-            shortcut,
-            FontId::proportional(11.),
-            Color32::WHITE,
-        );
-        assert_eq!(job.text, label);
-        let underlined: Vec<_> = job
-            .sections
-            .iter()
-            .filter(|section| section.format.underline != Stroke::NONE)
-            .map(|section| section.byte_range.start.0..section.byte_range.end.0)
-            .collect();
-        assert_eq!(underlined, expected.into_iter().collect::<Vec<_>>());
-    }
-}
-
 fn draw(ctx: &egui::Context, app: &mut BenchUpApp, time: f64) -> egui::FullOutput {
     ctx.run_test_ui(
         egui::RawInput {
@@ -158,7 +132,7 @@ fn tool_labels_never_break_inside_a_word_in_any_language() {
             .chain([tr!("drill.tool"), tr!("sketch.tool"), tr!("tools.advanced")]);
         for label in labels {
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
-                let galley = tool_rail::tool_label_galley(ui, label, "", Color32::WHITE, 58., 2);
+                let galley = tool_rail::tool_label_galley(ui, label, Color32::WHITE, 58., 2);
                 for rows in galley.rows.windows(2) {
                     let edge = [rows[0].glyphs.last(), rows[1].glyphs.first()]
                         .map(|glyph| glyph.map_or(' ', |glyph| glyph.chr));
