@@ -526,7 +526,7 @@ fn sheet_context_menu(
         .id(id)
         .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
         .show(|ui| {
-            BenchUpApp::menu_style(ui.style_mut());
+            crate::menu::style(ui.style_mut());
             ui.set_width(230.);
             canvas::menu_group(ui, "sheet_layout", title(sheet, model));
             let item = |label, icon| BenchUpApp::menu_item_button(ui, label, Some(icon));
@@ -753,7 +753,7 @@ impl SectionContents<Section> for Sections<'_> {
             .align(egui::RectAlign::TOP_START)
             .gap(4.)
             .width(button.rect.width())
-            .style(BenchUpApp::menu_style)
+            .style(crate::menu::style)
             .show(|ui| {
                 let ink = Palette::for_ui(ui).ink;
                 for (scope, enabled, icon, label) in [

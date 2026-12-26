@@ -362,7 +362,7 @@ fn view_scale_menu(ui: &mut egui::Ui, sheet: &mut DrawingSheet, page: &Page, blo
     }
     let mut choice = scale;
     BenchUpApp::menu_submenu(ui, tr!("tools.scale"), Some("units"), |ui| {
-        BenchUpApp::menu_style(ui.style_mut());
+        crate::menu::style(ui.style_mut());
         ui.set_min_width(156.);
         for (value, label) in [
             (None, tr!("drawings.use_sheet_scale")),
@@ -393,7 +393,7 @@ fn view_scale_menu(ui: &mut egui::Ui, sheet: &mut DrawingSheet, page: &Page, blo
 }
 
 fn sections(ui: &mut egui::Ui, sheet: &DrawingSheet) -> Option<DrawingContent> {
-    BenchUpApp::menu_style(ui.style_mut());
+    crate::menu::style(ui.style_mut());
     ui.set_min_width(184.);
     for (content, icon) in [
         (DrawingContent::Parts, "parts_schedule"),
@@ -545,7 +545,7 @@ impl Canvas {
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         self.sidebar_menu = Some(popup_id);
-                        BenchUpApp::menu_style(ui.style_mut());
+                        crate::menu::style(ui.style_mut());
                         ui.set_width(244.);
                         self.annotation_menu(ui, sheet, page, i, id, prefs, editor);
                         self.sheet_menu(
@@ -1314,7 +1314,7 @@ impl Canvas {
             popup
         };
         popup.show(|ui| {
-            BenchUpApp::menu_style(ui.style_mut());
+            crate::menu::style(ui.style_mut());
             match self.menu {
                 Some(Menu::Sheet {
                     id,
