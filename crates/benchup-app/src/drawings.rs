@@ -1701,12 +1701,12 @@ pub(super) fn paint_extents(
 fn preview_controls(ui: &mut egui::Ui, doc: &Document, prefs: &mut Preferences) {
     let stacked = ui.available_width() < 450.;
     egui::Panel::top("drawings_preview_controls")
-        .exact_size(if stacked { 100. } else { 58. })
+        .exact_size(if stacked { 84. } else { 47. })
         .show_separator_line(true)
         .frame(
             egui::Frame::new()
                 .fill(Palette::sidebar_fill(ui))
-                .inner_margin(egui::Margin::symmetric(12, 10)),
+                .inner_margin(egui::Margin::symmetric(12, 7)),
         )
         .show(ui, |ui| {
             workshop_controls::controls(ui);
@@ -1750,11 +1750,11 @@ fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
         title = current_title
     );
     let selector_width = (ui.available_width() - 74.).max(40.);
-    crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {
+    crate::theme::segment_group(ui, |ui| {
         if ui
             .add_enabled(
                 index > 0,
-                egui::Button::new("‹").min_size(egui::vec2(30., 32.)),
+                egui::Button::new("‹").min_size(egui::vec2(30., 26.)),
             )
             .accessible_name(tr!("drawings.previous"))
             .on_hover_text(tr!("drawings.previous"))
@@ -1763,7 +1763,7 @@ fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
             *current = index - 1;
         }
         ui.allocate_ui_with_layout(
-            egui::vec2(selector_width, 32.),
+            egui::vec2(selector_width, 26.),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 crate::theme::borderless_select_box("drawings_sheet_picker")
@@ -1787,7 +1787,7 @@ fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
         if ui
             .add_enabled(
                 index + 1 < count,
-                egui::Button::new("›").min_size(egui::vec2(30., 32.)),
+                egui::Button::new("›").min_size(egui::vec2(30., 26.)),
             )
             .accessible_name(tr!("drawings.next"))
             .on_hover_text(tr!("drawings.next"))
@@ -1803,7 +1803,7 @@ fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
     if ui
         .add(
             icons::labeled_button("fit", tr!("drawings.fit_page"), color)
-                .min_size(egui::vec2(0., 36.))
+                .min_size(egui::vec2(0., 32.))
                 .selected(prefs.zoom == 100. && prefs.pan == Vec2::ZERO),
         )
         .clicked()
@@ -1812,11 +1812,11 @@ fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
         prefs.pan = Vec2::ZERO;
     }
     ui.allocate_ui_with_layout(
-        egui::vec2(152., 38.),
+        egui::vec2(152., 32.),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {
-                let button_size = egui::vec2(30., 32.);
+            crate::theme::segment_group(ui, |ui| {
+                let button_size = egui::vec2(30., 26.);
                 if ui
                     .add_enabled(
                         prefs.zoom > MIN_PREVIEW_ZOOM,
@@ -2521,6 +2521,37 @@ mod tests {
         assert_eq!(preview_extent(fit, 2., 8192), 2048);
         assert_eq!(preview_extent(fit * 3., 2., 8192), 4096);
         assert_eq!(preview_extent(fit * 3., 2., 2048), 2048);
+    }
+
+    #[test]
+    fn preview_controls_share_one_height() {
+        use crate::test_ui::ContextExt as _;
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut doc = Document::default();
+        doc.drawings.sheets.push(Default::default());
+        let mut prefs = Preferences { zoom: 125., ..Default::default() };
+        let mut heights = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900., 400.))),
+                ..Default::default()
+            };
+            let output = ctx.run_test_ui(input, |ui| preview_controls(ui, &doc, &mut prefs));
+            heights.clear();
+            for shape in &output.shapes {
+                if let egui::Shape::Rect(rect) = &shape.shape
+                    && rect.stroke.width > 0.
+                    && rect.stroke.color.a() > 0
+                {
+                    heights.push(rect.rect.height());
+                }
+            }
+        }
+        // The sheet picker, the zoom group and Fit page.
+        assert_eq!(heights.len(), 3, "{heights:?}");
+        assert!(heights.iter().all(|height| (height - heights[0]).abs() <= 2.), "{heights:?}");
+        assert!(heights.iter().all(|height| (30. ..=32.).contains(height)), "{heights:?}");
     }
 
     #[test]

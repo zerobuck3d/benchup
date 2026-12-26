@@ -3590,11 +3590,7 @@ impl BenchUpApp {
             ui.painter().rect_filled(
                 rect,
                 5,
-                if kind == "close" {
-                    ACCENT
-                } else {
-                    ui.visuals().widgets.hovered.weak_bg_fill
-                },
+                ui.visuals().widgets.hovered.weak_bg_fill,
             );
         }
         if enabled {
@@ -3645,29 +3641,43 @@ impl BenchUpApp {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
         response.on_hover_text(tooltip)
     }
+    /// Window buttons share the quiet style of the app bar. Only Close turns red.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn window_button(ui: &mut egui::Ui, kind: &str, label: &str) -> bool {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(32., 32.), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        let controls = ControlPalette::for_ui(ui);
+        let mut color = controls.muted;
+        if response.hovered() || response.has_focus() {
+            let (fill, ink) = if kind == "close" {
+                (ACCENT, Color32::WHITE)
+            } else {
+                (ui.visuals().widgets.hovered.weak_bg_fill, controls.ink)
+            };
+            ui.painter().rect_filled(rect, 8, fill);
+            color = ink;
+        }
+        controls.paint_focus(ui, &response, 8);
+        icons::sized_line_icon(ui.painter(), rect.center(), kind, color, APP_BAR_ICON_SIZE);
+        response.on_hover_text(label).clicked()
+    }
     #[cfg(not(target_arch = "wasm32"))]
     fn window_controls(ui: &mut egui::Ui) {
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-        let color = ui.visuals().text_color();
         // The toolbar flows right to left, placing Close at the outer edge.
-        if Self::icon_button(ui, "close", tr!("common.close"), true, color) {
+        if Self::window_button(ui, "close", tr!("common.close")) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if Self::icon_button(
-            ui,
-            if maximized { "restore" } else { "maximize" },
-            if maximized {
-                tr!("app.restore")
-            } else {
-                tr!("app.maximize")
-            },
-            true,
-            color,
-        ) {
+        let (icon, label) = if maximized {
+            ("restore", tr!("app.restore"))
+        } else {
+            ("maximize", tr!("app.maximize"))
+        };
+        if Self::window_button(ui, icon, label) {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
         }
-        if Self::icon_button(ui, "minimize", tr!("app.minimize"), true, color) {
+        if Self::window_button(ui, "minimize", tr!("app.minimize")) {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }

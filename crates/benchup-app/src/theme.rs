@@ -912,6 +912,10 @@ fn style(appearance: Appearance) -> egui::Style {
     style.spacing.button_padding = egui::vec2(10., 5.);
     style.spacing.interact_size = egui::vec2(32., 32.);
     style.spacing.icon_spacing = 6.;
+    // A thin gray handle that only darkens under the pointer.
+    style.spacing.scroll.bar_width = 8.;
+    style.spacing.scroll.active_handle_opacity = 0.25;
+    style.spacing.scroll.interact_handle_opacity = 0.5;
     for (text_style, size) in [
         (TextStyle::Small, text_size::SMALL),
         (TextStyle::Body, text_size::BODY),
