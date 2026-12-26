@@ -67,7 +67,7 @@ Each other call is saved on its own, so prefer `run_batch` for any change of mor
 
 ## Joints
 
-A joint joins two boards that **overlap** where they meet; the overlap is the joint's depth. Make the overlap first by placing one board partly inside the other, then call `add_joint`. Joints are cut when BenchUp evaluates the model, so the scene still shows plain boxes. `get_object` on the joint reports `"status": "ok"` or the reason it cannot be cut, and `add_joint` refuses joints that cannot be cut.
+A joint joins two boards that **overlap** where they meet; the overlap is the joint's depth. Make the overlap first by placing one board partly inside the other, then call `add_joint`. Screws are the exception: they hold boards that only touch. Joints are cut when BenchUp evaluates the model, so the scene still shows plain boxes. `get_object` on the joint reports `"status": "ok"` or the reason it cannot be cut, and `add_joint` refuses joints that cannot be cut.
 
 - **`a` carries the tenon, tongue, tails, fingers or lap**: the board that goes into the other (shelf, apron, drawer side, back panel).
 - **`b` receives** the mortise, groove or sockets (side, leg, drawer front).
@@ -78,9 +78,11 @@ A joint joins two boards that **overlap** where they meet; the overlap is the jo
 - **Trimming excess:** where a board runs past the other (a rail through a leg, a side past a top), `"trim": "a"` (or `"b"`) in the params cuts that board flush with the other board's outer face; `keep_end` (`lower` or `upper`, along `trim_axis`, default the board's longest axis) says which end of it stays.
 - Settings by kind: `mortise_tenon` uses `width_ratio` (tenon thickness as a share of `a`'s thickness) and `height_ratio`; `tongue_groove` and `rabbet` use `width_ratio`; `dovetail` uses `dovetails`, `width_ratio` (share of the width taken by tails) and `taper_degrees`; `finger` uses `fingers`. All use `clearance_mm`.
 - `biscuit` and `domino` cut pockets on both boards. Set `pocket_width_mm` along `width_axis` (default 30) and `pocket_count` (1–16, default 1). `groove` cuts a continuous slot on `b` and `loose_tongue` cuts continuous slots on both boards. All four use `pocket_thickness_mm` (default 4) and `pocket_depth_mm` (default 10). Measure depth from the middle of the overlap into each machined board. For a 6 × 40 mm Domino, pass `"params": {"pocket_width_mm": 20, "pocket_thickness_mm": 6, "pocket_depth_mm": 20}`.
+- `screw` drives straight screws through `a` into `b`, for boards that only touch (a butt joint, no special tools). `a` is the board the heads sit in (side, top, back) and `b` the one the screws bite into (shelf, side). `a` gets countersunk holes and `b` narrower pilot holes, and both follow when either board moves. Set `pocket_count`, `pocket_thickness_mm` (diameter, default 4), `screw_length_mm` (50), `screw_head_mm` (8) and `screw_end_distance_mm` (40, from each end of the contact to the nearest screw). `get_object` also reports `screw_spacing_mm`.
 
 | Situation | Overlap | Joint |
 |---|---|---|
+| Shelf, top or back screwed on | None: the boards touch face to face | `screw`, a = the board the heads sit in (side, top, back), b = the board behind it. About 3 × 25 mm screws for a thin back, 4 × 50 mm for 18 mm panels |
 | Shelf housed in a side | Shelf enters the side by about half the side's thickness (9 mm into 18) | `tongue_groove`, a = shelf, b = side |
 | Apron into a leg | Apron enters the leg 25 to 35 mm, set back 5 to 10 mm from the leg's outer face | `mortise_tenon`, a = apron, b = leg, `width_ratio` about 0.33 (tenon one third of the apron's thickness), `height_ratio` about 0.75 |
 | Back panel in a groove | Back (6 mm) enters each side by about half the side's thickness, 6 to 10 mm in from the back edge | `tongue_groove`, a = back, b = side |
@@ -167,6 +169,6 @@ Avoid cutting through a finished board with a negative `push_pull` of its full t
 ## Limitations
 
 - Joints are cut from the overlap when BenchUp evaluates the model. The tools show the boards before cutting; use the joint's `status` to confirm.
-- There is no fixing hardware (screws, dowels, metal runners). Leave a top resting on its frame, and note the fixing with `add_text` if it matters.
+- Straight screws are a joint (`screw`). There is no other fixing hardware (brackets, metal runners); note it with `add_text` if it matters.
 - The tools cannot read or set BenchUp's saved views and cameras; saved views are left as they were. To look at the model, `benchup render` (over MCP, `render_view`) draws one of the standard views (iso, front, back, left, right, top, bottom), not a saved camera; ask the user to look in BenchUp when a particular view matters.
 - Workshop Labels and PDF exports (cutting plan, estimate breakdown, quote and drawings) are available in BenchUp. In a file, `get_cut_list` reports an area lower bound and `get_estimate` uses the default allowances. The cutting layout, the Estimate breakdown and their settings need live mode, because BenchUp computes them with the options saved in its settings.

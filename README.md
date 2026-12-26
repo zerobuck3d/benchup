@@ -26,7 +26,7 @@ Assign wood stock, set grain direction, and preview procedural grain and the app
 
 ### Joinery
 
-Create mortise-and-tenon, half-lap, dovetail, finger, dowel, pocket screw, biscuit, and loose-tenon joints, along with rabbets, grooves, and tongue-and-groove joints. Inspect an exploded view of the connection, adjust dimensions with live previews, and apply changes to one joint or to matching joints. Dynamic joints update automatically when either board moves.
+Create mortise-and-tenon, half-lap, dovetail, finger, dowel, screw, pocket screw, biscuit, and loose-tenon joints, along with rabbets, grooves, and tongue-and-groove joints. Inspect an exploded view of the connection, adjust dimensions with live previews, and apply changes to one joint or to matching joints. Dynamic joints update automatically when either board moves.
 
 ![Joinery showing an exploded mortise-and-tenon joint between the armchair’s seat rail and front leg](assets/screenshots/joinery.jpg)
 

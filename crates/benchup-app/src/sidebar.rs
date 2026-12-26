@@ -2211,6 +2211,9 @@ mod preference_tests {
         assert_eq!(defaults.joinery.settings.pocket_thickness, 0.004);
         assert_eq!(defaults.joinery.settings.pocket_depth, 0.01);
         assert_eq!(defaults.joinery.settings.pocket_count, 1);
+        assert_eq!(defaults.joinery.settings.screw_length, 0.05);
+        assert_eq!(defaults.joinery.settings.screw_head, 0.008);
+        assert_eq!(defaults.joinery.settings.screw_end_distance, 0.04);
         assert_eq!(defaults.joinery.settings.trim, benchup_core::joinery::TrimBoard::None);
         assert_eq!(defaults.joinery.settings.trim_axis, None);
         assert_eq!(defaults.joinery.settings.keep_end, benchup_core::joinery::KeepEnd::Lower);
@@ -2267,12 +2270,15 @@ mod preference_tests {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
-        for kind in [JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
+        for kind in [JointKind::Screw, JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
             app.joinery.settings.kind = kind;
             app.joinery.settings.pocket_width = 0.04;
             app.joinery.settings.pocket_thickness = 0.006;
             app.joinery.settings.pocket_depth = 0.015;
             app.joinery.settings.pocket_count = 2;
+            app.joinery.settings.screw_length = 0.035;
+            app.joinery.settings.screw_head = 0.007;
+            app.joinery.settings.screw_end_distance = 0.03;
             app.persist_inspector_changes(&ctx, Some(&mut storage), false);
             let mut restored = BenchUpApp::with_document(Document::default(), None, true);
             restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
@@ -5544,7 +5550,7 @@ mod preference_tests {
         app.router_rates = time_estimates::RouterRates { setup_minutes: 3.5, minutes_per_meter: 2.25 };
         app.joinery_rates.set_minutes(JointKind::Dovetail, 31.5);
         app.joinery_rates.set_minutes(JointKind::Rabbet, 0.);
-        for kind in [JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
+        for kind in [JointKind::Screw, JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
             app.joinery_rates.set_minutes(kind, 6.5);
         }
         for (step, product) in [
@@ -5599,7 +5605,7 @@ mod preference_tests {
         assert_eq!(restored.joinery_rates.minutes(JointKind::Dovetail), 31.5);
         assert_eq!(restored.joinery_rates.minutes(JointKind::Rabbet), 0.);
         assert_eq!(restored.joinery_rates.minutes(JointKind::HalfLap), 8.);
-        for kind in [JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
+        for kind in [JointKind::Screw, JointKind::Dowel, JointKind::PocketScrew, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
             assert_eq!(restored.joinery_rates.minutes(kind), 6.5);
         }
         assert_eq!(
@@ -5633,7 +5639,7 @@ mod preference_tests {
         assert_eq!(old.router_rates, time_estimates::RouterRates::default());
         assert_eq!(
             JointKind::ALL.map(|kind| old.joinery_rates.minutes(kind)),
-            [15., 8., 8., 5., 25., 15., 5., 5., 5., 8., 5., 5.],
+            [15., 8., 8., 5., 25., 15., 5., 5., 5., 8., 5., 5., 5.],
         );
     }
 

@@ -46,7 +46,7 @@ pub(super) fn glyph(kind: JointKind) -> usize {
     match kind {
         JointKind::MortiseTenon => 1,
         JointKind::Dowel => 2,
-        JointKind::PocketScrew => 4,
+        JointKind::PocketScrew | JointKind::Screw => 4,
         JointKind::Domino | JointKind::Groove | JointKind::TongueGroove => 3,
         JointKind::Dovetail => 5,
         JointKind::HalfLap | JointKind::Rabbet => 6,
@@ -54,6 +54,28 @@ pub(super) fn glyph(kind: JointKind) -> usize {
         JointKind::Biscuit => 9,
         JointKind::LooseTongue => 8,
     }
+}
+
+/// The icon strip has a single screw, used by pocket screws. Draw the straight
+/// one as a countersunk screw crossing from one board into the next.
+fn paint_kind(ui: &egui::Ui, kind: JointKind, rect: Rect, color: Color32) {
+    if kind != JointKind::Screw {
+        return icon(ui, glyph(kind), rect, color);
+    }
+    let at = |x: f32, y: f32| rect.min + rect.size() * egui::vec2(x, y);
+    let stroke = egui::Stroke::new(rect.width() / 16., color);
+    let painter = ui.painter();
+    for board in [
+        [at(0.1, 0.12), at(0.4, 0.12), at(0.4, 0.88), at(0.1, 0.88)],
+        [at(0.4, 0.26), at(0.94, 0.26), at(0.94, 0.74), at(0.4, 0.74)],
+    ] {
+        painter.add(egui::Shape::closed_line(board.to_vec(), stroke));
+    }
+    painter.add(egui::Shape::convex_polygon(
+        vec![at(0.1, 0.32), at(0.26, 0.46), at(0.72, 0.46), at(0.8, 0.5), at(0.72, 0.54), at(0.26, 0.54), at(0.1, 0.68)],
+        color,
+        egui::Stroke::NONE,
+    ));
 }
 
 pub(super) fn quiet_fill(ui: &egui::Ui) -> Color32 {
@@ -82,6 +104,7 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
         Dowel,
         Domino,
         PocketScrew,
+        Screw,
         Dovetail,
         HalfLap,
         Finger,
@@ -97,7 +120,7 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
             label,
             *current == kind,
             size,
-            |ui, rect, color| icon(ui, glyph(kind), rect, color),
+            |ui, rect, color| paint_kind(ui, kind, rect, color),
         )
         .on_hover_text(kind.label())
         .clicked()

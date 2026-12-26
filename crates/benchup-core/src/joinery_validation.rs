@@ -262,7 +262,7 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{board_at, pair};
+    use super::super::tests::{board_at, pair, pair_settings};
     use super::*;
 
     #[test]
@@ -414,10 +414,7 @@ mod tests {
         let overlap = stock.prepare_joinery(members).unwrap().overlap();
         for kind in JointKind::ALL {
             let mut result = stock.clone();
-            let settings = JointSettings {
-                kind,
-                ..Default::default()
-            };
+            let settings = pair_settings(kind);
             result
                 .test_cut_joint(members, &settings)
                 .unwrap_or_else(|e| panic!("{kind:?}: {e}"));

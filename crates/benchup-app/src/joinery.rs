@@ -708,7 +708,8 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
         std::array::from_fn(|axis| supported.contains(&(selected.0, axis))),
     );
     if supported.is_empty() {
-        ui.text_weak(contact_error.unwrap_or(if stock.is_some() {
+        let screw_error = stock.and_then(|stock| stock.screw_error(settings));
+        ui.text_weak(contact_error.or(screw_error).unwrap_or(if stock.is_some() {
             tr!("joinery.no_supported_orientation")
         } else {
             tr!("joinery.no_overlap")
@@ -750,7 +751,25 @@ fn fields(ui: &mut egui::Ui, settings: &mut JointSettings, model: &Model, member
             );
         }
     }
-    if settings.kind.uses_pockets() {
+    if settings.kind == JointKind::Screw {
+        let spacing = stock.filter(|_| valid_axes).and_then(|stock| stock.screw_spacing(settings));
+        ui.add_space(3.);
+        ui.text_weak(tr!("joinery.screws_note"));
+        inspector_field(ui, "joint_screw_count", tr!("joinery.screw_count"), |ui| {
+            ui.add(egui::DragValue::new(&mut settings.pocket_count).range(1..=16))
+        });
+        pocket_dimension(ui, "joint_screw_diameter", tr!("joinery.diameter"), &mut settings.pocket_thickness);
+        pocket_dimension(ui, "joint_screw_length", tr!("joinery.screw_length"), &mut settings.screw_length);
+        pocket_dimension(ui, "joint_screw_head", tr!("joinery.screw_head"), &mut settings.screw_head);
+        if settings.pocket_count > 1 {
+            pocket_dimension(ui, "joint_screw_end_distance", tr!("joinery.screw_end_distance"), &mut settings.screw_end_distance);
+        }
+        if let Some(spacing) = spacing {
+            inspector_field(ui, "joint_screw_spacing", tr!("joinery.screw_spacing"), |ui| {
+                ui.label(format!("{}{}", (spacing * 10_000.).round() / 10., tr!("joinery.mm")))
+            });
+        }
+    } else if settings.kind.uses_pockets() {
         ui.add_space(3.);
         ui.text_weak(if settings.kind == JointKind::PocketScrew { tr!("joinery.screw_note") } else {tr!("joinery.pocket_layout_note")});
         if matches!(settings.kind, JointKind::Biscuit | JointKind::Domino | JointKind::Dowel | JointKind::PocketScrew) {
@@ -2548,7 +2567,8 @@ mod tests {
         app.joinery.create_overlap = true;
 
         for kind in JointKind::ALL {
-            app.joinery.settings = JointSettings { kind, ..Default::default() };
+            // Long enough to pass through the 300 mm stem, which comes first here.
+            app.joinery.settings = JointSettings { kind, screw_length: 0.32, ..Default::default() };
             let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
             let preview = app.joinery_dialog.preview.as_ref().unwrap();
             let uses_contact = kind.supports_face_contact();
@@ -2695,10 +2715,12 @@ mod tests {
 
     #[test]
     fn pocket_joint_previews_apply_the_same_machining_and_reuse_unchanged_geometry() {
-        for kind in [JointKind::PocketScrew, JointKind::Dowel, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
+        for kind in [JointKind::Screw, JointKind::PocketScrew, JointKind::Dowel, JointKind::Biscuit, JointKind::Domino, JointKind::Groove, JointKind::LooseTongue] {
             let (mut app, ctx, members) = fixture();
             let stock = app.doc.model.clone();
             app.joinery.settings.kind = kind;
+            // The screw enters the far end of the 300 mm first board.
+            app.joinery.settings.screw_length = 0.3;
             app.open_joinery(&ctx);
             assert!(app.refresh_joint_preview());
             let preview = app.joinery_dialog.preview.as_ref().unwrap().result.as_ref()
@@ -2714,6 +2736,77 @@ mod tests {
             for (id, volume) in members.into_iter().zip(volumes) {
                 assert!((result.model.solid_volume(id).unwrap() - volume).abs() < 1e-10);
             }
+        }
+    }
+
+    #[test]
+    fn screw_settings_show_the_spacing_and_explain_reversed_boards() {
+        let (mut app, ctx, members) = fixture();
+        // Stand the second board up, so its end meets the edge of the first.
+        let stem = BTreeSet::from([members[1]]);
+        app.doc.model.rotate_selection(&stem, DVec3::new(0.25, 0., 0.), DVec3::Z, 90.).unwrap();
+        app.doc.model.move_selection(&stem, DVec3::Y * 0.1).unwrap();
+        app.main_section = MainSection::Joinery;
+        app.connection_sidebar_selection(&ctx);
+        app.joinery.settings = JointSettings {
+            kind: JointKind::Screw, pocket_count: 2, screw_length: 0.15,
+            screw_end_distance: 0.02, ..Default::default()
+        };
+        let texts = |app: &mut BenchUpApp| -> Vec<String> {
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let output = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
+                texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                    _ => None,
+                }).collect();
+            }
+            texts
+        };
+        let short = tr!("joinery.screw_too_short").to_owned();
+        let shown = texts(&mut app);
+        for label in ["joinery.screw_length", "joinery.screw_head", "joinery.screw_end_distance", "joinery.screw_spacing"] {
+            let label = match label {
+                "joinery.screw_length" => tr!("joinery.screw_length"),
+                "joinery.screw_head" => tr!("joinery.screw_head"),
+                "joinery.screw_end_distance" => tr!("joinery.screw_end_distance"),
+                _ => tr!("joinery.screw_spacing"),
+            };
+            assert!(shown.iter().any(|text| text == label), "{label}: {shown:?}");
+        }
+        // The second board is 100 mm wide, less 20 mm at each end.
+        assert!(shown.iter().any(|text| text.trim() == "60 mm"), "{shown:?}");
+        assert!(!shown.contains(&short));
+        assert!(app.joinery_dialog.preview.as_ref().unwrap().result.is_ok());
+
+        app.joinery.reverse = true;
+        let shown = texts(&mut app);
+        assert!(shown.contains(&short), "{shown:?}");
+        assert!(app.joinery_dialog.preview.as_ref().is_none_or(|preview| preview.result.is_err()));
+    }
+
+    #[test]
+    fn joints_between_touching_boards_draw_with_highlights_on() {
+        for kind in [JointKind::Biscuit, JointKind::Domino, JointKind::Dowel, JointKind::Groove, JointKind::LooseTongue, JointKind::Screw] {
+            let (mut app, ctx, members) = fixture();
+            app.doc.model.move_selection(&BTreeSet::from([members[1]]), DVec3::X * 0.05).unwrap();
+            app.main_section = MainSection::Joinery;
+            app.doc.display.wood_joinery = true;
+            let settings = JointSettings { kind, screw_length: 0.33, screw_end_distance: 0.02, ..Default::default() };
+            let id = app.doc.model.add_connection(Connection { members, entry_face: None,
+                operation: ConnectionOperation::Joinery(settings) }).unwrap();
+            // Change the number of screws or inserts in the open joint, then
+            // click away: highlights return once nothing is selected.
+            assert!(app.open_saved_joint(id, &ctx), "{kind:?}");
+            app.joinery_dialog.saved_edit.as_mut().unwrap().settings.pocket_count = 2;
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
+            assert!(!rendered_triangles(&mut app, &ctx).is_empty(), "{kind:?}");
+            assert!(app.apply_joint_preview(&ctx), "{kind:?}");
+            app.selected.clear();
+            app.connection_sidebar_selection(&ctx);
+            assert!(app.joint_indicators_visible(), "{kind:?}");
+            assert!(!rendered_triangles(&mut app, &ctx).is_empty(), "{kind:?}");
+            assert_eq!(app.joinery_geometry.regions.len(), 1, "{kind:?}");
         }
     }
 

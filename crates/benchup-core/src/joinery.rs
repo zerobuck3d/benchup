@@ -23,6 +23,8 @@ mod validation;
 pub use validation::{JointDefect, JointFault};
 #[path = "joinery_slots.rs"]
 mod slots;
+#[path = "joinery_screws.rs"]
+mod screws;
 #[cfg(test)]
 #[path = "joinery_angle_tests.rs"]
 mod angle_tests;
@@ -43,9 +45,11 @@ pub enum JointKind {
     LooseTongue,
     Dowel,
     PocketScrew,
+    /// Straight, countersunk screws through the face of the first board.
+    Screw,
 }
 impl JointKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::MortiseTenon,
         Self::HalfLap,
         Self::TongueGroove,
@@ -58,12 +62,13 @@ impl JointKind {
         Self::LooseTongue,
         Self::Dowel,
         Self::PocketScrew,
+        Self::Screw,
     ];
     pub fn uses_pockets(self) -> bool {
-        matches!(self, Self::PocketScrew | Self::Dowel | Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
+        matches!(self, Self::Screw | Self::PocketScrew | Self::Dowel | Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
     }
     pub fn supports_face_contact(self) -> bool {
-        matches!(self, Self::Dowel | Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
+        matches!(self, Self::Screw | Self::Dowel | Self::Biscuit | Self::Domino | Self::Groove | Self::LooseTongue)
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -75,6 +80,7 @@ impl JointKind {
             Self::Finger => tr!("core.joinery.finger_joint"),
             Self::Biscuit => tr!("core.joinery.biscuit"),
             Self::PocketScrew => tr!("joinery.pocket_screws"),
+            Self::Screw => tr!("joinery.tool_screws"),
             Self::Dowel => tr!("joinery.dowels"),
             Self::Domino => tr!("core.joinery.domino"),
             Self::Groove => tr!("core.joinery.groove"),
@@ -135,6 +141,13 @@ pub struct JointSettings {
     pub pocket_depth: f64,
     /// Evenly spaced biscuits or loose tenons; grooves are continuous.
     pub pocket_count: u32,
+    /// Overall screw length in metres, measured from the entry face.
+    /// Straight screws use `pocket_thickness` as their diameter.
+    pub screw_length: f64,
+    /// Diameter of the countersink where it meets the entry face.
+    pub screw_head: f64,
+    /// Distance from each end of the joint to the nearest screw. One screw is centered.
+    pub screw_end_distance: f64,
     /// Number of evenly spaced dovetail tails across the joint width.
     pub dovetails: u32,
     /// Tail width in metres; absent for legacy count-based joints.
@@ -173,6 +186,9 @@ impl Default for JointSettings {
             pocket_thickness: 0.004,
             pocket_depth: 0.01,
             pocket_count: 1,
+            screw_length: 0.05,
+            screw_head: 0.008,
+            screw_end_distance: 0.04,
             dovetails: 1,
             dovetail_width: None,
             dovetail_length: None,
@@ -219,6 +235,9 @@ impl JointSettings {
             && [self.pocket_width, self.pocket_thickness, self.pocket_depth]
                 .into_iter().all(|value| value.is_finite() && value > EPS * 10.)
             && (1..=16).contains(&self.pocket_count)
+            && [self.screw_length, self.screw_head]
+                .into_iter().all(|value| value.is_finite() && value > EPS * 10.)
+            && self.screw_end_distance.is_finite() && self.screw_end_distance >= 0.
             && (2..=16).contains(&self.fingers)
             && (1..=16).contains(&self.dovetails)
             && self.dovetail_width.is_none_or(|width| width.is_finite() && width > 0.)
@@ -375,7 +394,7 @@ impl JoineryOptions {
         let pegged = settings.kind == JointKind::MortiseTenon && settings.pegged;
         if !settings.valid() || self.validate_contact(settings).is_err()
             || !(pegged || matches!(settings.kind, JointKind::Biscuit | JointKind::Domino
-                | JointKind::Dowel | JointKind::LooseTongue | JointKind::PocketScrew))
+                | JointKind::Dowel | JointKind::LooseTongue | JointKind::PocketScrew | JointKind::Screw))
         {
             return Ok(parts);
         }
@@ -385,7 +404,7 @@ impl JoineryOptions {
         } else {
             slots::loose_connectors(*self, frame, settings)?
         };
-        let color = if settings.kind == JointKind::PocketScrew { [159, 168, 177] } else { [180, 135, 86] };
+        let color = if matches!(settings.kind, JointKind::PocketScrew | JointKind::Screw) { [159, 168, 177] } else { [180, 135, 86] };
         for mut part in polygons {
             for face in &mut part { face.color = Some(color); }
             solids::output(&mut parts, part, frame, settings.kind.label(), false, true)?;
@@ -768,7 +787,7 @@ impl Model {
                     JointKind::Rabbet => {
                         h[u] = lo[u] + size[u] * settings.width_ratio;
                     }
-                    JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => unreachable!(),
+                    JointKind::Screw | JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino | JointKind::Groove | JointKind::LooseTongue => unreachable!(),
                     JointKind::Finger => {
                         l[u] = lo[u] + size[u] * i as f64 / count as f64;
                         h[u] = lo[u] + size[u] * (i + 1) as f64 / count as f64;
@@ -1197,6 +1216,12 @@ mod tests {
             false,
         );
         (model, [a, b])
+    }
+    /// Default settings that can cut `pair`. Straight screws enter the far end
+    /// of its first board, so they have to be longer than that board.
+    pub(super) fn pair_settings(kind: JointKind) -> JointSettings {
+        let screw_length = if kind == JointKind::Screw { 0.3 } else { JointSettings::default().screw_length };
+        JointSettings { kind, screw_length, ..Default::default() }
     }
     #[test]
     fn incremental_joinery_reuses_unaffected_cuts_and_matches_fresh_evaluation() {
@@ -1685,20 +1710,13 @@ mod tests {
                 .test_cut_joint(
                     members,
                     &JointSettings {
-                        kind,
                         clearance: 0.,
-                        ..Default::default()
+                        ..pair_settings(kind)
                     },
                 )
                 .unwrap();
             loose
-                .test_cut_joint(
-                    members,
-                    &JointSettings {
-                        kind,
-                        ..Default::default()
-                    },
-                )
+                .test_cut_joint(members, &pair_settings(kind))
                 .unwrap();
             assert!(
                 (tight.solid_volume(members[0]).unwrap() - loose.solid_volume(members[0]).unwrap())
@@ -2150,7 +2168,7 @@ mod tests {
     fn supported_orientations_match_stock_and_profile_limits() {
         let (model, members) = pair();
         for kind in JointKind::ALL {
-            let settings = JointSettings { kind, ..Default::default() };
+            let settings = pair_settings(kind);
             let supported = model.supported_joinery_axes(members, &settings);
             assert!(!supported.is_empty());
             for (depth_axis, width_axis) in supported {
@@ -2248,9 +2266,8 @@ mod dynamic_tests {
                 members,
                 entry_face: None,
                 operation: ConnectionOperation::Joinery(JointSettings {
-                    kind,
                     clearance: 0.,
-                    ..Default::default()
+                    ..super::tests::pair_settings(kind)
                 }),
             })
             .unwrap()

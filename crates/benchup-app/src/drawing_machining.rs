@@ -561,6 +561,45 @@ mod tests {
         assert!(details.machining.routes.is_empty());
         assert_eq!(*scene.geometry.stock, stock);
     }
+
+    #[test]
+    fn screw_notes_give_every_measurement_needed_to_mark_the_holes() {
+        let mut model = Model::default();
+        let mut board = |lo: DVec3, size: DVec3| {
+            let mut body = Model::default();
+            let corners = [lo, lo + DVec3::X * size.x, lo + size.with_z(0.), lo + DVec3::Y * size.y, lo];
+            body.draw_polyline(&corners, false).unwrap();
+            let face = *body.faces.keys().next().unwrap();
+            let normal = benchup_core::faces::plane(&body, &body.faces[&face].vertices).unwrap().normal;
+            body.push_pull(face, size.z / normal.z).unwrap();
+            let ids = model.paste_entities(&body, DVec3::ZERO);
+            model.make_object(&ids, false, "Board").unwrap()
+        };
+        let side = board(DVec3::ZERO, DVec3::new(0.018, 0.3, 0.8));
+        let shelf = board(DVec3::new(0.018, 0., 0.4), DVec3::new(0.38, 0.3, 0.018));
+        let stock = model.prepare_joinery([side, shelf]).unwrap();
+        let units = UnitSettings { length: benchup_core::LengthUnit::Millimeters, ..Default::default() };
+        let mut settings = JointSettings {
+            kind: JointKind::Screw, depth_axis: 0, width_axis: 1, pocket_count: 3, ..Default::default()
+        };
+        let label = joint_dimensions(stock, &settings, units);
+        for (name, value) in [
+            (tr!("joinery.diameter"), 0.004),
+            (tr!("joinery.screw_length"), 0.05),
+            (tr!("joinery.screw_head"), 0.008),
+            (tr!("joinery.screw_end_distance"), 0.04),
+            (tr!("joinery.screw_spacing"), 0.11),
+        ] {
+            let expected = format!("{name} {}", units.format_length(value));
+            assert!(label.contains(&expected), "{expected}: {label}");
+        }
+        assert!(label.contains(&format!("{} 3", tr!("joinery.screw_count"))), "{label}");
+        // One screw sits in the middle, so there is no spacing to give.
+        settings.pocket_count = 1;
+        let label = joint_dimensions(stock, &settings, units);
+        assert!(!label.contains(tr!("joinery.screw_spacing")), "{label}");
+        assert!(!label.contains(tr!("joinery.screw_end_distance")), "{label}");
+    }
 }
 
 fn joint_dimensions(
@@ -574,7 +613,18 @@ fn joint_dimensions(
     }
     let mut dimensions = Vec::new();
     let mut details = Vec::new();
-    if settings.kind.uses_pockets() {
+    if settings.kind == Screw {
+        dimensions.extend([
+            (tr!("joinery.diameter"), settings.pocket_thickness),
+            (tr!("joinery.screw_length"), settings.screw_length),
+            (tr!("joinery.screw_head"), settings.screw_head),
+        ]);
+        if let Some(spacing) = stock.screw_spacing(settings) {
+            dimensions.push((tr!("joinery.screw_end_distance"), settings.screw_end_distance));
+            dimensions.push((tr!("joinery.screw_spacing"), spacing));
+        }
+        details.push(format!("{} {}", tr!("joinery.screw_count"), settings.pocket_count));
+    } else if settings.kind.uses_pockets() {
         let depth_label = if settings.kind == PocketScrew {
             tr!("router.depth")
         } else {

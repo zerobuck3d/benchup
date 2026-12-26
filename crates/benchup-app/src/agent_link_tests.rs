@@ -249,7 +249,7 @@ fn live_estimate_settings_drive_the_breakdown_and_persist() {
     assert_eq!(defaults["currency"], "EUR");
     assert_eq!(defaults["pricing"], json!({"hourly_rate": null, "markup_percent": 0.0, "vat_percent": 0.0, "rounding": 0}));
     assert_eq!(defaults["joinery_minutes"]["mortise_tenon"], 15.);
-    assert_eq!(defaults["joinery_minutes"].as_object().unwrap().len(), 12);
+    assert_eq!(defaults["joinery_minutes"].as_object().unwrap().len(), benchup_core::joinery::JointKind::ALL.len());
     assert_eq!(defaults["router"], json!({"setup_minutes": 5.0, "minutes_per_meter": 1.0}));
     assert_eq!(defaults["cutting"]["sheet_goods"], json!({"minutes_per_part": 0.0, "supplies_per_part": 0.0}));
     assert_eq!(defaults["quote"]["line_items"], "itemized");

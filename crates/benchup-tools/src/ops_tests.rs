@@ -989,11 +989,11 @@ fn joint_tool_schemas_share_the_pocket_kinds_and_parameters() {
     let set = properties("set_joint");
     assert_eq!(add["kind"], set["kind"]);
     assert_eq!(add["params"], set["params"]);
-    for kind in ["biscuit", "domino", "groove", "loose_tongue"] {
+    for kind in ["biscuit", "domino", "groove", "loose_tongue", "screw"] {
         assert!(add["kind"]["enum"].as_array().unwrap().contains(&json!(kind)));
     }
     let params = &add["params"]["properties"];
-    for name in ["pocket_width_mm", "pocket_thickness_mm", "pocket_depth_mm"] {
+    for name in ["pocket_width_mm", "pocket_thickness_mm", "pocket_depth_mm", "screw_length_mm", "screw_head_mm"] {
         assert_eq!(params[name]["type"], "number");
         assert_eq!(params[name]["exclusiveMinimum"], 0);
     }
@@ -1112,6 +1112,60 @@ fn pocket_joints_cut_from_a_face_contact_without_lengthening_either_board() {
             assert_eq!(check["warnings"], 0, "{check}");
         }
     }
+}
+
+#[test]
+fn screws_join_touching_boards_and_follow_them() {
+    let (mut model, mut env) = (Model::default(), ToolEnv::default());
+    let side = board(&mut model, &mut env, "Side", [0., 0., 0.], [18., 369., 782.]);
+    let shelf = board(&mut model, &mut env, "Shelf", [18., 0., 426.], [380., 369., 18.]);
+    let before = ok(&mut model, &mut env, "get_cut_list", json!({})).result;
+    let joint = ok(&mut model, &mut env, "add_joint", json!({
+        "a": side, "b": shelf, "kind": "screw", "params": {"pocket_count": 3}
+    })).joints[0];
+    let detail = ok(&mut model, &mut env, "get_object", json!({"id": joint})).result;
+    assert_eq!((&detail["kind"], &detail["status"]), (&json!("screw"), &json!("ok")), "{detail}");
+    assert!(detail["roles"]["a"].as_str().unwrap().contains("countersunk"), "{detail}");
+    let params = &detail["params"];
+    assert_eq!((&params["depth_axis_name"], &params["width_axis_name"]), (&json!("x"), &json!("y")));
+    assert_eq!(params["pocket_count"], 3);
+    assert_eq!(params["pocket_thickness_mm"], 4.);
+    assert_eq!(params["screw_length_mm"], 50.);
+    assert_eq!(params["screw_head_mm"], 8.);
+    assert_eq!(params["screw_end_distance_mm"], 40.);
+    assert!(params.get("pocket_depth_mm").is_none(), "{detail}");
+    assert_eq!(detail["screw_spacing_mm"], 144.5);
+
+    ok(&mut model, &mut env, "set_joint", json!({"id": joint, "params": {
+        "pocket_thickness_mm": 3, "screw_length_mm": 40, "screw_head_mm": 6, "screw_end_distance_mm": 50, "pocket_count": 2
+    }}));
+    ok(&mut model, &mut env, "move", json!({"ids": [shelf], "delta_mm": [0, 0, -20]}));
+    let detail = ok(&mut model, &mut env, "get_object", json!({"id": joint})).result;
+    assert_eq!(detail["status"], "ok", "{detail}");
+    assert_eq!(detail["params"]["screw_length_mm"], 40.);
+    assert_eq!(detail["screw_spacing_mm"], 269.);
+    let evaluated = model.evaluate_joinery().model;
+    let rims: Vec<_> = evaluated.selection_vertices(&BTreeSet::from([side])).into_iter()
+        .map(|id| evaluated.vertices[&id].position * 1000.)
+        .filter(|p| p.x.abs() < 1e-6 && (300. ..500.).contains(&p.z))
+        .collect();
+    let (lo, hi) = rims.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
+    assert!((lo - 412.).abs() < 1e-3 && (hi - 418.).abs() < 1e-3, "the 6 mm heads sit at the new shelf height: {lo}..{hi}");
+
+    let check = ok(&mut model, &mut env, "check_model", json!({})).result;
+    assert_eq!((&check["errors"], &check["warnings"]), (&json!(0), &json!(0)), "{check}");
+    assert_eq!(ok(&mut model, &mut env, "get_cut_list", json!({})).result, before);
+    let estimate = ok(&mut model, &mut env, "get_estimate", json!({})).result;
+    assert_eq!(estimate["joinery"], json!([{"kind": "screw", "count": 1, "work_minutes": 5.}]));
+
+    for (arguments, expected) in [
+        (json!({"id": joint, "params": {"screw_length_mm": 0}}), "screw_length_mm"),
+        (json!({"id": joint, "params": {"screw_end_distance_mm": -1}}), "screw_end_distance_mm"),
+    ] {
+        assert!(err(&mut model, &mut env, "set_joint", arguments).contains(expected));
+    }
+    let reversed = err(&mut model, &mut env, "flip_joint", json!({"ids": [joint]}));
+    assert!(reversed.contains("swap the boards"), "{reversed}");
 }
 
 #[test]
