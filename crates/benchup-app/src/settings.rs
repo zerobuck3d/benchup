@@ -196,6 +196,9 @@ impl NavigationType {
 pub(super) struct GeneralSettings {
     pub section: Section,
     pub language: String,
+    /// Themes of light and dark mode, which the title bar switches between.
+    pub light_theme: ColorTheme,
+    pub dark_theme: ColorTheme,
     pub autosave: bool,
     pub navigation_type: NavigationType,
     pub middle_mouse_pan: bool,
@@ -228,6 +231,8 @@ impl Default for GeneralSettings {
         Self {
             section: Section::default(),
             language: DEFAULT_LANGUAGE.into(),
+            light_theme: ColorTheme::default(),
+            dark_theme: ColorTheme::default(),
             autosave: true,
             navigation_type: NavigationType::default(),
             middle_mouse_pan: false,
@@ -256,6 +261,10 @@ impl Default for GeneralSettings {
 }
 
 impl GeneralSettings {
+    pub(super) fn color_themes(&self) -> ColorThemes {
+        ColorThemes { light: self.light_theme, dark: self.dark_theme }
+    }
+
     pub(super) fn navigation_pans(&self, button: Option<egui::PointerButton>, shift: bool) -> bool {
         // Shift switches modes during a drag; only middle-button navigation
         // uses the alternate mapping. Orbit-tool and drawing controls stay fixed.
@@ -705,6 +714,25 @@ impl BenchUpApp {
                     tr!("settings.autosave_project_locally"),
                 );
                 ui.text_weak(tr!("settings.autosave_off_hint"));
+                ui.separator();
+                ui.text_label(RichText::new(tr!("app.appearance")).strong());
+                for (key, label, theme) in [
+                    ("light", tr!("settings.light_theme"), &mut self.general_settings.light_theme),
+                    ("dark", tr!("settings.dark_theme"), &mut self.general_settings.dark_theme),
+                ] {
+                    inspector_field(ui, ("settings/theme", key), label, |ui| {
+                        crate::theme::select_box(("settings_theme", key))
+                            .width(ui.available_width())
+                            .selected_text(theme.label())
+                            .show_ui(ui, |ui| {
+                                for choice in ColorTheme::ALL {
+                                    ui.selectable_value(theme, choice, choice.label());
+                                }
+                            })
+                            .response
+                    });
+                }
+                ui.text_weak(tr!("settings.theme_hint"));
             }
             Section::Tools => {
                 ui.control_checkbox(

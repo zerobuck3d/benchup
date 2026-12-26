@@ -3153,12 +3153,12 @@ impl BenchUpApp {
         let focus_search = button.clicked() && open && !ui.input(|i| i.has_touch_screen());
         let screen = ui.ctx().content_rect();
         let width = (screen.width() - 36.).clamp(1., 336.);
-        egui::Popup::menu(&button)
+        crate::menu::popup(&button)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .gap(5.)
             .width(width + 24.)
-            .frame(egui::Frame::popup(ui.style()).inner_margin(12).corner_radius(10))
+            .frame(crate::menu::frame(ui, 12))
             .accessible_name(label)
             .show(|ui| {
                 ui.set_width(width);

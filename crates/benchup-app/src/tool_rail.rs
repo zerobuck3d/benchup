@@ -245,7 +245,7 @@ impl BenchUpApp {
                     egui::Popup::close_all(ui.ctx());
                     open_context = true;
                 }
-                egui::Popup::menu(&frame)
+                crate::menu::popup(&frame)
                     .id(context_id)
                     .open_memory(open_context.then_some(egui::SetOpenCommand::Bool(true)))
                     .at_pointer_fixed()
@@ -286,25 +286,32 @@ impl BenchUpApp {
         let width = (viewport.width() - compass_column * 2. - 24.)
             .min(760.)
             .max(160.);
-        let (fill, ink, border) = if ui.visuals().dark_mode {
+        // A dark pill in both themes, so it reads as a note over the model and not as a control.
+        let colors = ControlPalette::for_ui(ui);
+        let appearance = Appearance::for_ui(ui);
+        let ([fill, ink, keycap], border) = if appearance.theme == ColorTheme::Workshop {
+            (crate::color_theme::workshop_hint(appearance.dark), Stroke::NONE)
+        } else if appearance.dark {
             (
-                Color32::from_rgb(59, 63, 65),
-                Color32::from_rgb(245, 245, 245),
-                Stroke::NONE,
+                [colors.subtle, colors.ink, colors.ink.gamma_multiply(0.16)],
+                Stroke::new(1., colors.border),
             )
         } else {
-            let palette = Palette::for_ui(ui);
-            (palette.paper, palette.ink, Stroke::new(1., palette.border))
+            (
+                [colors.ink, colors.surface, colors.surface.gamma_multiply(0.16)],
+                Stroke::NONE,
+            )
         };
-        let mut job = egui::text::LayoutJob::simple(
-            message.into_owned(),
+        let hint = crate::key_hint::Hint::new(
+            ui,
+            &message,
             FontId::proportional(text_size::SECONDARY),
+            FontId::proportional(text_size::SMALL),
             ink,
             width,
+            3,
         );
-        job.wrap.max_rows = 3;
-        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-        let size = galley.size() + egui::vec2(24., 10.) + Vec2::splat(2. * border.width);
+        let size = hint.galley.size() + egui::vec2(24., 12.) + Vec2::splat(2. * border.width);
         let corner = egui::pos2(rail.center().x - size.x * 0.5, rail.top() - 8. - size.y);
         if corner.y < viewport.top() {
             return;
@@ -321,10 +328,12 @@ impl BenchUpApp {
                 egui::Frame::new()
                     .fill(fill)
                     .stroke(border)
-                    .inner_margin(egui::Margin::symmetric(12, 5))
+                    .inner_margin(egui::Margin::symmetric(12, 6))
                     .corner_radius(16)
                     .show(ui, |ui| {
-                        ui.add(egui::Label::new(galley).selectable(false));
+                        let caps = ui.painter().add(egui::Shape::Noop);
+                        let text = ui.add(egui::Label::new(hint.galley.clone()).selectable(false));
+                        ui.painter().set(caps, hint.keycaps(text.rect.min, keycap));
                     });
             });
     }
@@ -609,17 +618,12 @@ impl BenchUpApp {
         placeholder: bool,
     ) -> Color32 {
         let rect = response.rect;
-        let (label, shortcut) = match item {
-            RailItem::Drill => (tr!("drill.tool"), ""),
-            RailItem::Profile(profile) => (profile.label(), ""),
-            RailItem::Tool(tool) => {
-                let label = match group {
-                    Some(GroupKind::Drawing) => tr!("sketch.tool"),
-                    Some(GroupKind::Advanced) => tr!("tools.advanced"),
-                    _ => tool.label(),
-                };
-                (label, self.general_settings.tool_shortcut(tool))
-            }
+        let label = match (item, group) {
+            (RailItem::Drill, _) => tr!("drill.tool"),
+            (RailItem::Profile(profile), _) => profile.label(),
+            (RailItem::Tool(_), Some(GroupKind::Drawing)) => tr!("sketch.tool"),
+            (RailItem::Tool(_), Some(GroupKind::Advanced)) => tr!("tools.advanced"),
+            (RailItem::Tool(tool), _) => tool.label(),
         };
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -636,12 +640,14 @@ impl BenchUpApp {
         let highlighted = response.hovered() || response.has_focus();
         let colors = ControlPalette::for_ui(ui);
         if placeholder || !active && highlighted {
-            ui.painter().rect_filled(rect, 10, colors.hover);
+            ui.painter().rect_filled(rect, 10, Palette::for_ui(ui).hovered);
         }
         if placeholder || response.has_focus() || response.is_pointer_button_down_on() {
             colors.paint_focus_at(ui.painter(), rect, 10);
         }
-        let color = if active || highlighted {
+        let color = if active {
+            colors.selected_tool
+        } else if highlighted {
             colors.ink
         } else {
             colors.muted
@@ -650,11 +656,14 @@ impl BenchUpApp {
             ui,
             rect,
             label,
-            shortcut,
             color,
             |painter, icon| match item {
                 RailItem::Drill => drill::drill_icon(painter, icon, color),
                 RailItem::Profile(profile) => router::profile_tile_icon(painter, icon, profile, color),
+                // The group shows its open tool once that tool is in use.
+                RailItem::Tool(_) if group == Some(GroupKind::Advanced) && !active => {
+                    crate::stroke_icons::paint(painter, icon, crate::stroke_icons::LAYERS, color);
+                }
                 RailItem::Tool(tool) => icons::rail_tool(painter, icon, tool, color),
             },
         );
@@ -727,7 +736,7 @@ impl BenchUpApp {
         let open = grouping
             || (!egui::DragAndDrop::has_any_payload(ui.ctx())
                 && (response.hovered() || response.clicked()));
-        let popup = egui::Popup::menu(response)
+        let popup = crate::menu::popup(response)
             .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
             .align(egui::RectAlign::TOP_START)
             .gap(0.)
@@ -781,7 +790,7 @@ impl BenchUpApp {
                 let available = response.rect.top() - ui.ctx().content_rect().top() - 20.;
                 let rows = group.members.len();
                 let spacing = ui.spacing().item_spacing.y;
-                if rows as f32 * (32. + spacing) + 2. * (6. + spacing) > available {
+                if rows as f32 * (crate::menu::ITEM_HEIGHT + spacing) + 2. * (6. + spacing) > available {
                     egui::ScrollArea::vertical()
                         .max_height(available.max(32.))
                         .show(ui, items);
@@ -968,14 +977,23 @@ impl BenchUpApp {
 fn rail_frame(ui: &egui::Ui, colors: &ControlPalette) -> egui::Frame {
     egui::Frame::new()
         .fill(colors.surface)
-        .stroke(Stroke::new(1., colors.border))
+        .stroke(Stroke::new(1., Palette::for_ui(ui).border))
         .inner_margin(6)
         .corner_radius(14)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha(if ui.visuals().dark_mode { 80 } else { 40 }),
+        .shadow(if ui.visuals().dark_mode {
+            egui::epaint::Shadow {
+                offset: [0, 10],
+                blur: 28,
+                spread: 0,
+                color: Color32::from_black_alpha(115),
+            }
+        } else {
+            egui::epaint::Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(30, 30, 30, 26),
+            }
         })
 }
 
@@ -983,11 +1001,10 @@ fn paint_rail_button(
     ui: &egui::Ui,
     rect: Rect,
     label: &str,
-    shortcut: &str,
     color: Color32,
     icon: impl FnOnce(&egui::Painter, Rect),
 ) {
-    let galley = tool_label_galley(ui, label, shortcut, color, BUTTON_SIZE.x - 6., 2);
+    let galley = tool_label_galley(ui, label, color, BUTTON_SIZE.x - 6., 2);
     let icon_size = 20.;
     let label_gap = 4.;
     let top = rect.center().y - (icon_size + label_gap + galley.size().y) * 0.5;
@@ -1008,7 +1025,6 @@ fn paint_rail_button(
 pub(super) fn tool_label_galley(
     ui: &egui::Ui,
     label: &str,
-    shortcut: &str,
     color: Color32,
     width: f32,
     max_rows: usize,
@@ -1031,43 +1047,15 @@ pub(super) fn tool_label_galley(
     while size > MINIMUM_SIZE && !fits(size) {
         size -= 0.5;
     }
-    let mut job = tool_label_layout(label, shortcut, FontId::proportional(size), color);
+    let mut job =
+        egui::text::LayoutJob::simple(label.to_owned(), FontId::proportional(size), color, width);
     job.halign = egui::Align::Center;
-    job.wrap.max_width = width;
     job.wrap.max_rows = max_rows;
     if !fits(size) {
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
     }
     ui.painter().layout_job(job)
-}
-
-pub(super) fn tool_label_layout(
-    label: &str,
-    shortcut: &str,
-    font: FontId,
-    color: Color32,
-) -> egui::text::LayoutJob {
-    let format = egui::TextFormat::simple(font, color);
-    if let [key] = shortcut.as_bytes()
-        && let Some(start) = label.find(|ch: char| ch.eq_ignore_ascii_case(&char::from(*key)))
-    {
-        let end = start + 1;
-        let mut job = egui::text::LayoutJob::default();
-        job.append(&label[..start], 0., format.clone());
-        job.append(
-            &label[start..end],
-            0.,
-            egui::TextFormat {
-                underline: Stroke::new(1., color),
-                ..format.clone()
-            },
-        );
-        job.append(&label[end..], 0., format);
-        job
-    } else {
-        egui::text::LayoutJob::simple_format(label.to_owned(), format)
-    }
 }
 
 fn slide(ui: &egui::Ui, rect: Rect, content_left: f32, id: impl egui::AsIdSalt) -> Rect {

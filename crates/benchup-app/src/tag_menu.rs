@@ -329,13 +329,12 @@ impl BenchUpApp {
             if let Some((button, popup_id)) = swatch {
                 let screen = ui.ctx().content_rect();
                 let width = (screen.width() - 24.).clamp(1., 250.);
-                egui::Popup::menu(&button)
+                crate::menu::popup(&button)
                     .id(popup_id)
                     .anchor(row.intersect(ui.clip_rect()))
                     .align(egui::RectAlign::RIGHT_START)
                     .gap(8.)
                     .width(width)
-                    .style(Self::menu_style)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         ui.set_width(width);

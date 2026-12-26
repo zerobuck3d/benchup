@@ -136,6 +136,26 @@ benchup call --live get_estimate
 
 The cutting options, pricing, allowances and supplies are saved in BenchUp's device settings, so they apply to every project and survive a restart. The quote texts are saved in the open project. None of them is part of project undo, and a dry run or a failed batch leaves them as they were. These tools are live only because BenchUp computes the layout and the breakdown with those settings; in a file, `get_cut_list` and `get_estimate` report sizes and default allowances.
 
+### Drawings and plan
+
+```sh
+benchup call --live get_drawings
+benchup call --live add_drawing_sheet '{"kind":"all_missing"}'
+benchup call --live add_drawing_sheet '{"kind":"part","id":79}'
+benchup call --live set_drawing_sheet '{"sheet":3,"title":"Shelves","views":["front","top"],"scale":5,"shaping":false}'
+benchup call --live remove_drawing_sheet '{"sheet":2}'
+benchup call --live set_drawing_options '{"paper":"a4","orientation":"portrait","units":"inches","length_format":"fractional","designer":"Ana Ruiz","revision":"B"}'
+benchup call --live get_plan
+benchup call --live set_plan_options '{"plan_with":"shop_tools","tools":{"track_saw":true,"clamps":true},"current_step":"cut"}'
+benchup call --live set_plan_progress '{"step":"cut","done":true}'
+```
+
+`get_drawings` returns the Drawings stage's sheet set: every sheet with its number, kind (`assembly`, `exploded` or `part`), title, views, scale and page in the PDF, the title block, the paper options, and in `missing` the sheets that could still be added. Sheets are numbered as the stage's Sheets list shows them. `add_drawing_sheet` follows the stage's Add menu: a set has one assembly sheet and one exploded view, identical parts share one part sheet titled with their cut-list mark, and `all_missing` adds everything that is missing. `set_drawing_sheet` changes one sheet and `remove_drawing_sheet` removes it, which renumbers the sheets after it. `set_drawing_options` changes the paper, orientation, units and part indicators, the sheet shown in the app, and the title block's designer, client and revision.
+
+`get_plan` returns the Plan stage's workshop sequence: the steps that apply to the project (`stock`, `cut`, `rout`, `join`, `assemble`, `finish`), each with its instruction, the tools it needs, its lines as the stage and its PDF show them, and whether it is done, together with the hands-on and waiting time and the workshop's tools. `set_plan_options` chooses between planning with the workshop's own tools and with ideal tools, marks tools as available and selects the step shown in the app. `set_plan_progress` marks a step done or not done.
+
+The paper options and the workshop's tools are saved in BenchUp's device settings. The drawing sheets and the title block are saved in the open project, outside its undo history, as when the designer edits them in the Drawings stage; a removed sheet can be added again, but its own settings are lost. Plan progress is the exception: it is a project edit, so `set_plan_progress` adds one undo step and `benchup tools` lists it with `changes_model`. A dry run or a failed batch leaves all of it as it was, and a view-only shared project keeps its sheets, title block and progress. Exporting the drawings, the plan or the labels as a PDF is done in the app.
+
 For **Codex CLI**, also connect its turn-completion notification to BenchUp.
 This clears the robot and activity text when Codex replies, even if the model
 omits `agent_activity {"phase":"finished"}`. With Node 22+ and Python 3.11+:
@@ -161,7 +181,7 @@ declared tasks stay visible between calls until completion.
 
 How it behaves:
 
-- **Undo:** each changing call is one step in BenchUp's history, labelled `Agent: <tool>`; a batch (`--batch` or MCP `run_batch`) is one step. The designer can undo it as usual, and `benchup undo --live` steps through the same history. Catalog, cutting and estimate settings are not project edits, so they add no step.
+- **Undo:** each changing call is one step in BenchUp's history, labelled `Agent: <tool>`; a batch (`--batch` or MCP `run_batch`) is one step. The designer can undo it as usual, and `benchup undo --live` steps through the same history. Catalog, cutting, estimate, drawing and plan options are not project edits, so they add no step, and neither do the drawing sheets; `set_plan_progress` adds one.
 - **One BenchUp at a time:** the bridge serves the first BenchUp window or tab that connects. Another one with the same token is refused (its Agent connection shows the reason and keeps retrying) until the first closes or turns the connection off.
 - **Who is in control:** reading calls always run, even while changes queued before them wait, and BenchUp answers calls while its window is minimized or its tab is in the background. A changing call, or one that changes the selection or the settings, runs at once unless the designer is in the middle of an operation (drawing, pushing, typing a value…) or has taken control. Then BenchUp asks them to **Grant access**, which cancels their operation and lets the agent continue, or **Deny access**, which refuses the waiting changes with an error the agent can read. While the agent is editing, the status bar shows **Take control**: after that, its changes wait for a grant until the designer chooses **Let the agent edit**.
 - **Shared projects:** the agent is treated like the designer. View-only projects stay read-only, edits need the same edit lease, and its steps are attributed to the designer. An edit made while the server is still confirming a new selection waits for the confirmation instead of failing.

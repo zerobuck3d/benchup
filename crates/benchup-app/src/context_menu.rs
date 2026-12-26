@@ -212,16 +212,7 @@ impl BenchUpApp {
         response: &egui::Response,
         extra: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        response.context_menu(|ui| self.entity_menu(ui, extra));
-    }
-
-    pub(crate) fn menu_style(style: &mut egui::Style) {
-        egui::menu::menu_style(style);
-        style.spacing.item_spacing.y = 2.;
-        style.spacing.interact_size.y = 24.;
-        style.spacing.button_padding = egui::vec2(8., 3.);
-        style.spacing.icon_width = 18.;
-        style.spacing.icon_spacing = 10.;
+        crate::menu::context(response, |ui| self.entity_menu(ui, extra));
     }
 
     pub(super) fn menu_item_icon(ui: &egui::Ui, icon: Option<&'static str>) -> egui::Atom<'static> {
@@ -249,7 +240,7 @@ impl BenchUpApp {
     ) {
         egui::menu::SubMenuButton::from_button(
             Self::menu_item_button(ui, label, icon)
-                .right_text(egui::menu::SubMenuButton::arrow_atom(None)),
+                .right_text(crate::menu::submenu_arrow()),
         )
         .ui(ui, content)
         .0
@@ -302,7 +293,6 @@ impl BenchUpApp {
 
     pub(super) fn configure_entity_menu(ui: &mut egui::Ui) {
         ui.set_min_width(230.);
-        Self::menu_style(ui.style_mut());
     }
 
     pub(super) fn entity_menu(
@@ -341,8 +331,8 @@ impl BenchUpApp {
                 _ => None,
             };
             let icon = match command {
-                ContextAction::Rename => None,
-                ContextAction::EditObject => (!groups).then_some("rename"),
+                ContextAction::Rename => Some("rename"),
+                ContextAction::EditObject => Some(if groups { "group" } else { "component" }),
                 ContextAction::EditText => Some("text"),
                 ContextAction::CloseContext => Some("close"),
                 ContextAction::Group => Some("group"),
@@ -350,7 +340,8 @@ impl BenchUpApp {
                 ContextAction::AutomaticFasteners => Some("connections/fasteners"),
                 ContextAction::WoodJoinery => Some("connections/wood_joinery"),
                 ContextAction::Cut => Some("cut"),
-                ContextAction::Copy | ContextAction::Duplicate => Some("copy"),
+                ContextAction::Copy => Some("copy"),
+                ContextAction::Duplicate => Some("duplicate"),
                 ContextAction::Paste | ContextAction::PasteInPlace => Some("paste"),
                 ContextAction::Delete => Some("delete"),
                 ContextAction::Hide | ContextAction::HideFromInspector => Some("eye_closed"),
@@ -362,10 +353,7 @@ impl BenchUpApp {
             };
             let mut button = Self::menu_item_button(ui, label, icon);
             if let Some((modifiers, key)) = shortcut {
-                button = button.shortcut_text(
-                    ui.ctx()
-                        .format_shortcut(&egui::KeyboardShortcut::new(modifiers, key)),
-                );
+                button = crate::menu::with_shortcut(ui.ctx(), button, modifiers, key);
             }
             if ui.add_enabled(enabled, button).menu_activated() {
                 action = Some(command);

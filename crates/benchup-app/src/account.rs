@@ -299,8 +299,7 @@ impl Account {
         }
         let mut open = self.menu_open;
         let mut logout = false;
-        egui::Popup::menu(avatar)
-            .style(crate::app::BenchUpApp::menu_style)
+        crate::menu::popup(avatar)
             .id(egui::Id::unique("account_menu"))
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

@@ -505,8 +505,10 @@ fn openai_and_mcp_adapters_keep_the_wire_shapes() {
         assert_eq!(mcp[i]["description"], d.description.as_str());
         assert_eq!(mcp[i]["inputSchema"], d.input_schema);
         let read_only_hint = match d.name.as_str() {
-            "list_stock_catalog" | "get_cutting_plan" | "get_estimate_settings" => Some(true),
-            "set_stock_price" | "set_finish_product" | "set_cutting_options" | "set_estimate_settings" => Some(false),
+            "list_stock_catalog" | "get_cutting_plan" | "get_estimate_settings" | "get_drawings" | "get_plan" => Some(true),
+            "set_stock_price" | "set_finish_product" | "set_cutting_options" | "set_estimate_settings"
+            | "set_drawing_options" | "add_drawing_sheet" | "set_drawing_sheet" | "remove_drawing_sheet"
+            | "set_plan_options" | "set_plan_progress" => Some(false),
             _ => None,
         };
         let tool = mcp[i].as_object().unwrap();
@@ -548,6 +550,38 @@ fn workshop_report_tools_need_the_open_app_and_name_every_joint_kind_and_profile
     let profiles = schema["properties"]["router_supplies"]["properties"].as_object().unwrap();
     assert_eq!(profiles.len(), 8);
     assert!(!profiles.contains_key("none"), "an edge without a profile has nothing to estimate");
+}
+
+#[test]
+fn drawings_and_plan_tools_need_the_open_app_and_only_plan_progress_edits_the_project_history() {
+    let (mut model, mut env) = (Model::default(), ToolEnv::default());
+    let before = model.clone();
+    let drawings = ["get_drawings", "set_drawing_options", "add_drawing_sheet", "set_drawing_sheet", "remove_drawing_sheet"];
+    let plan = ["get_plan", "set_plan_options", "set_plan_progress"];
+    for name in drawings.into_iter().chain(plan) {
+        assert!(is_known(name) && is_live_only(name) && is_workshop_tool(name), "{name}");
+        assert_eq!(is_drawing_tool(name), drawings.contains(&name), "{name}");
+        assert_eq!(is_plan_tool(name), plan.contains(&name), "{name}");
+        // Plan progress is an undo step of the project; the rest is saved outside its history.
+        assert_eq!(is_mutating(name), name == "set_plan_progress", "{name}");
+        assert_eq!(changes_settings(name), !name.starts_with("get_") && name != "set_plan_progress", "{name}");
+        let outcome = execute(&mut model, &Call::new("1", name, json!({})), &mut env);
+        assert!(!outcome.ok);
+        assert_eq!(outcome.result["error"], format!("{name} is only available in live mode"));
+        assert!(outcome.result["hint"].as_str().unwrap().contains("--live"));
+    }
+    assert_eq!(model, before);
+    assert!(env.before.is_none(), "a refused call starts no edit");
+
+    let schema = |name: &str| definitions().into_iter().find(|d| d.name == name).unwrap().input_schema;
+    let sheet = schema("set_drawing_sheet");
+    assert_eq!(sheet["required"], json!(["sheet"]));
+    assert_eq!(sheet["properties"]["views"]["items"]["enum"].as_array().unwrap().len(), 7);
+    assert_eq!(sheet["properties"]["title"]["maxLength"], MAX_SHEET_TITLE);
+    let steps = json!(["stock", "cut", "rout", "join", "assemble", "finish"]);
+    assert_eq!(schema("set_plan_progress")["properties"]["step"]["enum"], steps);
+    assert_eq!(schema("set_plan_progress")["required"], json!(["step", "done"]));
+    assert_eq!(schema("set_plan_options")["properties"]["tools"]["properties"].as_object().unwrap().len(), 5);
 }
 
 #[test]

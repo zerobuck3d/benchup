@@ -959,7 +959,7 @@ fn footer(
                 .circle_filled(rect.center() + egui::vec2(x, 0.), 1.5, colors.muted);
         }
         if material_editable {
-            egui::Popup::menu(&response)
+            crate::menu::popup(&response)
                 .accessible_name(label)
                 .gap(5.)
                 .show(|ui| {
