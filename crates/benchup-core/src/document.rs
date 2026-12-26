@@ -643,9 +643,205 @@ pub struct SharedProject {
     pub file_updated_at: u64,
 }
 
+/// Overrides for a standard projection, keyed by its stable drawing view ID.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawingView {
+    /// None inherits the sheet scale, Some(0) fits the view.
+    pub scale: Option<u16>,
+    /// x, y, width and height as fractions of the page area above the tables.
+    pub frame: Option<[f32; 4]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawingSection {
+    pub axis: crate::Axis,
+    /// Fraction of the visible extent along the cutting axis.
+    pub position: f64,
+}
+
+impl Default for DrawingSection {
+    fn default() -> Self {
+        Self { axis: crate::Axis::Y, position: 0.5 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingAnchor {
+    Vertex(u64),
+    Midpoint(u64),
+    /// Endpoints of a continuous edge split by machining.
+    SpanMidpoint(u64, u64),
+    SectionEdge(u64),
+    BoreCenter(u64),
+    BoreRim(u64, u64),
+    /// Projected edge and which end defines the ray from the intersection.
+    AngleEdge(DrawingEdge, bool),
+    DistanceEdge(DrawingEdge),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingTool {
+    #[default]
+    Pan,
+    /// Toggle a model edge dimension directly, without placing anchors.
+    Edge,
+    Horizontal,
+    Vertical,
+    Aligned,
+    Baseline,
+    BaselineVertical,
+    Angle,
+    Diameter,
+    Radius,
+    Center,
+    Leader,
+    PartIndicator,
+    Select,
+    Distance,
+}
+
+/// Deviations from the live measurement, in metres (degrees for angles).
+/// Both magnitudes are nonnegative. Limits follow changes to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingTolerance {
+    /// Suppress the drawing set's default on a specific dimension.
+    Off,
+    Symmetric(f64),
+    Asymmetric { upper: f64, lower: f64 },
+    Limits { upper: f64, lower: f64 },
+}
+
+/// Fabrication requirements travel with the drawings, independent of display preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawingTolerances {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length: Option<DrawingTolerance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<DrawingTolerance>,
+}
+
+impl DrawingTolerances {
+    fn is_empty(&self) -> bool {
+        self.length.is_none() && self.angle.is_none()
+    }
+
+    /// An absent local choice inherits future edits. Explicit Off stays nominal.
+    pub fn resolve(self, tool: DrawingTool, local: Option<DrawingTolerance>) -> Option<DrawingTolerance> {
+        let general = match tool {
+            DrawingTool::Angle => self.angle,
+            DrawingTool::Pan | DrawingTool::Select | DrawingTool::Center | DrawingTool::Leader | DrawingTool::PartIndicator => return None,
+            _ => self.length,
+        };
+        local.or(general).filter(|t| *t != DrawingTolerance::Off)
+    }
+}
+
+/// Edge dimensions belong to one orientation of a specific view. A label
+/// can return to automatic placement without losing its tolerance.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrawingEdgeTolerance {
+    pub view: u32,
+    pub orientation: u8,
+    pub edge: DrawingEdge,
+    pub tolerance: DrawingTolerance,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrawingAnnotation {
+    pub view: u32,
+    pub kind: DrawingTool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<DrawingTolerance>,
+    pub anchors: Vec<DrawingAnchor>,
+    /// Label position relative to the view frame, independent of paper size.
+    pub label: [f32; 2],
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+/// An edge is identified in model topology, never by its projected pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingEdge {
+    Model(u64),
+    /// Each disjoint span of the intersection with a face is addressable.
+    Cut(u64, u32),
+}
+
+/// References to printed geometry survive renumbering of the parts list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingTarget {
+    Dimension(DrawingEdge),
+    Part(u64),
+    Joint(u64),
+    Route(u64),
+    Bore(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrawingPlacement {
+    pub view: u32,
+    pub orientation: u8,
+    pub target: DrawingTarget,
+    /// A manually picked face within this BOM row. Automatic and older
+    /// indicators use the projection's preferred face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<u64>,
+    /// Fractions of the view frame. A balloon stores its center from the
+    /// top left, a dimension its perpendicular displacement from the edge.
+    pub position: [f32; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawingContent {
+    View {
+        orientation: u8,
+        #[serde(default)]
+        scale: Option<u16>,
+        /// Older views inherit the legacy sheet setting until edited.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        back_edges: Option<bool>,
+        /// Explicit edge dimensions for each orientation. Missing entries have no dimensions.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        dimensions: BTreeMap<u8, Vec<DrawingEdge>>,
+    },
+    Parts,
+    Machining,
+    Stock,
+    Sequence,
+    Title,
+    Note(String),
+    Table(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrawingBlock {
+    /// Stable even when the view changes orientation or another block is deleted.
+    pub id: u32,
+    /// Left, top, width, height in fractions of the printable body.
+    pub frame: [f32; 4],
+    pub content: DrawingContent,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DrawingSheet {
+    /// None preserves the automatic template of older projects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<Vec<DrawingBlock>>,
+    /// Placement pitch for an automatic layout, fixed when the sheet is created.
+    /// Legacy templates keep their original layout and explicit frames always win.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_grid_mm: Option<f32>,
+    pub blank: bool,
     pub title: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub assembly_sequence: String,
@@ -661,10 +857,28 @@ pub struct DrawingSheet {
     pub back_edges: bool,
     /// Model length divided by printed length, or camera fit for each view.
     pub scale: Option<u16>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub view_layout: BTreeMap<u8, DrawingView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<DrawingSection>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<DrawingAnnotation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub placements: Vec<DrawingPlacement>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edge_tolerances: Vec<DrawingEdgeTolerance>,
+    /// Suppressed automatic callouts by view, orientation and model target.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_indicators: Vec<(u32, u8, DrawingTarget)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hide_envelopes: Vec<u8>,
 }
 impl Default for DrawingSheet {
     fn default() -> Self {
         Self {
+            blocks: None,
+            template_grid_mm: Some(Self::DEFAULT_GRID_MM),
+            blank: false,
             title: String::new(),
             assembly_sequence: String::new(),
             exploded: false,
@@ -676,13 +890,25 @@ impl Default for DrawingSheet {
             dimensions: true,
             back_edges: false,
             scale: None,
+            view_layout: Default::default(),
+            section: None,
+            annotations: Vec::new(),
+            placements: Vec::new(),
+            edge_tolerances: Vec::new(),
+            hidden_indicators: Vec::new(),
+            hide_envelopes: Vec::new(),
         }
     }
 }
 
 impl DrawingSheet {
+    pub const DEFAULT_GRID_MM: f32 = 10.;
+
     pub fn has_views(&self) -> bool {
-        self.views.contains(&true) || self.additional_views.contains(&true)
+        if let Some(blocks) = &self.blocks {
+            return blocks.iter().any(|b| matches!(b.content, DrawingContent::View { .. }));
+        }
+        self.views.contains(&true) || self.additional_views.contains(&true) || self.section.is_some()
     }
 }
 
@@ -704,6 +930,8 @@ impl Default for DrawingMachining {
 #[serde(default)]
 pub struct DrawingSet {
     pub sheets: Vec<DrawingSheet>,
+    #[serde(skip_serializing_if = "DrawingTolerances::is_empty")]
+    pub tolerances: DrawingTolerances,
     pub designer: String,
     pub client: String,
     pub revision: String,
@@ -712,6 +940,7 @@ impl Default for DrawingSet {
     fn default() -> Self {
         Self {
             sheets: vec![DrawingSheet::default()],
+            tolerances: DrawingTolerances::default(),
             designer: String::new(),
             client: String::new(),
             revision: String::new(),
