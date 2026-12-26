@@ -725,6 +725,40 @@ fn cut_list_parts_drop_onto_material_and_tag_headings() {
 }
 
 #[test]
+fn cut_list_parts_menu_only_offers_applicable_part_actions() {
+    let (app, _) = app_with_bench();
+    let mut stage = Stage::new(app);
+    let output = stage.frame(vec![]);
+    let pos = texts(&output, "Shelf").into_iter().min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    assert!(pos.x < stage.app.left_inspector_width);
+    for pressed in [true, false] {
+        stage.frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+    }
+    let output = stage.frame(vec![]);
+    for label in [tr!("context_menu.rename"), tr!("context_menu.hide"), tr!("context_menu.lock")] {
+        assert!(find_text(&output, label).is_some(), "missing {label}");
+    }
+    for label in [
+        tr!("context_menu.make_group"),
+        tr!("context_menu.duplicate"),
+        tr!("context_menu.paste"),
+        tr!("context_menu.clean_aligned_vertices"),
+        tr!("outliner.expand_children"),
+        tr!("outliner.collapse_children"),
+    ] {
+        assert!(find_text(&output, label).is_none(), "unexpected {label}");
+    }
+}
+
+#[test]
 fn duplicating_from_cut_list_parts_starts_the_move_in_design() {
     let (mut app, bench) = app_with_bench();
     app.selected.insert(bench.shelf);
