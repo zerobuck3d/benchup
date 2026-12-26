@@ -263,6 +263,7 @@
   "agent_link.release_control_help": "The agent may change the project again without asking while you are not using a tool.",
   "agent_link.setup": "Set up an agent",
   "agent_link.setup_help": "Install the benchup command, then select your agent and copy its setup below.",
+  "agent_link.setup_help_bundled": "Select your agent and copy its setup below. It uses the benchup command included with this app, so there is nothing else to install.",
   "agent_link.shell_help": "For agents that run benchup commands: set the token, then use --live, for example benchup scene --live.",
   "agent_link.show": "Show",
   "agent_link.status.connected": "Connected: {client}",
