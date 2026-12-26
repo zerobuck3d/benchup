@@ -288,10 +288,19 @@ impl BenchUpApp {
             .max(160.);
         // A dark pill in both themes, so it reads as a note over the model and not as a control.
         let colors = ControlPalette::for_ui(ui);
-        let (fill, ink, border) = if ui.visuals().dark_mode {
-            (colors.subtle, colors.ink, Stroke::new(1., colors.border))
+        let appearance = Appearance::for_ui(ui);
+        let ([fill, ink, keycap], border) = if appearance.theme == ColorTheme::Workshop {
+            (crate::color_theme::workshop_hint(appearance.dark), Stroke::NONE)
+        } else if appearance.dark {
+            (
+                [colors.subtle, colors.ink, colors.ink.gamma_multiply(0.16)],
+                Stroke::new(1., colors.border),
+            )
         } else {
-            (colors.ink, colors.surface, Stroke::NONE)
+            (
+                [colors.ink, colors.surface, colors.surface.gamma_multiply(0.16)],
+                Stroke::NONE,
+            )
         };
         let hint = crate::key_hint::Hint::new(
             ui,
@@ -324,8 +333,7 @@ impl BenchUpApp {
                     .show(ui, |ui| {
                         let caps = ui.painter().add(egui::Shape::Noop);
                         let text = ui.add(egui::Label::new(hint.galley.clone()).selectable(false));
-                        let fill = ink.gamma_multiply(0.16);
-                        ui.painter().set(caps, hint.keycaps(text.rect.min, fill));
+                        ui.painter().set(caps, hint.keycaps(text.rect.min, keycap));
                     });
             });
     }
@@ -632,12 +640,14 @@ impl BenchUpApp {
         let highlighted = response.hovered() || response.has_focus();
         let colors = ControlPalette::for_ui(ui);
         if placeholder || !active && highlighted {
-            ui.painter().rect_filled(rect, 10, colors.hover);
+            ui.painter().rect_filled(rect, 10, Palette::for_ui(ui).hovered);
         }
         if placeholder || response.has_focus() || response.is_pointer_button_down_on() {
             colors.paint_focus_at(ui.painter(), rect, 10);
         }
-        let color = if active || highlighted {
+        let color = if active {
+            colors.selected_tool
+        } else if highlighted {
             colors.ink
         } else {
             colors.muted
@@ -650,6 +660,10 @@ impl BenchUpApp {
             |painter, icon| match item {
                 RailItem::Drill => drill::drill_icon(painter, icon, color),
                 RailItem::Profile(profile) => router::profile_tile_icon(painter, icon, profile, color),
+                // The group shows its open tool once that tool is in use.
+                RailItem::Tool(_) if group == Some(GroupKind::Advanced) && !active => {
+                    crate::stroke_icons::paint(painter, icon, crate::stroke_icons::LAYERS, color);
+                }
                 RailItem::Tool(tool) => icons::rail_tool(painter, icon, tool, color),
             },
         );
@@ -963,14 +977,23 @@ impl BenchUpApp {
 fn rail_frame(ui: &egui::Ui, colors: &ControlPalette) -> egui::Frame {
     egui::Frame::new()
         .fill(colors.surface)
-        .stroke(Stroke::new(1., colors.border))
+        .stroke(Stroke::new(1., Palette::for_ui(ui).border))
         .inner_margin(6)
         .corner_radius(14)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha(if ui.visuals().dark_mode { 80 } else { 40 }),
+        .shadow(if ui.visuals().dark_mode {
+            egui::epaint::Shadow {
+                offset: [0, 10],
+                blur: 28,
+                spread: 0,
+                color: Color32::from_black_alpha(115),
+            }
+        } else {
+            egui::epaint::Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(30, 30, 30, 26),
+            }
         })
 }
 

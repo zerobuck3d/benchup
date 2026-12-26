@@ -225,6 +225,8 @@ pub(crate) struct ControlPalette {
     pub hover: Color32,
     /// Fill of a selected row or tool.
     pub selected: Color32,
+    /// Icon and label of the selected tool.
+    pub selected_tool: Color32,
     /// Border of a focused, pressed or open control.
     pub focus: Color32,
     /// Soft ring around `focus`.
@@ -273,6 +275,11 @@ impl ControlPalette {
             subtle,
             hover,
             selected,
+            selected_tool: if appearance.theme == ColorTheme::Workshop {
+                colors.accent
+            } else {
+                colors.ink
+            },
             focus: colors.ink,
             focus_ring: colors.ink.gamma_multiply(if dark { 0.22 } else { 0.14 }),
             primary_hover: if dark {

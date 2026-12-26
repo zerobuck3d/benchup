@@ -283,6 +283,23 @@ pub(crate) fn workshop_selected(dark: bool) -> Color32 {
     }
 }
 
+/// Fill, text and keycaps of the tool hint. It lets the model show through a little.
+pub(crate) fn workshop_hint(dark: bool) -> [Color32; 3] {
+    if dark {
+        [
+            Color32::from_rgba_unmultiplied(58, 55, 47, 242),
+            Color32::from_rgb(236, 231, 220),
+            Color32::from_white_alpha(31),
+        ]
+    } else {
+        [
+            Color32::from_rgba_unmultiplied(29, 33, 38, 219),
+            Color32::from_rgb(233, 234, 236),
+            Color32::from_white_alpha(36),
+        ]
+    }
+}
+
 /// Border, subtle fill and hover fill of buttons and fields.
 pub(crate) fn workshop_controls(dark: bool) -> [Color32; 3] {
     if dark {

@@ -8,6 +8,8 @@ use kurbo::{BezPath, PathEl};
 
 const GRID: f32 = 24.;
 const STROKE: f32 = 1.6;
+/// The Advanced group of the toolbar.
+pub(crate) const LAYERS: &str = "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5";
 
 /// SVG path of a tool, or `None` when it keeps a drawing of its own.
 pub(crate) fn tool(tool: Tool) -> Option<&'static str> {
@@ -51,9 +53,7 @@ pub(crate) fn tool(tool: Tool) -> Option<&'static str> {
         Tool::Dimensions => "M4 5v14M20 5v14M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3",
         Tool::Text => "M10 4h11M15.5 4v12M13 16h5M3 20l7-7M3 15v5h5",
         Tool::Erase => "M8 20h12M5 15l9-9 5 5-9 9H8zM9.5 10.5l5 5",
-        Tool::Orbit => {
-            "M3 12a9 4 0 1 0 18 0a9 4 0 1 0 -18 0zM8 12a4 9 0 1 0 8 0a4 9 0 1 0 -8 0zM11.5 12a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0z"
-        }
+        Tool::Orbit => "M3 12a9 4 0 1 0 18 0a9 4 0 1 0 -18 0zM9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0z",
         Tool::GrainDirection => {
             "M4 7c4-2 6 2 10 0s4-1 6 0M4 12c4-2 6 2 10 0s4-1 6 0M4 17c4-2 6 2 10 0s4-1 6 0"
         }
@@ -273,7 +273,7 @@ mod tests {
         let lines = crate::icons::LINE_ICONS.into_iter().filter_map(line);
         let bounds = Rect::from_min_size(Pos2::ZERO, egui::Vec2::splat(GRID)).shrink(0.5);
         let mut count = 0;
-        for path in tools.chain(lines) {
+        for path in tools.chain(lines).chain([LAYERS]) {
             let outlines = outlines(path);
             assert!(!outlines.is_empty(), "{path}");
             for (points, _) in outlines {
