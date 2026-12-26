@@ -1416,6 +1416,7 @@
   "joinery.checks": "Checks",
   "joinery.see_inside": "See inside",
   "joinery.solid": "Solid",
+  "joinery.recalculating": "Recalculating…",
   "joinery.select_connected_parts": "Select two connected parts in the viewport or choose them from the fields below.",
   "joinery.choose_board": "Choose a board",
   "joinery.named_board": "{name} (#{id})",

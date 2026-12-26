@@ -1416,6 +1416,7 @@
   "joinery.checks": "检查",
   "joinery.see_inside": "查看内部",
   "joinery.solid": "实体",
+  "joinery.recalculating": "正在重新计算…",
   "joinery.select_connected_parts": "在视口中选择两个相连的零件，或在下方的字段中选择它们。",
   "joinery.choose_board": "选择板件",
   "joinery.named_board": "{name} (#{id})",

@@ -1416,6 +1416,7 @@
   "joinery.checks": "Kiểm tra",
   "joinery.see_inside": "Xem bên trong",
   "joinery.solid": "Khối đặc",
+  "joinery.recalculating": "Đang tính lại…",
   "joinery.select_connected_parts": "Chọn hai bộ phận được nối với nhau trong khung nhìn hoặc chọn chúng trong các trường bên dưới.",
   "joinery.choose_board": "Chọn tấm gỗ",
   "joinery.named_board": "{name} (#{id})",

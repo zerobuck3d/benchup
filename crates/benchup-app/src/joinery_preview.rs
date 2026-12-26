@@ -274,6 +274,7 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::ContextExt;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -296,8 +297,31 @@ mod tests {
                 .pocket_count = count;
             app.refresh_saved_preview(&ctx, id);
         };
+        let status_visible = |app: &mut BenchUpApp| {
+            let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(840., 720.));
+            let output = ctx.run_test_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.stage_view_controls(
+                        ui,
+                        rect,
+                        Rect::from_min_size(rect.min, Vec2::splat(40.)),
+                    );
+                },
+            );
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(t)
+                if t.galley.job.text == tr!("joinery.recalculating")
+                    && rect.contains_rect(t.galley.rect.translate(t.pos.to_vec2())))
+            })
+        };
         set_count(&mut app, 3);
         assert!(app.joinery_dialog.pending.is_some());
+        status_visible(&mut app); // Size the floating controls.
+        assert!(status_visible(&mut app));
         assert!(!app.apply_joint_preview(&ctx));
         for count in [4, 6, 7, 4] {
             set_count(&mut app, count);
@@ -311,6 +335,7 @@ mod tests {
             }
         };
         finish(&mut app);
+        assert!(!status_visible(&mut app));
         let preview = app.active_joint_preview().unwrap();
         assert_eq!(preview.settings.pocket_count, 4);
         let prepared = preview.prepared.as_ref().unwrap();
@@ -323,6 +348,7 @@ mod tests {
         set_count(&mut app, 5);
         assert!(!app.apply_joint_preview(&ctx));
         app.revert_joint_draft(&ctx);
+        assert!(!status_visible(&mut app));
         assert!(app.joinery_dialog.pending.is_none());
         assert!(app.joinery_dialog.preview.is_none());
         set_count(&mut app, 4);

@@ -1416,6 +1416,7 @@
   "joinery.checks": "Verifiche",
   "joinery.see_inside": "Mostra interno",
   "joinery.solid": "Solido",
+  "joinery.recalculating": "Ricalcolo in corso…",
   "joinery.select_connected_parts": "Seleziona due parti collegate nella vista 3D oppure sceglile nei campi qui sotto.",
   "joinery.choose_board": "Scegli una tavola",
   "joinery.named_board": "{name} (#{id})",
