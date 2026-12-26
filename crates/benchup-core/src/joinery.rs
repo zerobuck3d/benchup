@@ -947,6 +947,29 @@ pub struct GeometryEvaluation {
     pub errors: Vec<(u64, String)>,
 }
 
+impl GeometryEvaluation {
+    /// Reuse the assembly when pulling loose geometry (None) or a freestanding
+    /// root group. Edits inside components and on joined boards need normal evaluation.
+    pub fn update_pull_preview(&mut self, before: &Model, after: &Model, group: Option<u64>) -> bool {
+        if before.edit_context.is_some() || after.edit_context.is_some()
+            || !before.routes.is_empty() || !self.errors.is_empty()
+            || machining_base(before.next_id) != machining_base(after.next_id)
+            || self.model.next_id < machining_base(after.next_id)
+        {
+            return false;
+        }
+        if let Some(id) = group
+            && (before.parent(id).is_some() || after.parent(id).is_some()
+                || before.objects.get(&id).is_none_or(|o| o.kind != crate::ObjectKind::Group)
+                || before.connections.values().any(|c| c.members.contains(&id)))
+        {
+            return false;
+        }
+        crate::history::ModelChange::between(before, after)
+            .apply_pull_geometry(before, after, &mut self.model, group)
+    }
+}
+
 /// Reuse each cut while its stock, incoming machined boards and allocation
 /// preconditions remain unchanged. Checked deltas preserve unrelated edits and
 /// naturally invalidate downstream cuts that share a changed board.
@@ -1437,6 +1460,8 @@ mod tests {
         let ids = source.paste_entities(&rectangle, DVec3::ZERO);
         let group = source.make_object(&ids, false, "Rectangle").unwrap();
         let face = *source.objects[&group].entities.iter().find(|id| source.faces.contains_key(id)).unwrap();
+        let mut displayed = cache.evaluate(&source);
+        let mut previous = source.clone();
         for distance in [0., 0.1, 0.2, 0.] {
             let mut preview = source.clone();
             if distance != 0. {
@@ -1446,17 +1471,55 @@ mod tests {
             }
             let result = cache.evaluate(&preview);
             assert_eq!(cache.evaluations, 1);
+            assert!(displayed.update_pull_preview(&previous, &preview, Some(group)));
+            assert_eq!(displayed.model, result.model);
             assert_eq!(result.model, preview.evaluate_joinery().model);
+            previous = preview;
             result.model.validate().unwrap();
         }
+
+        let mut moved = source.clone();
+        moved.move_selection(&BTreeSet::from([members[0]]), DVec3::Z).unwrap();
+        assert!(!displayed.update_pull_preview(&source, &moved, Some(members[0])));
+        assert!(!displayed.update_pull_preview(&source, &moved, Some(group)));
+        assert_eq!(displayed.model, cache.evaluate(&source).model);
 
         // Occupying the first derived ID must force a new disjoint range.
         source.next_id = machining_base(source.next_id);
         source.add_edge(DVec3::Z, DVec3::Z + DVec3::Y).unwrap();
+        assert!(!displayed.update_pull_preview(&previous, &source, Some(group)));
         let result = cache.evaluate(&source);
         assert_eq!(cache.evaluations, 2);
         assert_eq!(result.model, source.evaluate_joinery().model);
         result.model.validate().unwrap();
+    }
+
+    #[test]
+    fn loose_pull_matches_full_evaluation_and_rejects_changes_to_joined_stock() {
+        let (mut source, members) = pair();
+        joint(&mut source, members);
+        let a = DVec3::X;
+        let b = a + DVec3::X;
+        source.draw_polyline(&[a, b, b + DVec3::Y, a + DVec3::Y, a], true).unwrap();
+        let face = *source.faces.keys().find(|&&id| source.parent(id).is_none()).unwrap();
+        let mut cache = EvaluationCache::default();
+        let mut displayed = cache.evaluate(&source);
+        assert!(displayed.errors.is_empty());
+        let mut previous = source.clone();
+        for distance in [0.1, 0.2, -0.1, 0.] {
+            let mut preview = source.clone();
+            if distance != 0. {
+                preview.push_pull(face, distance).unwrap();
+            }
+            assert!(displayed.update_pull_preview(&previous, &preview, None));
+            assert_eq!(displayed.model, cache.evaluate(&preview).model);
+            previous = preview;
+        }
+        let mut changed = source.clone();
+        let vertex = *source.selection_vertices(&BTreeSet::from([members[0]])).first().unwrap();
+        changed.vertices.get_mut(&vertex).unwrap().position.z += 0.01;
+        assert!(!displayed.update_pull_preview(&source, &changed, None));
+        assert_eq!(displayed.model, cache.evaluate(&source).model);
     }
 
     #[test]

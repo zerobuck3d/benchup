@@ -6037,12 +6037,12 @@ impl BenchUpApp {
         )
     }
     fn modeling_face_hover(&mut self, pos: Pos2) -> Option<u64> {
-        let model = self
-            .modeling
-            .as_ref()?
-            .preview
-            .as_ref()
-            .unwrap_or(&self.doc.model);
+        let edit = self.modeling.as_ref()?;
+        let source = edit.preview.as_ref().unwrap_or(&self.doc.model);
+        let model = edit.face
+            .filter(|_| self.tool == Tool::PushPull && !source.connections.is_empty())
+            .and_then(|face| self.joinery_geometry.pull_preview(source, edit.base.parent(face)))
+            .unwrap_or(source);
         // Hit the same geometry that is drawn, after updating this pointer's
         // preview. Reuse the render caches so caps, walls and holes all occlude
         // correctly without a second scene triangulation or CPU projection.
