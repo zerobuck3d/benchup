@@ -701,7 +701,7 @@ mod tests {
         let mut settings = JointSettings {
             kind: JointKind::Screw, depth_axis: 0, width_axis: 1, pocket_count: 3, ..Default::default()
         };
-        let label = joint_dimensions(stock, &settings, units);
+        let label = joint_dimensions(stock, &settings, units, false);
         for (name, value) in [
             (tr!("joinery.diameter"), 0.004),
             (tr!("joinery.screw_length"), 0.05),
@@ -715,7 +715,7 @@ mod tests {
         assert!(label.contains(&format!("{} 3", tr!("joinery.screw_count"))), "{label}");
         // One screw sits in the middle, so there is no spacing to give.
         settings.pocket_count = 1;
-        let label = joint_dimensions(stock, &settings, units);
+        let label = joint_dimensions(stock, &settings, units, false);
         assert!(!label.contains(tr!("joinery.screw_spacing")), "{label}");
         assert!(!label.contains(tr!("joinery.screw_end_distance")), "{label}");
     }
