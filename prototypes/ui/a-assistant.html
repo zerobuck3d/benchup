@@ -414,16 +414,26 @@
       ${Object.entries(MATERIALS).map(([k, [name, color]]) => `<div class="mat"><span class="big" style="background-color:${color}"></span>
         <div>${name}<small>${k === "hardboard" ? "Sheet 6 mm" : k === "oak" ? "Hardwood 18 mm" : "Sheet 18 mm"}</small></div><small>${((n) => `${n} part${n === 1 ? "" : "s"}`)(BEFORE.filter((q) => q.material === k).length)}</small></div>`).join("")}</div></div>`;
 
+  function panelHtml() {
+    switch (step) {
+      case "choose":
+      case "claude-consent": return PANELS.choose();
+      case "web": return PANELS.web();
+      case "gpt-browser":
+      case "claude-browser": return PANELS.wait();
+      case "claude-download": return PANELS.download();
+      case "gpt-ready":
+      case "claude-ready": return PANELS.ready();
+      case "account": return PANELS.ready() + menu();
+      case "working": return PANELS.working();
+      case "done": return PANELS.done();
+      case "limit": return PANELS.limit();
+      default: return inspector();
+    }
+  }
+
   function renderRight() {
-    const host = document.getElementById("right");
-    const panel = {
-      entry: inspector, choose: PANELS.choose, web: PANELS.web,
-      "gpt-browser": PANELS.wait, "claude-browser": PANELS.wait,
-      "claude-consent": PANELS.choose, "claude-download": PANELS.download,
-      "gpt-ready": PANELS.ready, "claude-ready": PANELS.ready, account: PANELS.ready,
-      working: PANELS.working, done: PANELS.done, limit: PANELS.limit,
-    }[step];
-    host.innerHTML = panel() + (step === "account" ? menu() : "");
+    document.getElementById("right").innerHTML = panelHtml();
   }
 
   const browser = () => {
@@ -487,7 +497,8 @@
     renderGuide();
   }
 
-  function go(id) {
+  function go(requestedId) {
+    const id = STEPS.find((s) => s.id === requestedId)?.id ?? "entry";
     timers.forEach(clearTimeout);
     timers = [];
     if (id.startsWith("gpt")) provider = "chatgpt";
@@ -524,8 +535,7 @@
 
   hydrateIcons();
   renderTools();
-  const first = location.hash.slice(1);
-  go(STEPS.some((s) => s.id === first) ? first : "entry");
+  go(location.hash.slice(1));
 </script>
 </body>
 </html>
