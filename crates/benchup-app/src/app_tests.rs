@@ -2103,12 +2103,19 @@ fn shape_tools_create_faces_and_undo_as_one_operation() {
         h.click(end);
         assert_eq!(h.app.doc.model.edges.len(), edges, "{tool:?}");
         assert_eq!(h.app.doc.model.faces.len(), 1, "{tool:?}");
-        assert!(h.app.doc.model.objects.is_empty(), "{tool:?}");
+        assert_eq!(h.app.doc.model.objects.len(), 1);
+        let (&id, group) = h.app.doc.model.objects.first_key_value().unwrap();
+        assert_eq!(group.kind, ObjectKind::Group);
+        assert_eq!(group.name, tool.label());
+        assert_eq!(group.entities.len(), edges + 1);
+        assert_eq!(h.app.selected, BTreeSet::from([id]));
         assert!(h.app.object_rename.is_none(), "{tool:?}");
         h.app.doc.model.validate().unwrap();
         h.app.undo(&h.ctx, false);
         assert!(h.app.doc.model.edges.is_empty());
+        assert!(h.app.doc.model.objects.is_empty());
         h.app.undo(&h.ctx, true);
+        assert_eq!(h.app.doc.model.objects[&id].name, tool.label());
         assert_eq!(h.app.doc.model.edges.len(), edges);
         assert_eq!(h.app.doc.model.faces.len(), 1);
     }
