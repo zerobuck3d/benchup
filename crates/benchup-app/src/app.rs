@@ -89,7 +89,7 @@ mod drawing_groups;
 #[path = "drawing_inference.rs"]
 mod drawing_inference;
 #[path = "drawings.rs"]
-mod drawings;
+pub(crate) mod drawings;
 #[path = "entity_gizmo.rs"]
 mod entity_gizmo;
 #[path = "estimate_stage.rs"]
@@ -1207,7 +1207,21 @@ impl BenchUpApp {
         }
         self.persist_edit();
     }
+    fn history_action_label(&self, redo: bool) -> Option<String> {
+        if self.main_section == MainSection::Drawings {
+            return self.drawing_history_label(redo);
+        }
+        if redo {
+            self.doc.history.redo_label().map(str::to_owned)
+        } else {
+            self.doc.history.undo_label().map(str::to_owned)
+        }
+    }
     fn undo(&mut self, ctx: &egui::Context, redo: bool) {
+        if self.main_section == MainSection::Drawings {
+            self.undo_drawing(ctx, redo);
+            return;
+        }
         let current = self.doc.history.position();
         let target = if redo {
             current + 1
@@ -1440,6 +1454,7 @@ impl BenchUpApp {
         };
         doc.display.units = self.general_settings.default_units;
         doc.display.face_style = benchup_core::FaceStyle::Materials;
+        self.drawings.preferences.initialize_sheets(&mut doc.drawings.sheets);
         self.replace_project(doc, None, ctx);
         self.inspector = true;
         for section in [InspectorSection::EntityInfo, InspectorSection::Joints] {
@@ -3153,7 +3168,7 @@ impl BenchUpApp {
             }
         }
         if !self.project.start_open
-            && self.main_section == MainSection::Plan
+            && matches!(self.main_section, MainSection::Plan | MainSection::Drawings)
             && !ctx.egui_wants_keyboard_input()
         {
             for (modifiers, key, redo) in [
@@ -3957,13 +3972,13 @@ impl BenchUpApp {
                 (
                     false,
                     tr!("common.undo"),
-                    self.doc.history.undo_label().map(str::to_owned),
+                    self.history_action_label(false),
                     egui::Modifiers::COMMAND,
                 ),
                 (
                     true,
                     tr!("common.redo"),
-                    self.doc.history.redo_label().map(str::to_owned),
+                    self.history_action_label(true),
                     egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
                 ),
             ] {
@@ -4019,11 +4034,11 @@ impl BenchUpApp {
     }
 
     fn project_heading(&mut self, ui: &mut egui::Ui, colors: Palette, foreground: Color32) {
-        const BASE_MAX_WIDTH: f32 = 174.;
+        let max_width = if self.main_section == MainSection::Drawings { 240. } else { 174. };
         const MENU_BUTTON_SIZE: Vec2 = egui::vec2(56., 38.);
         const LINE_SPACING: f32 = 1.;
 
-        let text_width = ((ui.available_width() * 0.225).min(BASE_MAX_WIDTH)
+        let text_width = ((ui.available_width() * 0.225).min(max_width)
             - MENU_BUTTON_SIZE.x
             - ui.spacing().item_spacing.x)
             .max(0.)
@@ -4075,6 +4090,11 @@ impl BenchUpApp {
                 }
             })
         };
+        let heading = if self.main_section == MainSection::Drawings {
+            self.drawings.header_title().unwrap_or(&self.doc.name)
+        } else {
+            &self.doc.name
+        };
         let title_font = semibold(text_size::SUBTITLE);
         let status_font = FontId::proportional(text_size::SECONDARY);
         let text_height = ui.fonts_mut(|fonts| {
@@ -4088,7 +4108,7 @@ impl BenchUpApp {
                 ui.spacing_mut().item_spacing.y = LINE_SPACING;
                 ui.add(
                     crate::natural_text::Label::new(
-                        RichText::new(&self.doc.name)
+                        RichText::new(heading)
                             .font(title_font)
                             .color(foreground),
                     )
@@ -4567,13 +4587,13 @@ impl BenchUpApp {
                                         false,
                                         "undo",
                                         tr!("common.undo"),
-                                        self.doc.history.undo_label().map(str::to_owned),
+                                        self.history_action_label(false),
                                     ),
                                     (
                                         true,
                                         "redo",
                                         tr!("common.redo"),
-                                        self.doc.history.redo_label().map(str::to_owned),
+                                        self.history_action_label(true),
                                     ),
                                 ] {
                                     let enabled = label.is_some();

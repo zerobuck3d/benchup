@@ -1301,10 +1301,13 @@ fn section_panel<S: DockSection, H: SectionContents<S> + ?Sized>(
         InspectorHeaderAction::AddBeforeChevron => {
             Some(inspector_header_action_rect(header.rect, MATERIAL_ADD_WIDTH))
         }
-        InspectorHeaderAction::AtRight => Some(Rect::from_center_size(
-            egui::pos2(pos.x + width - parts_header_width(ui) / 2., header.rect.center().y),
-            egui::vec2(parts_header_width(ui), HEADER_ACTION_SIZE),
-        )),
+        InspectorHeaderAction::AtRight | InspectorHeaderAction::AddAtRight => {
+            let action_width = style.action.trailing_width(ui);
+            Some(Rect::from_center_size(
+                egui::pos2(pos.x + width - action_width / 2., header.rect.center().y),
+                egui::vec2(action_width, HEADER_ACTION_SIZE),
+            ))
+        }
     };
     if let Some(rect) = action_rect {
         // Use the header's layer so the button follows sticky and floating headers.

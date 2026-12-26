@@ -831,12 +831,12 @@ pub fn menu_icon(p: &egui::Painter, c: Pos2, kind: &str) {
                 colors.outline
             }
         }
-        "cut" | "delete" | "close" => colors.red,
-        "save" | "paste" | "import" | "unlock" | "clean_aligned" => {
+        "cut" | "delete" | "close" | "part_indicator" => colors.red,
+        "save" | "paste" | "import" | "unlock" | "clean_aligned" | "assembly_sequence" => {
             crate::theme::Palette::for_painter(p).green
         }
-        "open" | "group" | "lock" | "dimension" | "connections/wood_joinery" => colors.gold,
-        "component" | "share" | "sections" => colors.pink_edge,
+        "open" | "group" | "lock" | "dimension" | "connections/wood_joinery" | "sheet_note" => colors.gold,
+        "component" | "share" | "sections" | "sheet_layout" => colors.pink_edge,
         "rename" | "text" | "connections/fasteners" => colors.outline,
         _ => colors.blue,
     };
@@ -862,6 +862,48 @@ fn paint_line_icon(p: &egui::Painter, c: Pos2, kind: &str, color: Color32) {
     let s = Stroke::new(1.5, color);
     let at = |x: f32, y: f32| c + egui::vec2(x, y);
     match kind {
+        "sheet_layout" | "title_block" => {
+            p.rect_stroke(Rect::from_min_max(at(-9., -7.), at(9., 7.)), 2, s, egui::StrokeKind::Inside);
+            if kind == "sheet_layout" {
+                p.line_segment([at(-2., -6.), at(-2., 6.)], s);
+                p.line_segment([at(-2., 0.), at(8., 0.)], s);
+            } else {
+                // The stamp sits in the bottom right of the printed sheet.
+                p.add(egui::Shape::line(vec![at(-3., 6.), at(-3., 1.), at(8., 1.)], s));
+                p.line_segment([at(3., 1.), at(3., 6.)], s);
+            }
+        }
+        "parts_schedule" => {
+            p.rect_stroke(Rect::from_min_max(at(-7., -7.), at(7., 9.)), 2, s, egui::StrokeKind::Inside);
+            p.rect_filled(Rect::from_min_max(at(-3.5, -9.), at(3.5, -5.)), 1, color);
+            for y in [-2., 2., 6.] {
+                p.circle_filled(at(-3.5, y), 1., color);
+                p.line_segment([at(-1., y), at(4., y)], s);
+            }
+        }
+        "assembly_sequence" => {
+            for y in [-6., 0., 6.] {
+                p.circle_stroke(at(-6., y), 2., s);
+                p.line_segment([at(-1., y), at(8., y)], s);
+            }
+            for y in [-4., 2.] {
+                p.line_segment([at(-6., y), at(-6., y + 2.)], s);
+            }
+        }
+        "sheet_note" => {
+            p.add(egui::Shape::closed_line(
+                vec![at(-7., -8.), at(7., -8.), at(7., 2.), at(1., 8.), at(-7., 8.)], s,
+            ));
+            p.add(egui::Shape::line(vec![at(7., 2.), at(1., 2.), at(1., 8.)], s));
+            for (y, end) in [(-4., 4.), (0., 0.)] {
+                p.line_segment([at(-4., y), at(end, y)], s);
+            }
+        }
+        "part_indicator" => {
+            p.line_segment([at(-8., 8.), at(-1., 1.)], s);
+            p.circle_stroke(at(3., -3.), 6., s);
+            p.add(egui::Shape::line(vec![at(1., -4.), at(3., -6.), at(3., 0.)], s));
+        }
         "cut_list" => {
             p.rect_stroke(Rect::from_min_max(at(-7., -5.5), at(7., 5.5)), 1, s, egui::StrokeKind::Inside);
             p.line_segment([at(-6.5, -2.5), at(6.5, -2.5)], Stroke::new(1., color));

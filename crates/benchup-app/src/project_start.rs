@@ -479,6 +479,7 @@ impl BenchUpApp {
         doc.name = name.into();
         doc.display = self.doc.display.clone();
         doc.display.units = self.general_settings.default_units;
+        self.drawings.preferences.initialize_sheets(&mut doc.drawings.sheets);
         self.replace_project(doc, None, ctx);
         self.project.modified = true;
     }

@@ -53,6 +53,8 @@ pub(super) struct InspectorPreferences {
     left_docking: Option<docking::DockLayout<InspectorSection>>,
     drawings: drawings::Preferences,
     drawings_sidebar: SidebarDocking<drawings::Section>,
+    #[serde(default)]
+    drawings_sidebar_version: u8,
     /// The Cut list stage's own sidebar layout, separate from Design's.
     plan_sidebar: SidebarDocking<plan_stage::Section>,
     plan_options: plan_stage::Preferences,
@@ -166,6 +168,7 @@ impl Default for InspectorPreferences {
             left_docking: None,
             drawings: Default::default(),
             drawings_sidebar: Default::default(),
+            drawings_sidebar_version: 1,
             plan_sidebar: Default::default(),
             plan_options: Default::default(),
             cut_list_sidebar: Default::default(),
@@ -262,6 +265,30 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn drawings_tolerance_order_migrates_once_and_respects_manual_reordering() {
+        use drawings::Section::{Annotations, Set, TitleBlock, Tolerances, Views};
+        let mut storage = Storage::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let mut old = InspectorPreferences::default();
+        let mut layout = SidebarLayout::restore_stage(&old.drawings_sidebar);
+        let Some(docking::DockLayout::Stack { sections, .. }) = &mut layout.dock else { panic!() };
+        assert_eq!(sections.as_slice(), [Views, Set, TitleBlock, Tolerances, Annotations]);
+        sections.swap(3, 4);
+        old.drawings_sidebar = layout.saved();
+        eframe::set_value(&mut storage, PREFERENCE_KEY, &old);
+        let raw = storage.values.get_mut(PREFERENCE_KEY).unwrap();
+        *raw = raw.replace("drawings_sidebar_version:1,", "");
+        assert!(!raw.contains("drawings_sidebar_version"));
+        let ctx = egui::Context::default();
+        app.restore_inspector_preferences(&ctx, Some(&storage));
+        assert_eq!(app.drawings_sidebar.areas(InspectorSide::Right)[0], [Views, Set, TitleBlock, Tolerances, Annotations]);
+        app.drawings_sidebar = layout;
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        app.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(app.drawings_sidebar.areas(InspectorSide::Right)[0], [Views, Set, TitleBlock, Annotations, Tolerances]);
+    }
+
+    #[test]
     fn drawings_preferences_persist_without_model_edit() {
         let ctx = egui::Context::default();
         let mut storage = Storage::default();
@@ -269,10 +296,16 @@ mod guide_preference_tests {
         crate::test_ui::add_part(&mut app.doc.model);
         let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.drawings, drawings::Preferences::default());
+        let defaults = serde_json::to_value(&legacy.drawings).unwrap();
+        assert_eq!(defaults["drawing_tool"], "select");
+        assert_eq!(defaults["grid_snap"], true);
+        assert_eq!(defaults["export_scope"], "all");
+        let missing: InspectorPreferences = serde_json::from_str(r#"{"drawings":{"grid_mm":6}}"#).unwrap();
+        assert_eq!(serde_json::to_value(&missing.drawings).unwrap()["grid_snap"], true);
         let legacy_display: InspectorPreferences = serde_json::from_str(r#"{"display":{}}"#).unwrap();
         assert!(legacy_display.display.unwrap().drawing_part_indicators);
         app.main_section = MainSection::Drawings;
-        let prefs = serde_json::from_str(r#"{"paper":"Letter","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"pan":{"x":0.125,"y":-0.25},"units":"inches","fraction":"fractional","object_machining":{"joinery":false,"shaping":true}}"#).unwrap();
+        let prefs = serde_json::from_str(r#"{"paper":"Letter","export_scope":"current","sheet_filter":"elevation","filter":"rail","landscape":false,"zoom":200,"pan":{"x":0.125,"y":-0.25},"units":"inches","fraction":"fractional","fractional_precision":32,"length_precision":2,"angle_precision":1,"drawing_tool":"baseline","edit_view":8,"grid_visible":false,"grid_mm":7.0,"grid_snap":false,"object_machining":{"joinery":false,"shaping":true}}"#).unwrap();
         app.drawings.preferences = prefs;
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         storage.flushed = false;
@@ -287,6 +320,27 @@ mod guide_preference_tests {
         assert_eq!(restored.drawings.preferences, app.drawings.preferences);
         let saved = serde_json::to_value(&restored.drawings.preferences).unwrap();
         assert!(saved.get("object_machining").is_none());
+        assert_eq!(saved["fractional_precision"], 32);
+        assert_eq!(saved["length_precision"], 2);
+        assert_eq!(saved["angle_precision"], 1);
+        assert_eq!(saved["drawing_tool"], "baseline");
+        assert_eq!(saved["export_scope"], "current");
+        assert!(saved.get("last_annotation").is_none());
+        app.drawings.preferences = serde_json::from_str(r#"{"drawing_tool":"part_indicator"}"#).unwrap();
+        storage.flushed = false;
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed && !app.project.modified);
+        restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+        assert_eq!(serde_json::to_value(&restored.drawings.preferences).unwrap()["drawing_tool"], "part_indicator");
+        let mut old: drawings::Preferences = serde_json::from_str(
+            r#"{"drawing_tool":"pan","last_annotation":"radius"}"#,
+        ).unwrap();
+        old.restore_method();
+        assert_eq!(serde_json::to_value(old).unwrap()["drawing_tool"], "radius");
+        assert_eq!(saved["edit_view"], 8);
+        assert!(saved.get("grid_visible").is_none());
+        assert_eq!(saved["grid_mm"], 7.);
+        assert_eq!(saved["grid_snap"], false);
         assert!(!restored.doc.display.drawing_part_indicators);
         restored.replace_project(Document::default(), None, &ctx);
         assert!(!restored.doc.display.drawing_part_indicators);
@@ -1523,7 +1577,18 @@ impl BenchUpApp {
         );
         self.inspector_order = self.inspector_layout.order();
         self.drawings.preferences = preferences.drawings.clone();
+        self.drawings.preferences.restore_method();
         self.drawings_sidebar = SidebarLayout::restore_stage(&preferences.drawings_sidebar);
+        // Migrate only the previous default stack. A later manual reorder,
+        // including a return to the old order, must survive the next reload.
+        if preferences.drawings_sidebar_version == 0 {
+            use drawings::Section::{Annotations, Set, TitleBlock, Tolerances, Views};
+            if let Some(docking::DockLayout::Stack { sections, .. }) = &mut self.drawings_sidebar.dock
+                && sections.as_slice() == [Views, Set, TitleBlock, Annotations, Tolerances]
+            {
+                sections.swap(3, 4);
+            }
+        }
         self.plan_sidebar = SidebarLayout::restore_stage(&preferences.plan_sidebar);
         self.plan_options = preferences.plan_options.clone();
         self.cut_list_sidebar = SidebarLayout::restore_stage(&preferences.cut_list_sidebar);
@@ -1803,6 +1868,7 @@ impl BenchUpApp {
             left_docking: layout.left_dock.clone(),
             drawings: self.drawings.preferences.clone(),
             drawings_sidebar: self.drawings_sidebar.saved(),
+            drawings_sidebar_version: 1,
             plan_sidebar: self.plan_sidebar.saved(),
             plan_options: self.plan_options.clone(),
             cut_list_sidebar: self.cut_list_sidebar.saved(),
@@ -6676,6 +6742,36 @@ const FLUSH_BODY_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 
 const HEADER_CHEVRON_WIDTH: f32 = 36.;
 const HEADER_ACTION_SIZE: f32 = 32.;
+
+pub(super) fn header_add_button(
+    ui: &egui::Ui,
+    rect: Rect,
+    id_salt: &'static str,
+    label: &'static str,
+    active: bool,
+) -> egui::Response {
+    let button = ui.interact(rect, ui.make_persistent_id(id_salt), Sense::click_and_drag())
+        .accessible_name(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label);
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, button.enabled(), label));
+    let colors = Palette::for_ui(ui);
+    let highlighted = button.hovered()
+        || button.has_focus()
+        || active
+        || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&button));
+    if highlighted {
+        ui.painter().rect_filled(rect, 8, colors.hovered);
+    }
+    let stroke = Stroke::new(1.3, if highlighted { colors.ink } else { colors.muted });
+    let center = rect.center();
+    // The prototype uses a 16-point icon with a 14/24-em cross.
+    for axis in [egui::vec2(4.67, 0.), egui::vec2(0., 4.67)] {
+        ui.painter().line_segment([center - axis, center + axis], stroke);
+    }
+    button
+}
+
 pub(super) fn parts_header_width(ui: &egui::Ui) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = PartsGrouping::ALL
@@ -6747,6 +6843,17 @@ pub(super) enum InspectorHeaderAction {
     BeforeChevron,
     AddBeforeChevron,
     AtRight,
+    AddAtRight,
+}
+
+impl InspectorHeaderAction {
+    fn trailing_width(self, ui: &egui::Ui) -> f32 {
+        match self {
+            Self::AtRight => parts_header_width(ui),
+            Self::AddAtRight => HEADER_ACTION_SIZE,
+            _ => 0.,
+        }
+    }
 }
 
 fn inspector_header(
@@ -6774,11 +6881,7 @@ fn inspector_header(
     } else {
         Sense::hover()
     };
-    let trailing_edge = if matches!(action, InspectorHeaderAction::AtRight) {
-        (rect.right() - parts_header_width(ui)).max(rect.left())
-    } else {
-        rect.right()
-    };
+    let trailing_edge = (rect.right() - action.trailing_width(ui)).max(rect.left());
     let mut hit_rect = rect;
     hit_rect.max.x = trailing_edge;
     let mut header = ui.interact(hit_rect, id, sense);
@@ -6828,6 +6931,7 @@ fn inspector_header(
         InspectorHeaderAction::BeforeChevron => inspector_header_action_rect(rect, HEADER_ACTION_SIZE).left(),
         InspectorHeaderAction::AddBeforeChevron => inspector_header_action_rect(rect, MATERIAL_ADD_WIDTH).left(),
         _ if openness.is_some() => trailing_edge - HEADER_CHEVRON_WIDTH,
+        InspectorHeaderAction::AddAtRight => (trailing_edge - 8.).max(title_left),
         _ => trailing_edge,
     };
     let title = section_label(ui, title);

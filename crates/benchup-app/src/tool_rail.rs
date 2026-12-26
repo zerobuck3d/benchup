@@ -965,7 +965,7 @@ impl BenchUpApp {
     }
 }
 
-fn rail_frame(ui: &egui::Ui, colors: &ControlPalette) -> egui::Frame {
+pub(super) fn rail_frame(ui: &egui::Ui, colors: &ControlPalette) -> egui::Frame {
     egui::Frame::new()
         .fill(colors.surface)
         .stroke(Stroke::new(1., colors.border))
@@ -979,7 +979,7 @@ fn rail_frame(ui: &egui::Ui, colors: &ControlPalette) -> egui::Frame {
         })
 }
 
-fn paint_rail_button(
+pub(super) fn paint_rail_button(
     ui: &egui::Ui,
     rect: Rect,
     label: &str,

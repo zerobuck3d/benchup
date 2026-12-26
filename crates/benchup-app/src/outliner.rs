@@ -3106,7 +3106,7 @@ impl BenchUpApp {
     pub(super) fn parts_header_controls(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let mut toggle = Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 30.));
         if self.main_section == MainSection::Design {
-            let add = Rect::from_min_max(egui::pos2(rect.right() - 32., rect.top()), rect.max);
+            let add = Rect::from_min_max(egui::pos2(rect.right() - HEADER_ACTION_SIZE, rect.top()), rect.max);
             toggle.max.x = add.left() - 4.;
             self.parts_add_menu(ui, add);
         }
@@ -3130,22 +3130,7 @@ impl BenchUpApp {
 
     pub(super) fn parts_add_menu(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let label = tr!("outliner.place_component");
-        let button = ui.interact(rect, ui.make_persistent_id("parts_add"), Sense::click_and_drag())
-            .accessible_name(label)
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(label);
-        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, button.enabled(), label));
-        let colors = Palette::for_ui(ui);
-        let highlighted = button.hovered() || button.has_focus() || self.component_library_open;
-        if highlighted {
-            ui.painter().rect_filled(rect, 8, colors.hovered);
-        }
-        let stroke = Stroke::new(1.3, if highlighted { colors.ink } else { colors.muted });
-        let center = rect.center();
-        // The prototype uses a 16-point icon with a 14/24-em cross.
-        for axis in [egui::vec2(4.67, 0.), egui::vec2(0., 4.67)] {
-            ui.painter().line_segment([center - axis, center + axis], stroke);
-        }
+        let button = header_add_button(ui, rect, "parts_add", label, self.component_library_open);
         if !button.enabled() {
             return;
         }

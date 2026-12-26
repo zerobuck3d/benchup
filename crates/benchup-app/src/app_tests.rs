@@ -1131,6 +1131,7 @@ fn drawings_preview_bar_navigates_and_zooms_without_editing_sheets() {
     let mut h = Harness::new();
     crate::test_ui::add_part(&mut h.app.doc.model);
     h.app.main_section = MainSection::Drawings;
+    h.app.doc.name = "Desk".into();
     for title in ["Side panels", "Rack rails"] {
         h.app.doc.drawings.sheets.push(benchup_core::DrawingSheet {
             title: title.into(),
@@ -1141,6 +1142,7 @@ fn drawings_preview_bar_navigates_and_zooms_without_editing_sheets() {
     let next = accessible_control_position(&mut h, tr!("drawings.next"));
     h.click(next);
     let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, "Side panels · Desk").is_some());
     let current_sheet = tr!(
         "drawings.sheet_position",
         current = 2,
@@ -1151,6 +1153,8 @@ fn drawings_preview_bar_navigates_and_zooms_without_editing_sheets() {
     let menu = h.frame(vec![], egui::Modifiers::NONE);
     h.click(menu_text_position(&menu, "3 · Rack rails"));
     let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, "Rack rails · Desk").is_some());
+    assert_eq!(h.app.doc.name, "Desk");
     let last_sheet = tr!(
         "drawings.sheet_position",
         current = 3,
@@ -1178,16 +1182,233 @@ fn drawings_preview_bar_navigates_and_zooms_without_editing_sheets() {
     assert!(!h.app.project.modified);
 }
 
+fn drawing_submenu(h: &mut Harness, menu: &egui::FullOutput, title: &str) -> egui::FullOutput {
+    let target = menu_text_position(menu, title);
+    h.frame(vec![egui::Event::PointerMoved(target)], egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE)
+}
+
+#[test]
+fn drawings_general_tolerance_sidebar_edits_the_drawing_set_and_supports_undo() {
+    let mut h = Harness::new();
+    h.size = egui::vec2(1540., 1350.);
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    let original = h.app.doc.drawings.clone();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let length = text_position(&frame, tr!("app.length"));
+    let none = text_position(&frame, tr!("common.none"));
+    assert!((length.y - none.y).abs() < 8.);
+    h.click(none);
+    let popup = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(menu_text_position(&popup, tr!("drawings.tolerance_symmetric")));
+    assert_eq!(h.app.doc.drawings.tolerances.length, Some(benchup_core::document::DrawingTolerance::Symmetric(0.0005)));
+    assert_eq!(h.app.doc.drawings.tolerances.angle, None);
+    assert_eq!(h.app.doc.drawings.sheets, original.sheets);
+    assert!(h.app.project.modified);
+    let modified = h.app.doc.drawings.clone();
+    h.app.undo_drawing(&h.ctx, false);
+    assert_eq!(h.app.doc.drawings, original);
+    h.app.undo_drawing(&h.ctx, true);
+    assert_eq!(h.app.doc.drawings, modified);
+}
+
+#[test]
+fn drawings_annotation_tools_are_directly_available_without_sheet_edits() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    let original = h.app.doc.drawings.clone();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, tr!("drawings.navigate")).is_none());
+    assert!(find_text_position(&frame, tr!("drawings.annotate")).is_none());
+    for removed in [tr!("drawings.drag_grid"), tr!("drawings.part_indicators"), tr!("sidebar.dimensions")] {
+        assert!(find_text_position(&frame, removed).is_none());
+    }
+    let select = accessible_control_position(&mut h, tr!("tools.select"));
+    let indicator = accessible_control_position(&mut h, tr!("drawings.part_indicator"));
+    assert!(select.x < indicator.x);
+    h.click(indicator);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert_eq!(serde_json::to_value(&h.app.drawings.preferences).unwrap()["drawing_tool"], "part_indicator");
+    h.click(select);
+    assert_eq!(serde_json::to_value(&h.app.drawings.preferences).unwrap()["drawing_tool"], "select");
+    let leader = accessible_control_position(&mut h, tr!("drawings.leader"));
+    h.click(leader);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert_eq!(serde_json::to_value(&h.app.drawings.preferences).unwrap()["drawing_tool"], "leader");
+    h.key(Key::Escape);
+    assert_eq!(serde_json::to_value(&h.app.drawings.preferences).unwrap()["drawing_tool"], "select");
+    assert_eq!(original, h.app.doc.drawings);
+    assert!(!h.app.project.modified);
+}
+
+#[test]
+fn drawings_wheel_pans_and_ctrl_zooms_only_the_sheet() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    let original = h.app.doc.drawings.clone();
+    let point = egui::pos2(720., 390.);
+    h.frame(vec![egui::Event::PointerMoved(point)], egui::Modifiers::NONE);
+    let mut wheel = |modifiers: egui::Modifiers, delta: Vec2| {
+        h.frame(vec![egui::Event::PointerMoved(point), egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            source: egui::MouseWheelSource::Wheel,
+            phase: egui::TouchPhase::Move,
+            modifiers,
+            delta,
+        }], modifiers);
+        h.frame(vec![], egui::Modifiers::NONE);
+        let prefs = serde_json::to_value(&h.app.drawings.preferences).unwrap();
+        (prefs["zoom"].as_f64().unwrap(), serde_json::from_value::<Vec2>(prefs["pan"].clone()).unwrap())
+    };
+    let down = egui::vec2(0., -65.);
+    let (zoom, vertical) = wheel(egui::Modifiers::NONE, down);
+    assert_eq!(zoom, 100.);
+    assert!(vertical.x == 0. && vertical.y < 0.);
+    let (zoom, horizontal) = wheel(egui::Modifiers::SHIFT, down);
+    assert_eq!(zoom, 100.);
+    assert!(horizontal.x < 0. && horizontal.y == vertical.y);
+    let (_, back) = wheel(egui::Modifiers::SHIFT, egui::vec2(65., 0.));
+    assert!((back - vertical).length() < 0.0001);
+    let (larger, _) = wheel(egui::Modifiers::CTRL, -down);
+    assert!(larger > 100.);
+    let (zoom, restored) = wheel(egui::Modifiers::CTRL, down);
+    assert!((zoom - 100.).abs() < 0.001);
+    assert!((restored - vertical).length() < 0.0001);
+    assert_eq!(original, h.app.doc.drawings);
+    assert!(!h.app.project.modified);
+}
+
+#[test]
+fn drawings_blank_sheet_inserts_views_and_sections_from_submenus() {
+    use benchup_core::document::DrawingContent;
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    h.app.doc.drawings.sheets[0].blank = true;
+    h.app.doc.drawings.sheets[0].blocks = Some(vec![]);
+    let point = egui::pos2(720., 390.);
+    let menu = open_context_menu(&mut h, point);
+    assert!(find_text_position(&menu, tr!("drawings.table")).is_none());
+    assert!(find_text_position(&menu, tr!("sidebar.back_edges")).is_none());
+    assert_menu_icon(&menu, tr!("drawings.views"));
+    assert_menu_icon(&menu, tr!("drawings.sections"));
+    let views = drawing_submenu(&mut h, &menu, tr!("drawings.views"));
+    h.click(menu_text_position(&views, tr!("screenshots.front")));
+    let blocks = h.app.doc.drawings.sheets[0].blocks.as_ref().unwrap();
+    assert!(matches!(blocks[0].content, DrawingContent::View { orientation: 2, .. }));
+    // The sidebar reads the page rebuilt on the frame after insertion.
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&frame, tr!("sidebar.back_edges")));
+    let sheet = &h.app.doc.drawings.sheets[0];
+    assert!(!sheet.back_edges);
+    assert!(matches!(sheet.blocks.as_ref().unwrap()[0].content,
+        DrawingContent::View { back_edges: Some(true), .. }));
+    h.app.undo_drawing(&h.ctx, false);
+    assert!(matches!(h.app.doc.drawings.sheets[0].blocks.as_ref().unwrap()[0].content,
+        DrawingContent::View { back_edges: None, .. }));
+    h.app.undo_drawing(&h.ctx, true);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let menu = open_context_menu(&mut h, point);
+    assert!(find_text_position(&menu, tr!("drawings.table")).is_none());
+    let sections = drawing_submenu(&mut h, &menu, tr!("drawings.sections"));
+    for label in [
+        tr!("drawings.parts_schedule"), tr!("drawings.title_block"),
+        tr!("drawings.assembly_sequence"), tr!("drawings.note"), tr!("drawings.table"),
+    ] {
+        assert_menu_icon(&sections, label);
+    }
+    h.click(menu_text_position(&sections, tr!("drawings.note")));
+    let blocks = h.app.doc.drawings.sheets[0].blocks.as_ref().unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert!(matches!(blocks[1].content, DrawingContent::Note(_)));
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, tr!("sidebar.back_edges")).is_none());
+    h.app.undo_drawing(&h.ctx, false);
+    assert_eq!(h.app.doc.drawings.sheets[0].blocks.as_ref().unwrap().len(), 1);
+}
+
+#[test]
+fn drawings_view_scale_menu_edits_only_the_target_view() {
+    use benchup_core::document::DrawingContent;
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    h.app.doc.drawings.sheets[0].scale = Some(20);
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let label = format!("{}   ·   1:20", tr!("screenshots.front"));
+    let point = menu_text_position(&frame, &label);
+    let menu = open_context_menu(&mut h, point);
+    assert_menu_icon(&menu, tr!("tools.scale"));
+    let scales = drawing_submenu(&mut h, &menu, tr!("tools.scale"));
+    for item in [tr!("drawings.use_sheet_scale"), tr!("drawings.fit"), "1:1", "1:4", "1:8", "1:100"] {
+        menu_text_position(&scales, item);
+    }
+    assert!(h.app.doc.drawings.sheets[0].blocks.is_none());
+    h.click(menu_text_position(&scales, "1:4"));
+    let sheet = &h.app.doc.drawings.sheets[0];
+    assert_eq!(sheet.scale, Some(20));
+    let blocks = sheet.blocks.as_ref().unwrap();
+    assert!(matches!(blocks[1].content, DrawingContent::View { scale: Some(4), .. }));
+    assert!(matches!(blocks[0].content, DrawingContent::View { scale: None, .. }));
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, "1:4").is_none());
+    assert!(find_text_position(&frame, tr!("sidebar.back_edges")).is_some());
+    assert!(find_text_position(&frame, tr!("tools.scale")).is_some());
+    let menu = open_context_menu(&mut h, point);
+    let scales = drawing_submenu(&mut h, &menu, tr!("tools.scale"));
+    h.click(menu_text_position(&scales, tr!("drawings.fit")));
+    let view = |h: &Harness| h.app.doc.drawings.sheets[0].blocks.as_ref().unwrap()[1].content.clone();
+    assert!(matches!(view(&h), DrawingContent::View { scale: Some(0), .. }));
+    let menu = open_context_menu(&mut h, point);
+    let scales = drawing_submenu(&mut h, &menu, tr!("tools.scale"));
+    h.click(menu_text_position(&scales, tr!("drawings.use_sheet_scale")));
+    assert!(matches!(view(&h), DrawingContent::View { scale: None, .. }));
+    h.app.undo_drawing(&h.ctx, false);
+    assert!(matches!(view(&h), DrawingContent::View { scale: Some(0), .. }));
+    h.app.undo_drawing(&h.ctx, true);
+    assert!(matches!(view(&h), DrawingContent::View { scale: None, .. }));
+}
+
+fn change_drawing_front_view(h: &mut Harness, sheet: usize, part: bool) {
+    use benchup_core::document::DrawingContent;
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let face = if part { " · Y−" } else { "" };
+    let label = format!("{}{face}   ·   {}", tr!("screenshots.front"), tr!("drawings.not_to_scale"));
+    let target = menu_text_position(&frame, &label);
+    let menu = open_context_menu(h, target);
+    assert!(find_text_position(&menu, tr!("screenshots.back")).is_none());
+    let menu = drawing_submenu(h, &menu, tr!("drawings.views"));
+    for option in crate::screenshots::view_labels().iter().skip(1) {
+        menu_text_position(&menu, option);
+    }
+    h.click(menu_text_position(&menu, tr!("screenshots.back")));
+    let blocks = h.app.doc.drawings.sheets[sheet].blocks.as_ref().unwrap();
+    assert!(matches!(blocks[1].content, DrawingContent::View { orientation: 3, .. }));
+    assert!(matches!(blocks[0].content, DrawingContent::View { orientation: 1, .. }));
+}
+
+fn open_add_sheet_menu(h: &mut Harness) -> egui::FullOutput {
+    let add = accessible_control_position(h, tr!("drawings.add"));
+    h.click(add);
+    h.frame(vec![], egui::Modifiers::NONE)
+}
+
 #[test]
 fn drawings_add_configure_and_remove_a_part_sheet() {
     let mut h = Harness::new();
     let edge = h.app.doc.model.add_edge(DVec3::ZERO,DVec3::X).unwrap();
     h.app.doc.model.make_object(&BTreeSet::from([edge]), false, "Walnut stile").unwrap();
     h.app.main_section = MainSection::Drawings;
-    let output = h.frame(vec![],egui::Modifiers::NONE);
-    h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("drawings.add")));
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let menu = open_add_sheet_menu(&mut h);
     assert!(find_text_position(&menu, tr!("drawings.include_joinery")).is_none());
     assert!(find_text_position(&menu, tr!("drawings.include_shaping")).is_none());
     h.click(menu_text_position(&menu, "Walnut stile"));
@@ -1201,22 +1422,14 @@ fn drawings_add_configure_and_remove_a_part_sheet() {
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, tr!("drawings.include_shaping")));
     assert!(!h.app.doc.drawings.sheets[1].machining.shaping);
-    let output = h.frame(vec![],egui::Modifiers::NONE);
-    h.click(text_position(&output,tr!("screenshots.front")));
-    assert!(!h.app.doc.drawings.sheets[1].views[1]);
-    assert!(h.app.doc.drawings.sheets[0].views[1]);
-    for label in [
-        tr!("screenshots.back"),
-        tr!("screenshots.left"),
-        tr!("screenshots.bottom"),
-    ] {
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        let position = text_position(&output, label);
-        assert!(position.x > h.size.x / 2.);
-        h.click(position);
+    change_drawing_front_view(&mut h, 1, true);
+    let menu = open_context_menu(&mut h, egui::pos2(720., 390.));
+    let sections = drawing_submenu(&mut h, &menu, tr!("drawings.sections"));
+    for label in [tr!("drawings.stock"), tr!("drawings.machining")] {
+        assert_menu_icon(&sections, label);
     }
-    assert_eq!(h.app.doc.drawings.sheets[1].additional_views, [true; 3]);
-    assert_eq!(h.app.doc.drawings.sheets[0].additional_views, [false; 3]);
+    h.key(Key::Escape);
+    assert!(h.app.doc.drawings.sheets[0].blocks.is_none());
     let remove = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Walnut stile"));
     h.click(remove);
     assert_eq!(h.app.doc.drawings.sheets.len(),1);
@@ -1239,17 +1452,20 @@ fn drawings_add_menu_preserves_the_selected_cut_list_mark_in_the_sheet_title() {
         });
     }
     h.app.main_section = MainSection::Drawings;
-    h.frame(vec![], egui::Modifiers::NONE);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("drawings.add")));
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&menu, "P001 · Side panel").is_some());
-    assert!(find_text_position(&menu, "P002 · Side panel").is_some());
+    let menu = open_add_sheet_menu(&mut h);
+    // The vector bill of materials also contains both labels, independently
+    // of the Add sheet filter. Inspect the menu buttons themselves.
+    let listed = |frame: &egui::FullOutput, name: &str| {
+        frame.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .any(|(_, node)| node.label() == Some(name) && node.role() == egui::accesskit::Role::Button)
+    };
+    assert!(listed(&menu, "P001 · Side panel"));
+    assert!(listed(&menu, "P002 · Side panel"));
     h.click(menu_text_position(&menu, tr!("outliner.search_objects")));
     h.frame(vec![egui::Event::Text("p002".into())], egui::Modifiers::NONE);
     let menu = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&menu, "P001 · Side panel").is_none());
-    assert!(find_text_position(&menu, "P002 · Side panel").is_some());
+    assert!(!listed(&menu, "P001 · Side panel"));
+    assert!(listed(&menu, "P002 · Side panel"));
     h.click(menu_text_position(&menu, "P002 · Side panel"));
 
     let sheets = &h.app.doc.drawings.sheets;
@@ -1293,11 +1509,12 @@ fn drawings_add_menu_disables_existing_sheet_sources() {
         },
     ]);
     h.app.main_section = MainSection::Drawings;
-    h.ctx.enable_accesskit();
-    h.frame(vec![], egui::Modifiers::NONE);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("drawings.add")));
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let menu = open_add_sheet_menu(&mut h);
+    let blank = menu_text_position(&menu, tr!("drawings.blank"));
+    let add_all = menu_text_position(&menu, tr!("drawings.add_all"));
+    let assembly = menu_text_position(&menu, tr!("drawings.assembly"));
+    let exploded = menu_text_position(&menu, tr!("drawings.exploded"));
+    assert!(blank.y < add_all.y && add_all.y < assembly.y && assembly.y < exploded.y);
     let nodes = &menu.platform_output.accesskit_update.as_ref().unwrap().nodes;
     let rail = format!("Rail · {}", tr!("common.pieces", count = 2));
     for label in [tr!("drawings.assembly"), tr!("drawings.exploded"), rail.as_str()] {
@@ -1329,9 +1546,7 @@ fn drawings_add_menu_disables_existing_sheet_sources() {
     assert!(!sheets[2].included);
     assert_eq!(sheets[3].object, Some(long_rail));
 
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("drawings.add")));
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let menu = open_add_sheet_menu(&mut h);
     let nodes = menu.platform_output.accesskit_update.unwrap().nodes;
     assert!(nodes.iter().any(|(_, node)| {
         node.label() == Some(tr!("drawings.add_all")) && node.is_disabled()
@@ -1910,21 +2125,92 @@ fn drawings_sheet_title_inclusion_and_trash_are_independent() {
     assert!(trash.x > include.x && (trash.y - include.y).abs() < 1.);
     h.click(include);
     assert!(!h.app.doc.drawings.sheets[1].included);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("screenshots.front")));
-    assert!(!h.app.doc.drawings.sheets[0].views[1]);
+    change_drawing_front_view(&mut h, 0, false);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "Rear assembly"));
     assert!(!h.app.doc.drawings.sheets[1].included);
     assert_eq!(h.app.doc.drawings.sheets.len(), 3);
     let first = accessible_control_position(&mut h, &tr!("tag_menu.delete", tr!("drawings.assembly")));
     h.click(first);
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("screenshots.front")));
+    change_drawing_front_view(&mut h, 0, false);
     assert_eq!(h.app.doc.drawings.sheets.len(), 2);
     assert_eq!(h.app.doc.drawings.sheets[0].title, "Rear assembly");
-    assert!(!h.app.doc.drawings.sheets[0].views[1]);
-    assert!(h.app.doc.drawings.sheets[1].views[1]);
+    assert!(h.app.doc.drawings.sheets[0].blocks.is_some());
+    assert!(h.app.doc.drawings.sheets[1].blocks.is_none());
+}
+
+#[test]
+fn drawings_sheet_context_menu_edits_the_clicked_card_and_supports_undo() {
+    let mut h = Harness::new();
+    h.size.y = 1050.;
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    h.app.doc.drawings.sheets.push(benchup_core::DrawingSheet {
+        title: "Detail".into(),
+        included: false,
+        ..Default::default()
+    });
+    h.frame(vec![], egui::Modifiers::NONE);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let caption = text_position(&frame, "Detail");
+    let thumbnail = caption - Vec2::Y * 80.;
+    let menu = open_context_menu(&mut h, thumbnail);
+    let export = menu_text_position(&menu, tr!("drawings.export_sheet"));
+    let include = menu_text_position(&menu, tr!("drawings.include"));
+    assert!(export.y < include.y);
+    assert!(!h.app.project.modified);
+    h.click(include);
+    assert!(h.app.doc.drawings.sheets[1].included);
+    assert!(h.app.doc.drawings.sheets[0].included);
+    h.app.undo_drawing(&h.ctx, false);
+    assert!(!h.app.doc.drawings.sheets[1].included);
+
+    let menu = open_context_menu(&mut h, caption);
+    h.click(menu_text_position(&menu, tr!("context_menu.rename")));
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::Text("Rear detail".into())], egui::Modifiers::NONE);
+    h.key(Key::Enter);
+    assert_eq!(h.app.doc.drawings.sheets[1].title, "Rear detail");
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    let selected = tr!("drawings.sheet_position", current = 1, total = 2, title = tr!("drawings.assembly"));
+    assert!(find_text_position(&output, &selected).is_some());
+
+    let menu = open_context_menu(&mut h, thumbnail);
+    h.click(menu_text_position(&menu, tr!("context_menu.rename")));
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::Text("Discard".into())], egui::Modifiers::NONE);
+    h.key(Key::Escape);
+    assert_eq!(h.app.doc.drawings.sheets[1].title, "Rear detail");
+
+    let menu = open_context_menu(&mut h, thumbnail);
+    h.click(menu_text_position(&menu, tr!("common.delete")));
+    assert_eq!(h.app.doc.drawings.sheets.len(), 1);
+    assert_eq!(h.app.doc.drawings.sheets[0].title, "");
+    h.app.undo_drawing(&h.ctx, false);
+    assert_eq!(h.app.doc.drawings.sheets[1].title, "Rear detail");
+    assert!(!h.app.doc.drawings.sheets[1].included);
+}
+
+#[test]
+fn drawings_export_menu_waits_for_a_choice_and_can_be_dismissed() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.app.main_section = MainSection::Drawings;
+    h.app.doc.drawings.sheets[0].included = false;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.click(text_position(&output, tr!("common.export_pdf")));
+    assert!(!h.app.project.blocked());
+    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let current = menu_text_position(&menu, tr!("drawings.current_sheet"));
+    let all = menu_text_position(&menu, tr!("drawings.all_sheets"));
+    assert!(current.y < all.y);
+    h.key(Key::Escape);
+    let closed = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&closed, tr!("drawings.current_sheet")).is_none());
+    assert!(!h.app.project.blocked());
+    assert!(!h.app.project.modified);
+    assert!(!h.app.doc.drawings.sheets[0].included);
 }
 
 #[test]
@@ -1938,17 +2224,18 @@ fn drawings_remove_assembly_save_empty_set_and_add_again() {
     h.app.main_section = MainSection::Drawings;
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    let add = text_position(&output, tr!("drawings.add"));
+    let add = accessible_control_rect(&mut h, tr!("drawings.add"));
+    let title = text_position(&output, &tr!("cutting_view.sheets").to_uppercase());
     let export = text_position(&output, tr!("common.export_pdf"));
-    assert!(add.x < h.size.x / 2. && export.x > h.size.x / 2.);
-    assert!(add.y > h.size.y - 65. && export.y > h.size.y - 65.);
+    assert!(add.left() > title.x && add.right() < h.size.x / 2.);
+    assert!((add.center().y - title.y).abs() < 4.);
+    assert!(find_text_position(&output, tr!("drawings.add")).is_none());
+    assert!(export.x > h.size.x / 2. && export.y > h.size.y - 65.);
     let remove = accessible_control_position(&mut h, &tr!("tag_menu.delete", tr!("drawings.assembly")));
     h.click(remove);
     assert_eq!(h.app.doc.drawings.sheets.len(), 1);
     assert_eq!(h.app.doc.drawings.sheets[0].title, "Rear assembly");
-    let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, tr!("screenshots.front")));
-    assert!(!h.app.doc.drawings.sheets[0].views[1]);
+    change_drawing_front_view(&mut h, 0, false);
     let remove = accessible_control_position(&mut h, &tr!("tag_menu.delete", "Rear assembly"));
     h.click(remove);
     assert!(h.app.doc.drawings.sheets.is_empty());
@@ -1957,10 +2244,9 @@ fn drawings_remove_assembly_save_empty_set_and_add_again() {
     assert_eq!(serde_json::to_value(checkpoint).unwrap()["metadata"]["drawings"]["sheets"], serde_json::json!([]));
     let bytes = crate::project_files::encode(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
     h.app.doc = crate::project_files::decode(&bytes).unwrap();
-    let output = h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE);
     assert!(h.app.doc.drawings.sheets.is_empty());
-    h.click(text_position(&output, tr!("drawings.add")));
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
+    let menu = open_add_sheet_menu(&mut h);
     h.click(menu_text_position(&menu, tr!("drawings.assembly")));
     assert_eq!(h.app.doc.drawings.sheets, vec![benchup_core::DrawingSheet::default()]);
 }
