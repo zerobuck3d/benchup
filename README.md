@@ -180,6 +180,12 @@ tests, and packages the desktop app with Velopack and the browser app with Trunk
 | `benchup-linux-x64` | Linux x64 (built on Ubuntu 22.04) | `*-linux-x64.AppImage` |
 | `benchup-wasm` | Desktop browsers (WebAssembly) | Extract `benchup-vX.Y.Z-wasm.zip` and serve it with a static web server |
 
+Each desktop package also carries the `benchup` command-line tool
+(`crates/benchup-cli`) in the same directory as the app executable, where the
+app looks for it. The tool is built separately from the app so that it keeps the
+dependency features its own tests use, packaging fails if it is missing, and
+Velopack signs it together with the app when signing is configured.
+
 The macOS builds run natively on `macos-15` (Apple Silicon) and
 `macos-15-intel` (Intel). Both target macOS 11.0 or newer and use the same
 signing and notarization secrets, with separate `osx-arm64` and `osx-x64`
