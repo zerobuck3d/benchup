@@ -635,6 +635,42 @@ fn birdhouse_pull(ungroup: bool) {
     assert_eq!(h.app.doc.model.faces.len(), before.faces.len() + 5);
     assert_eq!(h.app.doc.model.objects.contains_key(&group), !ungroup);
     assert_eq!(h.app.doc.model.connections, before.connections);
+
+    // Pull a new layer, push past its base, then pull again. A rectangular
+    // cap must still produce just four walls in both the preview and document.
+    if !ungroup {
+        h.app.enter_object(group, &h.ctx);
+        assert_eq!(h.app.doc.model.edit_context, Some(group));
+        h.key(Key::P);
+    }
+    h.app.doc.snap_to_geometry = false;
+    h.app.doc.snap_to_axes = false;
+    h.frame(vec![], egui::Modifiers::CTRL);
+    h.frame(vec![], egui::Modifiers::NONE);
+    for (start, end, added) in [(0.15, 0.2, 10), (0.2, 0.1, 5), (0.1, 0.15, 10)] {
+        h.click(h.at(center + DVec3::Z * start));
+        let pos = h.at(center + DVec3::Z * end);
+        h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);
+        let edit = h.app.modeling.as_ref().unwrap();
+        assert!(edit.keep_starting_face);
+        let preview = edit.preview.as_ref().unwrap();
+        assert_eq!(preview.faces.len(), before.faces.len() + added);
+        if ungroup {
+            assert_eq!(h.app.render_model.shared().faces.len(), assembly.faces.len() + added);
+        } else {
+            assert_eq!(preview.object_contents(group).unwrap().faces.len(), 1 + added);
+        }
+        h.click(pos);
+        assert!(h.app.modeling.is_none());
+        assert_eq!(h.app.doc.model.faces.len(), before.faces.len() + added);
+        assert_eq!(h.app.doc.model.connections, before.connections);
+    }
+    for _ in 0..3 {
+        h.app.undo(&h.ctx, false);
+    }
+    if !ungroup {
+        h.app.close_edit_context(&h.ctx);
+    }
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, before);
 }
