@@ -4012,7 +4012,7 @@ mod preference_tests {
                 app.project.cutting_plan_layout.respect_grain = false
             }),
             ("show wood joinery", |app| {
-                app.project.cutting_plan_layout.show_joinery = false
+                app.project.cutting_plan_layout.show_joinery = true
             }),
             ("sheet width", |app| {
                 app.project.cutting_plan_layout.sheet_width_mm = 600.
@@ -4171,7 +4171,7 @@ mod preference_tests {
             assert!(preferences.cutting_plan.selection.is_none());
             assert!(preferences.cutting_plan.layout.validate().is_ok());
             assert!(preferences.cutting_plan.layout.respect_grain);
-            assert!(preferences.cutting_plan.layout.show_joinery);
+            assert!(!preferences.cutting_plan.layout.show_joinery);
             let mut storage = SavedPreferences::default();
             eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
             let mut doc = Document::default();
