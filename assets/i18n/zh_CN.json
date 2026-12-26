@@ -1835,7 +1835,7 @@
   "settings.height_z": "高度 (Z)",
   "settings.clear_the_toggle_shortcut": "清除参考空间快捷键。",
   "settings.adjust_mouse_and_trackpad_navigation_sensitivity": "调整鼠标和触控板的导航灵敏度。",
-  "settings.automatically_group_new_shapes": "自动为直线、圆弧和徒手绘图分组",
+  "settings.automatically_group_new_shapes": "自动为直线、圆弧和自由线分组",
   "settings.autosave_off_hint": "关闭自动保存时，请使用“文件 → 保存”保留更改。",
   "settings.autosave_project_locally": "自动保存本地恢复副本",
   "settings.automatically_size_grid_when_zooming": "缩放时自动调整网格尺寸",
