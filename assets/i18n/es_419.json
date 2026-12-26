@@ -2496,6 +2496,7 @@
   "tools.rotate": "Girar",
   "tools.scale": "Escalar",
   "tools.select": "Seleccionar",
+  "tools.select_hint": "Haz clic en una arista o cara · Doble clic en una cara para sus aristas · Arrastra un cuadro",
   "tools.select_geometry_choose_a_red_green_or_blue": "Selecciona geometría · Elige un plano de volteo rojo, verde o azul · Las flechas eligen X / Y / Z",
   "tools.select_geometry_click_a_base_point_and_destination": "Selecciona geometría · Haz clic en un punto base y un destino · Las flechas bloquean ejes",
   "tools.select_geometry_click_a_pivot_reference_point_then": "Selecciona geometría · Haz clic en un pivote, un punto de referencia y luego un ángulo · Las flechas bloquean el plano de rotación",

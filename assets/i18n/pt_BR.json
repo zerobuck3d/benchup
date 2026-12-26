@@ -2497,6 +2497,7 @@
   "tools.rotate": "Girar",
   "tools.scale": "Escala",
   "tools.select": "Selecionar",
+  "tools.select_hint": "Clique em uma aresta ou face · Clique duas vezes em uma face para as arestas · Arraste uma área",
   "tools.select_geometry_choose_a_red_green_or_blue": "Selecione a geometria · Escolha um plano de inversão vermelho, verde ou azul · As teclas de seta escolhem X / Y / Z",
   "tools.select_geometry_click_a_base_point_and_destination": "Selecione a geometria · Clique em um ponto base e no destino · As teclas de seta travam os eixos",
   "tools.select_geometry_click_a_pivot_reference_point_then": "Selecione a geometria · Clique em um pivô, um ponto de referência e depois o ângulo · As teclas de seta travam o plano de rotação",

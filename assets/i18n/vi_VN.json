@@ -2496,6 +2496,7 @@
   "tools.rotate": "Xoay",
   "tools.scale": "Tỷ lệ",
   "tools.select": "Chọn",
+  "tools.select_hint": "Nhấp vào cạnh hoặc mặt · Nhấp đúp vào mặt để chọn các cạnh · Kéo để chọn bằng khung",
   "tools.select_geometry_choose_a_red_green_or_blue": "Chọn hình học · Chọn mặt phẳng lật màu đỏ, xanh lá hoặc xanh dương · Phím mũi tên chọn X / Y / Z",
   "tools.select_geometry_click_a_base_point_and_destination": "Chọn hình học · Nhấp chọn điểm gốc và điểm đích · Phím mũi tên khóa trục",
   "tools.select_geometry_click_a_pivot_reference_point_then": "Chọn hình học · Nhấp chọn tâm xoay, điểm tham chiếu rồi góc · Phím mũi tên khóa mặt phẳng xoay",

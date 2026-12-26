@@ -2501,6 +2501,7 @@
   "tools.rotate": "Rotate",
   "tools.scale": "Scale",
   "tools.select": "Select",
+  "tools.select_hint": "Click an edge or face · Double-click a face for its edges · Drag to box select",
   "tools.select_geometry_choose_a_red_green_or_blue": "Select geometry · Choose a red, green, or blue flip plane · Arrow keys choose X / Y / Z",
   "tools.select_geometry_click_a_base_point_and_destination": "Select geometry · Click a base point and destination · Arrow keys lock axes",
   "tools.select_geometry_click_a_pivot_reference_point_then": "Select geometry · Click a pivot, reference point, then angle · Arrow keys lock the rotation plane",

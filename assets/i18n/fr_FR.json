@@ -2501,6 +2501,7 @@
   "tools.rotate": "Faire pivoter",
   "tools.scale": "Échelle",
   "tools.select": "Sélectionner",
+  "tools.select_hint": "Cliquez sur une arête ou une face · Double-cliquez sur une face pour ses arêtes · Tracez un cadre",
   "tools.select_geometry_choose_a_red_green_or_blue": "Sélectionnez la géométrie · Choisissez un plan de retournement rouge, vert ou bleu · Les flèches choisissent X / Y / Z",
   "tools.select_geometry_click_a_base_point_and_destination": "Sélectionnez la géométrie · Cliquez sur un point de base puis la destination · Les flèches verrouillent les axes",
   "tools.select_geometry_click_a_pivot_reference_point_then": "Sélectionnez la géométrie · Cliquez sur un pivot, un point de référence, puis l'angle · Les flèches verrouillent le plan de rotation",

@@ -4820,6 +4820,9 @@ impl BenchUpApp {
             } else {
                 tr!("app.arc_choose_end")
             }
+        } else if self.tool == Tool::Select {
+            // One line over the model. The tooltip of the tool has the full text.
+            tr!("tools.select_hint")
         } else {
             self.tool.instructions()
         };

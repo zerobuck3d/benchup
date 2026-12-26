@@ -2501,6 +2501,7 @@
   "tools.rotate": "Ruota",
   "tools.scale": "Scala",
   "tools.select": "Seleziona",
+  "tools.select_hint": "Fai clic su uno spigolo o una faccia · Doppio clic su una faccia per i suoi spigoli · Traccia un riquadro",
   "tools.select_geometry_choose_a_red_green_or_blue": "Seleziona la geometria · Scegli un piano di ribaltamento rosso, verde o blu · I tasti freccia scelgono X / Y / Z",
   "tools.select_geometry_click_a_base_point_and_destination": "Seleziona la geometria · Fai clic su un punto base e una destinazione · I tasti freccia bloccano gli assi",
   "tools.select_geometry_click_a_pivot_reference_point_then": "Seleziona la geometria · Fai clic su un perno, un punto di riferimento, poi l'angolo · I tasti freccia bloccano il piano di rotazione",

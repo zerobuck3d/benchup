@@ -2647,7 +2647,7 @@ fn floating_toolbar_fits_the_viewport_and_scrolls_without_zooming_the_model() {
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
-    let hint = text_position(&output, Tool::Select.instructions());
+    let hint = text_position(&output, tr!("tools.select_hint"));
     assert!((hint.x - rail.center().x).abs() < 1.);
     assert!(hint.y < rail.top());
     assert!(h.app.viewport.contains_rect(rail));

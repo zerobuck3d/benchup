@@ -2501,6 +2501,7 @@
   "tools.rotate": "旋转",
   "tools.scale": "缩放",
   "tools.select": "选择",
+  "tools.select_hint": "单击边线或面 · 双击面选择其边线 · 拖动进行框选",
   "tools.select_geometry_choose_a_red_green_or_blue": "选择几何体 · 选择红、绿或蓝翻转平面 · 方向键选择 X / Y / Z",
   "tools.select_geometry_click_a_base_point_and_destination": "选择几何体 · 单击基点和目标点 · 方向键锁定轴",
   "tools.select_geometry_click_a_pivot_reference_point_then": "选择几何体 · 单击旋转中心、参考点，然后指定角度 · 方向键锁定旋转平面",
