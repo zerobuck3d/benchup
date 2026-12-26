@@ -4,6 +4,8 @@ mod server_config;
 mod app;
 mod identity;
 mod brand_mark;
+#[cfg(not(target_arch = "wasm32"))]
+mod bundled_cli;
 mod cutting_layout;
 mod cutting_plan;
 mod environment;

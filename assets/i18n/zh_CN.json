@@ -263,6 +263,7 @@
   "agent_link.release_control_help": "在你未使用工具时，智能体可以再次无需询问地更改项目。",
   "agent_link.setup": "设置智能体",
   "agent_link.setup_help": "安装 benchup 命令，然后选择你的智能体并复制下方的设置。",
+  "agent_link.setup_help_bundled": "选择你的智能体并复制下方的设置。该设置使用此应用自带的 benchup 命令，无需另外安装。",
   "agent_link.shell_help": "适用于运行 benchup 命令的智能体：设置令牌，然后使用 --live，例如 benchup scene --live。",
   "agent_link.show": "显示",
   "agent_link.status.connected": "已连接：{client}",

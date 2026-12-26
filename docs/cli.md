@@ -6,13 +6,41 @@
 
 ## Installation
 
-The command is built from this repository with Rust 1.95 or newer:
+Desktop releases after 0.8.1 include the command next to the app, so [installing BenchUp](https://github.com/zerobuck3d/benchup/releases/latest) also installs `benchup`:
+
+| System | Where the command is |
+|---|---|
+| macOS | `/Applications/BenchUp.app/Contents/MacOS/benchup` (under `~/Applications` if you installed BenchUp for your user only) |
+| Windows | `%LocalAppData%\io.github.BenchUp3D.BenchUp\current\benchup.exe` |
+| Linux | `usr/bin/benchup` inside the AppImage |
+
+On macOS and Windows that path stays the same when the app updates, and **Settings → Agent connection** writes it into the setup snippets, so [connecting an agent to the open app](#live-editing-in-the-open-app) needs nothing else. On Windows, an update stops a `benchup` that is still running from the app's folder, such as a bridge an agent started; reconnect the agent afterwards.
+
+The examples on this page type `benchup` on its own, which needs the command on your `PATH`:
+
+```sh
+# macOS: link the command that ships with the app
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/BenchUp.app/Contents/MacOS/benchup /usr/local/bin/benchup
+
+# Linux: an AppImage mounts somewhere new on every launch, so copy the command
+# out of it, and repeat this after the app updates
+./io.github.BenchUp3D.BenchUp-linux-x64.AppImage --appimage-extract usr/bin/benchup
+install -Dm755 squashfs-root/usr/bin/benchup ~/.local/bin/benchup
+rm -r squashfs-root
+```
+
+On Windows, add `%LocalAppData%\io.github.BenchUp3D.BenchUp\current` to your user `PATH` in the system's environment variable settings, then open a new terminal.
+
+### Building from source
+
+To use a development version, build the command from this repository with Rust 1.95 or newer:
 
 ```sh
 cargo install --locked --path crates/benchup-cli   # installs `benchup` in ~/.cargo/bin
 ```
 
-Make sure `~/.cargo/bin` is on your `PATH`. The installed command does not update itself: run the same command again after pulling changes. The desktop app is installed separately.
+Make sure `~/.cargo/bin` is on your `PATH`. This copy does not update itself: run the same command again after pulling changes. It does not include the desktop app.
 
 ## Commands
 
@@ -73,7 +101,7 @@ In a batch, `"$N.field"` is a value from the result of call N (counting from 1):
 - **Atomic saves:** the file is written through a temporary file and a rename. If the file changed on disk since it was read (for example, BenchUp saved it), the command refuses to overwrite it. `benchup mcp` reads the file again before each call, so it carries on from what BenchUp saved.
 - **Views and cameras:** the CLI keeps the camera of each view saved in the file, so editing a project does not move the user's views. It cannot list or change saved views yet, and `benchup render` draws the standard views (iso, front, back, left, right, top, bottom), not saved cameras; use BenchUp's [views](controls.md#views-and-cameras) and Tools → Screenshot for those.
 - **Shared projects:** local copies of shared projects are refused unless you pass `--allow-shared`, because edits would diverge from the server.
-- **Opening in the app:** `benchup open` hands the file to the installed desktop app (by bundle id on macOS, through the `.bup` file association on Linux and Windows). On macOS, when BenchUp is not running yet, it starts the app with the file as a launch argument. `--app <executable>`, or the `BENCHUP_APP` environment variable, starts that executable instead, which is handy for a development build. The app must be installed separately: [download it](https://github.com/zerobuck3d/benchup/releases/latest).
+- **Opening in the app:** `benchup open` hands the file to the installed desktop app (by bundle id on macOS, through the `.bup` file association on Linux and Windows). On macOS, when BenchUp is not running yet, it starts the app with the file as a launch argument. `--app <executable>`, or the `BENCHUP_APP` environment variable, starts that executable instead, which is handy for a development build. A command built from source needs the app installed separately: [download it](https://github.com/zerobuck3d/benchup/releases/latest).
 - **Files and reloading:** without `--live`, the CLI edits the file, not a running BenchUp window. BenchUp versions after 0.7.1 that have the project open reload it about a second after the CLI saves, keeping the camera. If the project has unsaved changes in the app, BenchUp asks whether to keep them or reload from disk; keeping them and saving overwrites the CLI's edits. With BenchUp 0.7.1 or older, run `benchup open` again after a change to reload it, and save or discard your app edits before editing with the CLI. To edit the open project directly, use [live editing](#live-editing-in-the-open-app).
 
 ## Live editing in the open app
@@ -85,7 +113,7 @@ agent ──MCP (stdio) or benchup … --live──▶ benchup bridge (127.0.0.1
 ```
 
 1. In BenchUp, open **Settings → Agent connection** and turn on **Allow agent connection**. It is off by default; the setting is remembered.
-2. Copy the pairing token shown there (or one of the setup snippets) and give it to the agent as `BENCHUP_AGENT_TOKEN`. The token stays on that device; **Refresh token** asks for confirmation before replacing it and disconnecting agents that use the old one.
+2. Copy the pairing token shown there (or one of the setup snippets) and give it to the agent as `BENCHUP_AGENT_TOKEN`. In the installed app on macOS and Windows, the snippets name the `benchup` that ships with the app by its full path; elsewhere they name `benchup`, which must be on your `PATH`. The token stays on that device; **Refresh token** asks for confirmation before replacing it and disconnecting agents that use the old one.
 3. Connect the agent:
 
    ```sh

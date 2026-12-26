@@ -1474,13 +1474,95 @@ fn the_dialog_closes_when_queued_changes_no_longer_need_a_grant() {
 
 #[test]
 fn setup_snippets_keep_the_token_out_of_program_arguments() {
-    assert_eq!(claude_command("T", DEFAULT_PORT), "claude mcp add benchup -e BENCHUP_AGENT_TOKEN=T -- benchup bridge");
-    assert!(claude_command("T", 5000).ends_with("benchup bridge --port 5000"));
-    let config: Value = serde_json::from_str(&mcp_json("T", DEFAULT_PORT)).unwrap();
+    let tool = TOOL_ON_PATH;
+    assert_eq!(claude_command(tool, "T", DEFAULT_PORT), "claude mcp add benchup -e BENCHUP_AGENT_TOKEN=T -- benchup bridge");
+    assert!(claude_command(tool, "T", 5000).ends_with("benchup bridge --port 5000"));
+    assert_eq!(codex_command(tool, "T", DEFAULT_PORT), "codex mcp add benchup --env BENCHUP_AGENT_TOKEN=T -- benchup bridge");
+    let config: Value = serde_json::from_str(&mcp_json(tool, "T", DEFAULT_PORT)).unwrap();
+    assert_eq!(config["mcpServers"]["benchup"]["command"], "benchup");
     assert_eq!(config["mcpServers"]["benchup"]["args"], json!(["bridge"]));
     assert_eq!(config["mcpServers"]["benchup"]["env"]["BENCHUP_AGENT_TOKEN"], "T");
-    assert!(shell_setup("T", 5000).contains("BENCHUP_BRIDGE_PORT=5000"));
+    assert!(shell_setup(tool, "T", 5000).contains("BENCHUP_BRIDGE_PORT=5000"));
+    assert!(shell_setup(tool, "T", 5000).ends_with("\nbenchup scene --live"));
     assert_eq!(ui::masked("abcd-1234").chars().rev().take(4).collect::<String>(), "4321");
+}
+
+#[test]
+fn setup_snippets_name_the_shipped_tool_by_its_path() {
+    // Plain names and paths stay readable; anything a shell would split or
+    // expand is quoted for the shell of that platform.
+    assert_eq!(posix_word("benchup"), "benchup");
+    assert_eq!(posix_word("/Applications/BenchUp.app/Contents/MacOS/benchup"), "/Applications/BenchUp.app/Contents/MacOS/benchup");
+    assert_eq!(posix_word("/Users/ana/My Apps/BenchUp.app/Contents/MacOS/benchup"), "'/Users/ana/My Apps/BenchUp.app/Contents/MacOS/benchup'");
+    assert_eq!(posix_word("/Users/o'neil/$HOME/benchup"), r"'/Users/o'\''neil/$HOME/benchup'");
+    assert_eq!(windows_word("benchup"), "benchup");
+    let installed = r"C:\Users\Ana Ruiz\AppData\Local\io.github.BenchUp3D.BenchUp\current\benchup.exe";
+    assert_eq!(windows_word(installed), format!("\"{installed}\""));
+    // Git Bash would drop unquoted backslashes, so a path is always quoted.
+    assert_eq!(windows_word(r"C:\BenchUp\benchup.exe"), r#""C:\BenchUp\benchup.exe""#);
+
+    let tool = if cfg!(windows) { installed } else { "/Users/ana/My Apps/BenchUp.app/Contents/MacOS/benchup" };
+    let word = if cfg!(windows) { windows_word(tool) } else { posix_word(tool) };
+    assert_ne!(word, tool, "this path needs quoting");
+    assert_eq!(claude_command(tool, "T", 5000), format!("claude mcp add benchup -e BENCHUP_AGENT_TOKEN=T -- {word} bridge --port 5000"));
+    assert_eq!(codex_command(tool, "T", DEFAULT_PORT), format!("codex mcp add benchup --env BENCHUP_AGENT_TOKEN=T -- {word} bridge"));
+    assert_eq!(shell_setup(tool, "T", DEFAULT_PORT), format!("export BENCHUP_AGENT_TOKEN=T\n{word} scene --live"));
+    // JSON does its own escaping: the client must read back the exact path.
+    let config: Value = serde_json::from_str(&mcp_json(tool, "T", DEFAULT_PORT)).unwrap();
+    assert_eq!(config["mcpServers"]["benchup"]["command"], tool);
+    assert!(!mcp_json(tool, "T", DEFAULT_PORT).contains('\''));
+}
+
+/// A desktop package ships the tool in the app's own directory. This runs a
+/// copy of the test executable from such a directory and checks which command
+/// the snippets name there.
+#[test]
+fn setup_snippets_name_the_tool_shipped_beside_the_app() {
+    const CHILD: &str = "BENCHUP_SETUP_TOOL_CHILD";
+    if let Some(expected) = std::env::var_os(CHILD) {
+        let tool = setup_tool();
+        if expected == TOOL_ON_PATH {
+            assert_eq!(tool, TOOL_ON_PATH);
+        } else {
+            // The system may spell the same directory in more than one way.
+            assert_eq!(std::fs::canonicalize(tool).unwrap(), std::fs::canonicalize(&expected).unwrap());
+            let config: Value = serde_json::from_str(&SetupTab::Mcp.command(tool, TOKEN, DEFAULT_PORT)).unwrap();
+            assert_eq!(config["mcpServers"]["benchup"]["command"], tool);
+            let command = SetupTab::ClaudeCode.command(tool, TOKEN, DEFAULT_PORT);
+            assert!(command.ends_with(&format!("-- {} bridge", shell_word(tool))), "{command}");
+            assert_ne!(shell_word(tool), tool, "the folder name has a space");
+        }
+        return;
+    }
+    let this = std::env::current_exe().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for (folder, stable) in [
+        ("My Apps/BenchUp.app/Contents/MacOS", true),
+        // Neither location exists any more once the app has closed.
+        ("AppTranslocation/0A1B/d/BenchUp.app/Contents/MacOS", false),
+        (".mount_BenchUa1B2c3/usr/bin", false),
+    ] {
+        let folder = directory.path().join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let app = folder.join(format!("benchup-app{}", std::env::consts::EXE_SUFFIX));
+        std::fs::hard_link(&this, &app).or_else(|_| std::fs::copy(&this, &app).map(drop)).unwrap();
+        let tool = folder.join(crate::bundled_cli::FILE_NAME);
+        std::fs::write(&tool, b"").unwrap();
+        let expected = if stable { tool.into_os_string() } else { TOOL_ON_PATH.into() };
+        let result = std::process::Command::new(&app)
+            .args(["--exact", "app::agent_link::tests::setup_snippets_name_the_tool_shipped_beside_the_app", "--nocapture"])
+            .env(CHILD, &expected)
+            .env_remove("APPDIR")
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&result.stdout);
+        // "1 passed" shows that the copy ran this test and did not skip it.
+        assert!(
+            result.status.success() && output.contains("1 passed"),
+            "{folder:?}\n{output}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
 }
 
 fn setup_ui_frame(setup: &mut Setup, events: Vec<egui::Event>, settings: bool) -> egui::FullOutput {
@@ -1522,8 +1604,8 @@ fn setup_tabs_display_and_copy_the_selected_command() {
         setup.app.agent_link.setup_tab = tab;
         setup_ui_frame(&mut setup, vec![], true);
         let output = setup_ui_frame(&mut setup, vec![], true);
-        let expected = tab.command(TOKEN, 5000);
-        let displayed = tab.command(&"•".repeat(TOKEN.chars().count()), 5000);
+        let expected = tab.command(setup_tool(), TOKEN, 5000);
+        let displayed = tab.command(setup_tool(), &"•".repeat(TOKEN.chars().count()), 5000);
         let code = setup_text_rect(&output, &displayed);
         assert!(code.width() > 100. && code.height() > 10., "the command stays visible");
         assert!(code.left() >= 0. && code.right() <= 1000., "the command stays inside the settings panel");

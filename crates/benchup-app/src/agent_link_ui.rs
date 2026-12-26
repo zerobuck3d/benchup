@@ -35,12 +35,13 @@ impl SetupTab {
         }
     }
 
-    pub(super) fn command(self, token: &str, port: u16) -> String {
+    /// The snippet for this tab; `tool` is how it names the `benchup` command.
+    pub(super) fn command(self, tool: &str, token: &str, port: u16) -> String {
         match self {
-            Self::ClaudeCode => claude_command(token, port),
-            Self::Codex => codex_command(token, port),
-            Self::Mcp => mcp_json(token, port),
-            Self::Shell => shell_setup(token, port),
+            Self::ClaudeCode => claude_command(tool, token, port),
+            Self::Codex => codex_command(tool, token, port),
+            Self::Mcp => mcp_json(tool, token, port),
+            Self::Shell => shell_setup(tool, token, port),
         }
     }
 }
@@ -122,7 +123,13 @@ impl BenchUpApp {
 
         ui.separator();
         ui.text_strong(tr!("agent_link.setup"));
-        ui.text_weak(tr!("agent_link.setup_help"));
+        // The snippets name the tool shipped with this app when they can.
+        let tool = setup_tool();
+        ui.text_weak(if tool == TOOL_ON_PATH {
+            tr!("agent_link.setup_help")
+        } else {
+            tr!("agent_link.setup_help_bundled")
+        });
         crate::theme::segment_group_sized(ui, 2, ui.spacing().interact_size.y, ui.spacing().button_padding, |ui| {
             for tab in SetupTab::ALL {
                 ui.selectable_value(&mut self.agent_link.setup_tab, tab, tab.label());
@@ -131,10 +138,10 @@ impl BenchUpApp {
         let tab = self.agent_link.setup_tab;
         ui.text_weak(tab.help());
         if let Some(token) = self.agent_link.token.clone() {
-            let command = tab.command(&token, port);
+            let command = tab.command(tool, &token, port);
             // Mask only the token when painting. Keep character counts identical
             // so selection and keyboard copying still use the complete command.
-            let displayed_command = tab.command(&"•".repeat(token.chars().count()), port);
+            let displayed_command = tab.command(tool, &"•".repeat(token.chars().count()), port);
             egui::Frame::new()
                 .fill(colors.canvas)
                 .stroke(Stroke::new(1., colors.border))

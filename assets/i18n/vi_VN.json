@@ -263,6 +263,7 @@
   "agent_link.release_control_help": "Tác tử có thể lại thay đổi dự án mà không cần hỏi khi bạn không dùng công cụ nào.",
   "agent_link.setup": "Thiết lập tác tử",
   "agent_link.setup_help": "Cài đặt lệnh benchup, sau đó chọn tác tử và sao chép thiết lập bên dưới.",
+  "agent_link.setup_help_bundled": "Chọn tác tử và sao chép thiết lập bên dưới. Thiết lập này dùng lệnh benchup đi kèm ứng dụng, nên bạn không cần cài đặt gì thêm.",
   "agent_link.shell_help": "Cho tác tử chạy lệnh benchup: đặt mã, rồi dùng --live, ví dụ benchup scene --live.",
   "agent_link.show": "Hiện",
   "agent_link.status.connected": "Đã kết nối: {client}",

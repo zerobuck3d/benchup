@@ -457,36 +457,79 @@ impl Default for AgentLink {
     }
 }
 
+/// The `benchup` command when the system has to find it on the `PATH`.
+pub(super) const TOOL_ON_PATH: &str = "benchup";
+
+/// The command the setup snippets name: the tool shipped with this app when
+/// its path stays the same between launches, otherwise [`TOOL_ON_PATH`], as in
+/// the browser, in an AppImage and in builds that have no tool beside them.
+pub(super) fn setup_tool() -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static SHIPPED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let shipped = SHIPPED.get_or_init(|| {
+            // A path that is not Unicode cannot be written in a snippet.
+            crate::bundled_cli::stable_path()?.into_os_string().into_string().ok()
+        });
+        if let Some(path) = shipped {
+            return path;
+        }
+    }
+    TOOL_ON_PATH
+}
+
+/// `text` as one word of a command typed in a terminal. A plain command name
+/// stays as it is; a path is quoted when the shell would not take it literally.
+fn shell_word(text: &str) -> String {
+    if cfg!(windows) { windows_word(text) } else { posix_word(text) }
+}
+
+fn posix_word(text: &str) -> String {
+    let literal = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%".contains(c);
+    if !text.is_empty() && text.chars().all(literal) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+/// Double quotes keep spaces and backslashes in PowerShell, Command Prompt and
+/// Git Bash alike. A Windows path cannot contain a double quote.
+fn windows_word(text: &str) -> String {
+    let literal = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    if !text.is_empty() && text.chars().all(literal) { text.to_owned() } else { format!("\"{text}\"") }
+}
+
 /// `claude mcp add` command for this token (and port, when not the default).
 /// The token goes in the environment, never in the program's arguments (which
 /// other local users can read).
-pub(super) fn claude_command(token: &str, port: u16) -> String {
+pub(super) fn claude_command(tool: &str, token: &str, port: u16) -> String {
     let port = if port == DEFAULT_PORT { String::new() } else { format!(" --port {port}") };
-    format!("claude mcp add benchup -e BENCHUP_AGENT_TOKEN={token} -- benchup bridge{port}")
+    format!("claude mcp add benchup -e BENCHUP_AGENT_TOKEN={token} -- {} bridge{port}", shell_word(tool))
 }
 
 /// `codex mcp add` command; the bridge receives the token in its environment.
-pub(super) fn codex_command(token: &str, port: u16) -> String {
+pub(super) fn codex_command(tool: &str, token: &str, port: u16) -> String {
     let port = if port == DEFAULT_PORT { String::new() } else { format!(" --port {port}") };
-    format!("codex mcp add benchup --env BENCHUP_AGENT_TOKEN={token} -- benchup bridge{port}")
+    format!("codex mcp add benchup --env BENCHUP_AGENT_TOKEN={token} -- {} bridge{port}", shell_word(tool))
 }
 
 /// Generic `mcpServers` entry; the token travels in the environment.
-pub(super) fn mcp_json(token: &str, port: u16) -> String {
+pub(super) fn mcp_json(tool: &str, token: &str, port: u16) -> String {
     let mut args = vec![json!("bridge")];
     if port != DEFAULT_PORT {
         args.extend([json!("--port"), json!(port.to_string())]);
     }
     serde_json::to_string_pretty(&json!({
-        "mcpServers": {"benchup": {"command": "benchup", "args": args, "env": {"BENCHUP_AGENT_TOKEN": token}}}
+        "mcpServers": {"benchup": {"command": tool, "args": args, "env": {"BENCHUP_AGENT_TOKEN": token}}}
     }))
     .unwrap_or_default()
 }
 
 /// Shell lines for agents that use the `benchup` command (`--live`).
-pub(super) fn shell_setup(token: &str, port: u16) -> String {
+pub(super) fn shell_setup(tool: &str, token: &str, port: u16) -> String {
     let port = if port == DEFAULT_PORT { String::new() } else { format!("\nexport BENCHUP_BRIDGE_PORT={port}") };
-    format!("export BENCHUP_AGENT_TOKEN={token}{port}\nbenchup scene --live")
+    format!("export BENCHUP_AGENT_TOKEN={token}{port}\n{} scene --live", shell_word(tool))
 }
 
 impl AgentLink {
