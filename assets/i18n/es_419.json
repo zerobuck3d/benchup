@@ -4,7 +4,7 @@
   "drill.holes": "Orificios",
   "drill.tool": "Taladrar",
   "drill.through": "Pasante",
-  "drill.hint": "Haz clic en una cara para perforar perpendicularmente. Esc para terminar.",
+  "drill.hint": "Haz clic en una cara para perforar perpendicularmente. Ctrl + rueda del ratón para ajustar el diámetro. Esc para terminar.",
   "drill.invalid": "Elige una cara de un sólido con espacio suficiente para el diámetro y la profundidad.",
   "joinery.clearance_and_trim": "Holgura y recorte",
   "joinery.tool_mortise": "Mortaja",

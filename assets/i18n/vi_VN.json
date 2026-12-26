@@ -4,7 +4,7 @@
   "drill.holes": "Lỗ khoan",
   "drill.tool": "Khoan",
   "drill.through": "Xuyên",
-  "drill.hint": "Nhấp vào một mặt để khoan vuông góc. Nhấn Esc để kết thúc.",
+  "drill.hint": "Nhấp vào một mặt để khoan vuông góc. Giữ Ctrl và lăn chuột để chỉnh đường kính. Nhấn Esc để kết thúc.",
   "drill.invalid": "Chọn mặt của khối đặc có đủ chỗ cho đường kính và độ sâu.",
   "joinery.clearance_and_trim": "Khe hở và cắt xén",
   "joinery.tool_mortise": "Lỗ mộng",

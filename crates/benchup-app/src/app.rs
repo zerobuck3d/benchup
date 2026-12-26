@@ -6712,6 +6712,20 @@ impl BenchUpApp {
                 continue;
             }
             match event {
+                egui::Event::MouseWheel {
+                    modifiers,
+                    source: egui::MouseWheelSource::Wheel | egui::MouseWheelSource::Unknown,
+                    phase: egui::TouchPhase::Move,
+                    delta,
+                    ..
+                } if modifiers.ctrl && self.drilling() && response.hovered()
+                    && delta.y.is_finite() && delta.y != 0. =>
+                {
+                    let size = benchup_core::router::Settings::SIZE;
+                    let mm = self.router.diameter * 1000. + f64::from(delta.y.signum());
+                    self.router.diameter = (mm / 1000.).clamp(*size.start(), *size.end());
+                    ctx.request_repaint();
+                }
                 egui::Event::ModifiersChanged(modifiers) => {
                     refresh_pointer |=
                         self.drawing_orbit_down && !self.hover_orbit_active(modifiers);
@@ -9726,6 +9740,21 @@ impl eframe::App for BenchUpApp {
         crate::theme::set_color_themes(ctx, self.general_settings.color_themes());
         if self.main_section.has_modeling_tools() {
             self.space_mouse.filter_input(raw_input);
+        }
+        // On macOS Ctrl is distinct from Command. Keep drill wheel events out
+        // of egui's smoothed scroll stream, including its tail after Ctrl is released.
+        if self.drilling() {
+            for event in &mut raw_input.events {
+                if let egui::Event::MouseWheel {
+                    modifiers,
+                    source: egui::MouseWheelSource::Wheel | egui::MouseWheelSource::Unknown,
+                    ..
+                } = event
+                    && modifiers.ctrl
+                {
+                    modifiers.command = true;
+                }
+            }
         }
     }
 

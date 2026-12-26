@@ -1474,6 +1474,32 @@ fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting
 }
 
 #[test]
+fn shaping_drill_ctrl_wheel_is_limited_to_the_canvas_and_plain_wheel_zooms() {
+    let mut h = Harness::new();
+    h.app.main_section = MainSection::Shaping;
+    h.app.arm_drill();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let center = h.app.viewport.center();
+    let wheel = |modifiers| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        source: egui::MouseWheelSource::Wheel,
+        phase: egui::TouchPhase::Move,
+        delta: egui::vec2(0., -1.),
+        modifiers,
+    };
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    h.app.router.diameter = 0.0005;
+    h.frame(vec![egui::Event::PointerMoved(Pos2::ZERO), wheel(ctrl)], ctrl);
+    assert_eq!(h.app.router.diameter, 0.0005);
+    h.frame(vec![egui::Event::PointerMoved(center), wheel(ctrl)], ctrl);
+    assert_eq!(h.app.router.diameter, *benchup_core::router::Settings::SIZE.start());
+    let before = h.app.doc.camera.distance;
+    h.frame(vec![wheel(egui::Modifiers::NONE)], egui::Modifiers::NONE);
+    assert!(h.app.doc.camera.distance > before);
+    assert_eq!(h.app.router.diameter, *benchup_core::router::Settings::SIZE.start());
+}
+
+#[test]
 fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     let mut h = Harness::new();
     h.size.x = 1600.;
@@ -1493,6 +1519,22 @@ fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     assert!(h.app.router.through);
     assert!(h.app.snap.unwrap().point.distance(center) < 1e-5);
     let face = h.app.hover.unwrap();
+    let camera = h.app.doc.camera.clone();
+    let wheel = |y| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        source: egui::MouseWheelSource::Unknown,
+        phase: egui::TouchPhase::Move,
+        delta: egui::vec2(0., y),
+        modifiers: egui::Modifiers::CTRL,
+    };
+    let overlays = h.app.drill_overlay.mesh_builds;
+    h.frame(vec![wheel(100.)], egui::Modifiers::CTRL);
+    assert_eq!(h.app.router.diameter, 0.009);
+    assert!(h.app.drill_overlay.mesh_builds > overlays);
+    h.frame(vec![wheel(-100.), wheel(-100.)], egui::Modifiers::CTRL);
+    h.frame(vec![], egui::Modifiers::NONE);
+    assert_eq!(h.app.router.diameter, 0.007);
+    assert_eq!(h.app.doc.camera, camera);
     let builds = h.app.scene_cache.mesh_builds;
     let overlays = h.app.drill_overlay.mesh_builds;
     let other = h.at(center + DVec3::X * 0.04);
@@ -1505,6 +1547,8 @@ fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     h.click(point);
     assert_eq!(h.app.doc.history.position(), 1);
     assert_eq!(h.app.doc.model.faces[&face].holes.len(), 1);
+    let holes = h.app.doc.model.drills();
+    assert!((holes.values().next().unwrap().settings.diameter - 0.007).abs() < 1e-6);
     let bytes = crate::project_files::encode(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
     let saved = crate::project_files::decode(&bytes).unwrap();
     assert_eq!(saved.model.faces, h.app.doc.model.faces);

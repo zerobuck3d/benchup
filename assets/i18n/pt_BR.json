@@ -4,7 +4,7 @@
   "drill.holes": "Furos",
   "drill.tool": "Furar",
   "drill.through": "Passante",
-  "drill.hint": "Clique em uma face para furar perpendicularmente. Esc para terminar.",
+  "drill.hint": "Clique em uma face para furar perpendicularmente. Ctrl + roda do mouse para ajustar o diâmetro. Esc para terminar.",
   "drill.invalid": "Escolha uma face de um sólido com espaço suficiente para o diâmetro e a profundidade.",
   "joinery.clearance_and_trim": "Folga e recorte",
   "joinery.tool_mortise": "Caixa",

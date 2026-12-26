@@ -4,7 +4,7 @@
   "drill.holes": "Perçages",
   "drill.tool": "Percer",
   "drill.through": "Traversant",
-  "drill.hint": "Cliquez sur une face pour percer perpendiculairement. Échap pour terminer.",
+  "drill.hint": "Cliquez sur une face pour percer perpendiculairement. Ctrl + molette pour régler le diamètre. Échap pour terminer.",
   "drill.invalid": "Choisissez une face de solide avec assez de place pour le diamètre et la profondeur.",
   "joinery.clearance_and_trim": "Jeu et arasement",
   "joinery.tool_mortise": "Mortaise",

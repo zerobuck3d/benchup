@@ -4,7 +4,7 @@
   "drill.holes": "Fori",
   "drill.tool": "Forare",
   "drill.through": "Passante",
-  "drill.hint": "Fai clic su una faccia per forarla perpendicolarmente. Esc per terminare.",
+  "drill.hint": "Fai clic su una faccia per forarla perpendicolarmente. Ctrl + rotellina per regolare il diametro. Esc per terminare.",
   "drill.invalid": "Scegli una faccia di un solido con spazio sufficiente per diametro e profondità.",
   "joinery.clearance_and_trim": "Gioco e rifilatura",
   "joinery.tool_mortise": "Mortasa",
