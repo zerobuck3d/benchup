@@ -8051,6 +8051,15 @@ fn joinery_actions_require_two_editable_overlapping_boards_and_follow_deselectio
         h.app.selected = selected.iter().copied().collect();
         h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
+        let prompt = find_text_position(&output, tr!("joinery.select_connected_parts"));
+        assert_eq!(prompt.is_some(), selected.is_empty());
+        if let Some(prompt) = prompt {
+            let first = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.first_board"));
+            assert!(prompt.y < text_position(&output, &first).y);
+            // The separate Joints list can still show its own empty-state hint.
+            let hint = tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery");
+            assert!(find_text_position(&output, hint).is_none_or(|p| p.x < h.app.viewport.left()));
+        }
         for label in [&*tr!("joinery.apply_to").to_uppercase(), tr!("joinery.only_this"),
             tr!("common.apply"), tr!("joinery.revert"), tr!("joinery.no_identical")] {
             assert_eq!(find_text_position(&output, label).is_some(), ready, "{selected:?} {label}");

@@ -27,6 +27,33 @@ pub(crate) fn warning_colors(dark: bool) -> (Color32, Color32) {
     }
 }
 
+pub(crate) fn warning_card<R>(ui: &mut egui::Ui, message: &str, footer: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let (text, background) = warning_colors(ui.visuals().dark_mode);
+    let warning = ui.visuals().warn_fg_color;
+    egui::Frame::new()
+        .fill(background)
+        .stroke(Stroke::new(1., warning.gamma_multiply(0.65)))
+        .corner_radius(8)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (bounds, _) = ui.allocate_exact_size(egui::Vec2::splat(24.), egui::Sense::hover());
+                crate::icons::sized_line_icon(ui.painter(), bounds.center(), "warning", warning, 28.);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(message)
+                            .semibold()
+                            .color(text),
+                    )
+                    .wrap(),
+                );
+            });
+
+            footer(ui)
+        })
+        .inner
+}
+
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
 
 /// The interface type scale, in points. PDF pages, printed drawings and text

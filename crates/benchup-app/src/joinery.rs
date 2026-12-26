@@ -1686,6 +1686,10 @@ impl BenchUpApp {
     }
     pub(super) fn joinery_board_header(&mut self, ui: &mut egui::Ui) -> bool {
         let Some(members) = self.joinery_dialog.members else {
+            if self.selected.is_empty() {
+                crate::theme::warning_card(ui, tr!("joinery.select_connected_parts"), |_| {});
+                ui.add_space(8.);
+            }
             let first = self.selected.first().copied().filter(|id| self.selected.len() == 1
                 && self.doc.model.objects.contains_key(id) && !self.doc.model.is_hidden(*id)
                 && self.doc.model.entity_in_context(*id) == Some(*id)
@@ -1705,7 +1709,9 @@ impl BenchUpApp {
         let _profile = super::viewport_benchmark::scope("joinery_editor");
         let ctx = ui.ctx().clone();
         let Some(members) = self.joinery_dialog.members else {
-            ui.text_weak(tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery"));
+            if !self.selected.is_empty() {
+                ui.text_weak(tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery"));
+            }
             return;
         };
         let saved = self.saved_joint_for_pair(members)

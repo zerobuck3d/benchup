@@ -232,51 +232,30 @@ fn swatch(ui: &mut egui::Ui, color: Color32, grain: f32) {
 }
 
 fn missing_materials_warning(ui: &mut egui::Ui) -> egui::Response {
-    let (text, background) = crate::theme::warning_colors(ui.visuals().dark_mode);
-    let warning = ui.visuals().warn_fg_color;
-    egui::Frame::new()
-        .fill(background)
-        .stroke(Stroke::new(1., warning.gamma_multiply(0.65)))
-        .corner_radius(8)
-        .inner_margin(10)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (bounds, _) = ui.allocate_exact_size(egui::Vec2::splat(24.), Sense::hover());
-                icons::sized_line_icon(ui.painter(), bounds.center(), "warning", warning, 28.);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(tr!("design.materials_missing_from_settings"))
-                            .semibold()
-                            .color(text),
-                    )
-                    .wrap(),
-                );
-            });
-
-            let label = tr!("design.add_materials_to_settings");
-            let width = ui.available_width();
-            let padding = ui.spacing().button_padding;
-            let mut layout = egui::text::LayoutJob::simple(
-                label.to_owned(),
-                egui::TextStyle::Button.resolve(ui.style()),
-                ui.visuals().text_color(),
-                (width - 2. * padding.x).max(1.),
-            );
-            layout.halign = egui::Align::Center;
-            let galley = ui.fonts_mut(|fonts| fonts.layout_job(layout));
-            let height = galley.size().y + 2. * padding.y;
-            let button = ui.add(egui::Button::new(()).min_size(egui::vec2(width, height)));
-            button.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
-            });
-            ui.painter().galley(
-                button.rect.center() - galley.rect.center().to_vec2(),
-                galley,
-                ui.visuals().text_color(),
-            );
-            button
-        })
-        .inner
+    crate::theme::warning_card(ui, tr!("design.materials_missing_from_settings"), |ui| {
+        let label = tr!("design.add_materials_to_settings");
+        let width = ui.available_width();
+        let padding = ui.spacing().button_padding;
+        let mut layout = egui::text::LayoutJob::simple(
+            label.to_owned(),
+            egui::TextStyle::Button.resolve(ui.style()),
+            ui.visuals().text_color(),
+            (width - 2. * padding.x).max(1.),
+        );
+        layout.halign = egui::Align::Center;
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(layout));
+        let height = galley.size().y + 2. * padding.y;
+        let button = ui.add(egui::Button::new(()).min_size(egui::vec2(width, height)));
+        button.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+        });
+        ui.painter().galley(
+            button.rect.center() - galley.rect.center().to_vec2(),
+            galley,
+            ui.visuals().text_color(),
+        );
+        button
+    })
 }
 
 #[cfg(test)]
