@@ -384,6 +384,23 @@ impl GeometryCache {
             *self = Self::default();
         }
     }
+    /// Keep hover and drawing on the same machined mesh. A pointer move on
+    /// an independent part needs neither a worker nor new joint highlights.
+    pub(super) fn pull_preview(&mut self, source: &Model, group: Option<u64>) -> Option<&Model> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.pending.is_some() { return None; }
+        if self.scope != JoineryScope::EditContext { return None; }
+        let previous = self.source.as_mut()?;
+        let result = self.result.as_mut()?;
+        if previous != source {
+            if !result.update_pull_preview(previous, source, group) { return None; }
+            previous.clone_from(source);
+            self.render_source_stamp = None;
+            self.prepared_shadows = None;
+        }
+        Some(&result.model)
+    }
+
     /// Keep one in-flight machining job during a gesture. Completed previews
     /// are adopted in order; the next job uses the newest pointer position,
     /// rather than queuing every intermediate position. Exact picking and the

@@ -249,6 +249,7 @@ impl BenchUpApp {
             && response.contains_pointer()
             && self.viewport.contains(*pos)
             && !self.hover_orbit_active(*modifiers)
+            && !self.pan_key_down
             && !self.compass_contains(*pos)
             && let Some(handle) = self
                 .section_handles()

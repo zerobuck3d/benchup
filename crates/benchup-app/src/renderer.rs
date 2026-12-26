@@ -1504,34 +1504,7 @@ impl Mesh {
         color: Color32,
         opaque_surface: bool,
     ) {
-        let Some(plane) = face.plane else { return };
-        let tangent = axis - plane.normal * plane.normal.dot(axis);
-        let end_grain = tangent.length_squared() < 1e-8;
-        let along = if end_grain {
-            plane.u
-        } else {
-            // Reversing an unoriented axis must not mirror the pattern.
-            let u = tangent.dot(plane.u);
-            let v = tangent.dot(plane.v);
-            let sign = if u.abs() >= v.abs() { u } else { v };
-            tangent.normalize() * sign.signum()
-        };
-        let across = plane.normal.cross(along);
-        // Anchor the pattern inside the face even when the outline's mean
-        // falls in a hole or outside a concave boundary.
-        let anchor = if face.contains_point(face.center) {
-            face.center
-        } else {
-            let Some(triangle) = face.triangles.iter().max_by(|[a, b, c], [d, e, f]| {
-                (*b - *a)
-                    .cross(*c - *a)
-                    .length_squared()
-                    .total_cmp(&(*e - *d).cross(*f - *d).length_squared())
-            }) else {
-                return;
-            };
-            triangle.iter().sum::<DVec3>() / 3.
-        };
+        let Some((anchor, along, across, end_grain)) = face.grain_frame(axis) else { return };
         let project = |point: DVec3| {
             let delta = point - anchor;
             DVec2::new(delta.dot(along), delta.dot(across))
@@ -4132,6 +4105,38 @@ pub(crate) struct GlueMesh {
     pub(crate) bare: Vec<[DVec3; 3]>,
     pub(crate) coated: Vec<[DVec3; 3]>,
 }
+impl CachedFace {
+    fn grain_frame(&self, axis: DVec3) -> Option<(DVec3, DVec3, DVec3, bool)> {
+        let plane = self.plane?;
+        let tangent = axis - plane.normal * plane.normal.dot(axis);
+        let end_grain = tangent.length_squared() < 1e-8;
+        let along = if end_grain {
+            plane.u
+        } else {
+            // Reversing an unoriented axis must not mirror the pattern.
+            let u = tangent.dot(plane.u);
+            let v = tangent.dot(plane.v);
+            let sign = if u.abs() >= v.abs() { u } else { v };
+            tangent.normalize() * sign.signum()
+        };
+        let across = plane.normal.cross(along);
+        // Anchor the pattern inside the face even when the outline's mean
+        // falls in a hole or outside a concave boundary.
+        let anchor = if self.contains_point(self.center) {
+            self.center
+        } else {
+            let triangle = self.triangles.iter().max_by(|[a, b, c], [d, e, f]| {
+                (*b - *a)
+                    .cross(*c - *a)
+                    .length_squared()
+                    .total_cmp(&(*e - *d).cross(*f - *d).length_squared())
+            })?;
+            triangle.iter().sum::<DVec3>() / 3.
+        };
+        Some((anchor, along, across, end_grain))
+    }
+}
+
 impl FaceCache {
     /// Picking also tracks loose edges, which need not change face geometry.
     pub(crate) fn source_revision(&self) -> Option<u64> { self.source_revision }

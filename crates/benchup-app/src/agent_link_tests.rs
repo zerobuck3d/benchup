@@ -159,7 +159,7 @@ fn live_cutting_plan_reports_the_cut_list_stage_and_its_options_persist() {
     assert_eq!(plan["currency"], "EUR");
     assert_eq!(plan["options"], json!({
         "kerf_mm": 3.0, "edge_trim_mm": 0.0, "strategy": "fewest", "allow_rotation": true,
-        "respect_grain": true, "show_joinery": true, "show_used_area_cost": false
+        "respect_grain": true, "show_joinery": false, "show_used_area_cost": false
     }));
     // The numbers are the stage's own: one sheet holds the three shelves.
     let view = cutting_view::compute(&setup.app.doc.model, &BTreeSet::new(), setup.app.project.cutting_plan_layout).unwrap();
@@ -225,7 +225,7 @@ fn live_cutting_plan_reports_the_cut_list_stage_and_its_options_persist() {
     let layout = setup.app.project.cutting_plan_layout;
     assert_eq!((layout.kerf_mm, layout.edge_trim_mm, layout.allow_rotation), (4.5, 2., false));
     assert_eq!(layout.strategy, crate::cutting_layout::Strategy::RipFirst);
-    assert!(layout.respect_grain && layout.show_joinery, "omitted options keep their values");
+    assert!(layout.respect_grain && !layout.show_joinery, "omitted options keep their values");
     assert!(setup.app.project.cutting_plan_used_area_cost);
     assert_eq!(labels(&setup.app), history, "options are not part of project undo");
     let plan = setup.call("get_cutting_plan", json!({}));

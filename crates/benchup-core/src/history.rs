@@ -199,6 +199,49 @@ impl ModelChange {
             && self.next_id.is_none()
             && self.edit_context.is_none()
     }
+    /// Only patch changes confined to the pulled face's editing scope.
+    /// None means loose geometry, so no object may change in that case.
+    pub(crate) fn apply_pull_geometry(
+        mut self,
+        before: &Model,
+        after: &Model,
+        model: &mut Model,
+        group: Option<u64>,
+    ) -> bool {
+        if self.objects.iter().any(|(id, _, part)| {
+            Some(*id) != group || part.as_ref().is_none_or(|o| o.kind != crate::ObjectKind::Group)
+        }) {
+            return false;
+        }
+        // Check both sides because pulling can create, split or remove faces.
+        let outside = |id, existed, exists| {
+            (existed && before.parent(id) != group) || (exists && after.parent(id) != group)
+        };
+        if self.edges.iter().any(|(id, a, b)| outside(*id, a.is_some(), b.is_some()))
+            || self.faces.iter().any(|(id, a, b)| outside(*id, a.is_some(), b.is_some()))
+        {
+            return false;
+        }
+        // Even a loose face can share a vertex with a grouped board.
+        let changed: BTreeSet<_> = self.vertices.iter().map(|(id, _, _)| *id).collect();
+        if before.edges.values().any(|edge| {
+            (changed.contains(&edge.a) || changed.contains(&edge.b))
+                && before.parent(edge.id) != group
+        }) {
+            return false;
+        }
+        // The evaluated scene owns a separate allocator above all source IDs.
+        self.next_id = None;
+        let geometry = Self {
+            objects: std::mem::take(&mut self.objects),
+            vertices: std::mem::take(&mut self.vertices),
+            edges: std::mem::take(&mut self.edges),
+            faces: std::mem::take(&mut self.faces),
+            ..Default::default()
+        };
+        self.is_empty() && geometry.apply_checked(model, true)
+    }
+
     pub(crate) fn apply_checked(&self, model: &mut Model, forward: bool) -> bool {
         if !(matches(&self.connections, &model.connections, forward)
             && matches(&self.plan_progress, &model.plan_progress, forward)

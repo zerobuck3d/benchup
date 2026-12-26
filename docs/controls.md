@@ -10,7 +10,7 @@
 | Save project as | File → Save As; Ctrl/Command Shift S |
 | Import SketchUp geometry | File → Import/Export → Import SketchUp (.skp) |
 | Export OBJ geometry | File → Import/Export → Export Wavefront OBJ (.obj) |
-| Select | Space; click an edge or filled face, Shift-click toggles |
+| Select | Tap Space; click an edge or filled face, Shift-click toggles |
 | Box selection | Drag in any direction; selects only fully enclosed edges, faces, dimensions, and groups/components |
 | Select all visible entities | Ctrl/Command A, outside text fields |
 | Object actions | Right-click geometry or empty model space |
@@ -48,7 +48,7 @@
 | Delete selection | Delete or Backspace; a selected face leaves its outline, a selected boundary edge also removes dependent faces |
 | Orbit | O + left-drag, or middle-drag from any tool |
 | Orbit while drawing | Hold Ctrl/Command and move the cursor; release Ctrl/Command to resume drawing |
-| Pan | **Hold Shift while orbiting**, including middle-drag |
+| Pan | **Hold Space + left-drag** from any tool, or hold Shift while orbiting, including middle-drag |
 | Zoom | Mouse wheel; anchors at the pointer on the camera target plane |
 | Fit all geometry | Fit view button |
 | Switch views | **3D**, **Front**, **Side**, or **Top** in the upper-left corner of the viewport |
@@ -59,7 +59,7 @@
 | Redo | Ctrl/Command Shift Z, or Ctrl Y |
 | Shortcuts | F1, or Help → Keyboard shortcuts |
 
-Orbiting always uses the combined bounding-box center of all objects, including hidden objects, or the origin in an empty model. Orbiting preserves the current framing and zoom after panning or zooming; the model center stays at its current viewport position. Shift may be pressed or released during an orbit gesture. Panning changes the camera position and target together without changing camera orientation. Temporary middle-button navigation preserves the active tool and unfinished line. While using Line, Rectangle, Circle, Polygon, or Freehand, holding Ctrl or Command makes cursor movement orbit without holding a mouse button. Releasing the modifier restores drawing without placing a point; unfinished geometry, axis locks, and typed lengths are preserved. Holding Shift also pans during this temporary orbit.
+Orbiting always uses the combined bounding-box center of all objects, including hidden objects, or the origin in an empty model. Orbiting preserves the current framing and zoom after panning or zooming; the model center stays at its current viewport position. Shift may be pressed or released during an orbit gesture. Panning changes the camera position and target together without changing camera orientation. Temporary middle-button navigation and holding Space to pan preserve the active tool and unfinished line. Holding Space without dragging changes nothing. Turn off **Hold Space and drag to pan** in Settings → Navigation to use Space only as a shortcut. While using Line, Rectangle, Circle, Polygon, or Freehand, holding Ctrl or Command makes cursor movement orbit without holding a mouse button. Releasing the modifier restores drawing without placing a point; unfinished geometry, axis locks, and typed lengths are preserved. Holding Shift also pans during this temporary orbit.
 
 ## Views and cameras
 

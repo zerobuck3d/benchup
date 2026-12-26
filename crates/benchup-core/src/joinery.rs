@@ -874,12 +874,12 @@ impl Model {
             solids[index] = trim_excess(source, members, index, settings,
                 &stock.solids[1 - index], &overlap, solids[index].clone(), frame)?;
         }
-        // Output and validate both members before replacing any live document data.
+        // Output and validate both members before replacing any live document
+        // data. The volume check reads each board back as it will be saved.
         let mut next = self.clone();
         for (id, polygons) in members.into_iter().zip(solids) {
             let temp = solids::output(&mut next, polygons, frame, tr!("core.joinery.joint_result"), false, true)?
                 .ok_or(tr!("core.joinery.the_joint_would_remove_an_entire_board"))?;
-            next.solid_volume(temp)?;
             let mut contents = next
                 .object_contents(temp)
                 .ok_or(tr!("core.joinery.cannot_read_joint_result"))?;
@@ -890,6 +890,7 @@ impl Model {
             }
             next.objects.remove(&temp);
             next.replace_contents(id, &contents)?;
+            next.copy_entities(&BTreeSet::from([id])).solid_volume(id)?;
             let object = next.objects.get_mut(&id).unwrap();
             if matches!(object.kind, ObjectKind::Component { .. }) {
                 object.kind = ObjectKind::Component {
@@ -933,9 +934,6 @@ impl Model {
 
         next.validate()
             .map_err(|_| tr!("core.joinery.the_joint_cannot_be_represented_as_valid_solid"))?;
-        for id in members {
-            next.copy_entities(&BTreeSet::from([id])).solid_volume(id)?;
-        }
         *self = next;
         Ok(())
     }
@@ -949,6 +947,29 @@ pub struct GeometryEvaluation {
     pub errors: Vec<(u64, String)>,
 }
 
+impl GeometryEvaluation {
+    /// Reuse the assembly when pulling loose geometry (None) or a freestanding
+    /// root group. Edits inside components and on joined boards need normal evaluation.
+    pub fn update_pull_preview(&mut self, before: &Model, after: &Model, group: Option<u64>) -> bool {
+        if before.edit_context.is_some() || after.edit_context.is_some()
+            || !before.routes.is_empty() || !self.errors.is_empty()
+            || machining_base(before.next_id) != machining_base(after.next_id)
+            || self.model.next_id < machining_base(after.next_id)
+        {
+            return false;
+        }
+        if let Some(id) = group
+            && (before.parent(id).is_some() || after.parent(id).is_some()
+                || before.objects.get(&id).is_none_or(|o| o.kind != crate::ObjectKind::Group)
+                || before.connections.values().any(|c| c.members.contains(&id)))
+        {
+            return false;
+        }
+        crate::history::ModelChange::between(before, after)
+            .apply_pull_geometry(before, after, &mut self.model, group)
+    }
+}
+
 /// Reuse each cut while its stock, incoming machined boards and allocation
 /// preconditions remain unchanged. Checked deltas preserve unrelated edits and
 /// naturally invalidate downstream cuts that share a changed board.
@@ -960,6 +981,7 @@ pub struct EvaluationCache {
 }
 
 struct CachedCut {
+    start: u64,
     members: [u64; 2],
     settings: JointSettings,
     stock: BoardSnapshot,
@@ -972,7 +994,6 @@ struct CachedCut {
 /// constructing a key never clones unrelated objects or their preferences.
 #[derive(PartialEq)]
 pub struct BoardSnapshot {
-    next_id: u64,
     vertices: Vec<crate::Vertex>,
     edges: Vec<crate::Edge>,
     faces: Vec<crate::Face>,
@@ -992,7 +1013,6 @@ impl BoardSnapshot {
         let edges: Vec<_> = ids.iter().filter_map(|id| model.edges.get(id).cloned()).collect();
         let vertices: BTreeSet<_> = edges.iter().flat_map(|edge| [edge.a, edge.b]).collect();
         Self {
-            next_id: model.next_id,
             vertices: vertices.iter().filter_map(|id| model.vertices.get(id).cloned()).collect(),
             edges,
             faces: ids.iter().filter_map(|id| model.faces.get(id).cloned()).collect(),
@@ -1014,6 +1034,15 @@ impl BoardSnapshot {
 
 }
 
+// Leave room for new source geometry before the first derived vertex. Drawing
+// and extruding unrelated parts must not renumber every machined board. Once
+// the source grows past the boundary, move the ranges and invalidate the cuts.
+fn machining_base(next_id: u64) -> u64 {
+    next_id.checked_next_multiple_of(65_536)
+        .filter(|base| *base <= u64::MAX - 4_000_000)
+        .unwrap_or(next_id)
+}
+
 impl EvaluationCache {
     pub fn evaluate(&mut self, source: &Model) -> GeometryEvaluation {
         self.evaluate_view(source, source)
@@ -1029,9 +1058,10 @@ impl EvaluationCache {
         // allocation ranges so a changed upstream cut cannot invalidate every
         // later cached cut merely by allocating a different number of faces.
         const STRIDE: u64 = 2_000_000;
+        let base = machining_base(source.next_id.max(view.next_id));
         let count = self.cuts.len().max(source.connections.len()) as u64;
         if count.checked_add(2).and_then(|n| n.checked_mul(STRIDE))
-            .and_then(|n| source.next_id.checked_add(n)).is_none()
+            .and_then(|n| base.checked_add(n)).is_none()
         { return view.evaluate_joinery(); }
         let mut model = view.clone();
         model.routes.clear();
@@ -1040,14 +1070,14 @@ impl EvaluationCache {
         let mut slot = 0;
         for (&id, connection) in &source.connections {
             let ConnectionOperation::Joinery(settings) = &connection.operation else { continue };
-            let start = source.next_id + slot * STRIDE;
+            let start = base + slot * STRIDE;
             slot += 1;
             if !view.connections.contains_key(&id) { continue; }
             model.next_id = start;
             let stock = BoardSnapshot::new(view, connection.members);
             let input = BoardSnapshot::new(&model, connection.members);
             if let Some(cut) = self.cuts.get(&id) {
-                if cut.members == connection.members && cut.settings == *settings
+                if cut.start == start && cut.members == connection.members && cut.settings == *settings
                     && cut.stock == stock && cut.input == input
                     && cut.change.apply_checked(&mut model, true)
                 {
@@ -1065,14 +1095,16 @@ impl EvaluationCache {
             if let Some(error) = &error { errors.push((id, error.clone())); }
             #[cfg(test)] { self.evaluations += 1; }
             self.cuts.insert(id, CachedCut {
-                members: connection.members, settings: settings.clone(), stock, input,
+                start, members: connection.members, settings: settings.clone(), stock, input,
                 change: crate::history::ModelChange::between(&before, &model), error,
             });
         }
         if !view.routes.is_empty() {
             // Route IDs are keyed to original stock. Allocate after all joint
             // ranges so routing cannot collide with derived joinery geometry.
-            model.next_id = model.next_id.max(source.next_id + slot * STRIDE);
+            if slot > 0 {
+                model.next_id = model.next_id.max(base + slot * STRIDE);
+            }
             crate::router::evaluate(view, &mut model, &mut errors);
         }
         model.edit_context = context;
@@ -1087,8 +1119,12 @@ impl Model {
         model.routes.clear();
         let context = model.edit_context.take();
         let mut errors = Vec::new();
+        let mut base = Some(machining_base(self.next_id));
         for (id, connection) in &self.connections {
             if let ConnectionOperation::Joinery(settings) = &connection.operation {
+                if let Some(start) = base.take() {
+                    model.next_id = start;
+                }
                 if let Err(error) = model.cut_joint(connection.members, settings, self) {
                     errors.push((*id, error.into()));
                 }
@@ -1407,6 +1443,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn drawing_and_extruding_a_separate_rectangle_reuses_existing_cuts() {
+        let (mut source, members) = pair();
+        joint(&mut source, members);
+        let mut cache = EvaluationCache::default();
+        let initial = cache.evaluate(&source);
+        assert!(initial.errors.is_empty());
+
+        let mut rectangle = Model::default();
+        let a = DVec3::X;
+        let b = a + DVec3::X;
+        rectangle.draw_polyline(&[a, b, b + DVec3::Y, a + DVec3::Y, a], true).unwrap();
+        let ids = source.paste_entities(&rectangle, DVec3::ZERO);
+        let group = source.make_object(&ids, false, "Rectangle").unwrap();
+        let face = *source.objects[&group].entities.iter().find(|id| source.faces.contains_key(id)).unwrap();
+        let mut displayed = cache.evaluate(&source);
+        let mut previous = source.clone();
+        for distance in [0., 0.1, 0.2, 0.] {
+            let mut preview = source.clone();
+            if distance != 0. {
+                preview.edit_context = Some(group);
+                preview.push_pull(face, distance).unwrap();
+                preview.edit_context = None;
+            }
+            let result = cache.evaluate(&preview);
+            assert_eq!(cache.evaluations, 1);
+            assert!(displayed.update_pull_preview(&previous, &preview, Some(group)));
+            assert_eq!(displayed.model, result.model);
+            assert_eq!(result.model, preview.evaluate_joinery().model);
+            previous = preview;
+            result.model.validate().unwrap();
+        }
+
+        let mut moved = source.clone();
+        moved.move_selection(&BTreeSet::from([members[0]]), DVec3::Z).unwrap();
+        assert!(!displayed.update_pull_preview(&source, &moved, Some(members[0])));
+        assert!(!displayed.update_pull_preview(&source, &moved, Some(group)));
+        assert_eq!(displayed.model, cache.evaluate(&source).model);
+
+        // Occupying the first derived ID must force a new disjoint range.
+        source.next_id = machining_base(source.next_id);
+        source.add_edge(DVec3::Z, DVec3::Z + DVec3::Y).unwrap();
+        assert!(!displayed.update_pull_preview(&previous, &source, Some(group)));
+        let result = cache.evaluate(&source);
+        assert_eq!(cache.evaluations, 2);
+        assert_eq!(result.model, source.evaluate_joinery().model);
+        result.model.validate().unwrap();
+    }
+
+    #[test]
+    fn loose_pull_matches_full_evaluation_and_rejects_changes_to_joined_stock() {
+        let (mut source, members) = pair();
+        joint(&mut source, members);
+        let a = DVec3::X;
+        let b = a + DVec3::X;
+        source.draw_polyline(&[a, b, b + DVec3::Y, a + DVec3::Y, a], true).unwrap();
+        let face = *source.faces.keys().find(|&&id| source.parent(id).is_none()).unwrap();
+        let mut cache = EvaluationCache::default();
+        let mut displayed = cache.evaluate(&source);
+        assert!(displayed.errors.is_empty());
+        let mut previous = source.clone();
+        for distance in [0.1, 0.2, -0.1, 0.] {
+            let mut preview = source.clone();
+            if distance != 0. {
+                preview.push_pull(face, distance).unwrap();
+            }
+            assert!(displayed.update_pull_preview(&previous, &preview, None));
+            assert_eq!(displayed.model, cache.evaluate(&preview).model);
+            previous = preview;
+        }
+        let mut changed = source.clone();
+        let vertex = *source.selection_vertices(&BTreeSet::from([members[0]])).first().unwrap();
+        changed.vertices.get_mut(&vertex).unwrap().position.z += 0.01;
+        assert!(!displayed.update_pull_preview(&source, &changed, None));
+        assert_eq!(displayed.model, cache.evaluate(&source).model);
     }
 
     #[test]

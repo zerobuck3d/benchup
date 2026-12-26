@@ -2215,12 +2215,19 @@ fn shape_tools_create_faces_and_undo_as_one_operation() {
         h.click(end);
         assert_eq!(h.app.doc.model.edges.len(), edges, "{tool:?}");
         assert_eq!(h.app.doc.model.faces.len(), 1, "{tool:?}");
-        assert!(h.app.doc.model.objects.is_empty(), "{tool:?}");
+        assert_eq!(h.app.doc.model.objects.len(), 1);
+        let (&id, group) = h.app.doc.model.objects.first_key_value().unwrap();
+        assert_eq!(group.kind, ObjectKind::Group);
+        assert_eq!(group.name, tool.label());
+        assert_eq!(group.entities.len(), edges + 1);
+        assert_eq!(h.app.selected, BTreeSet::from([id]));
         assert!(h.app.object_rename.is_none(), "{tool:?}");
         h.app.doc.model.validate().unwrap();
         h.app.undo(&h.ctx, false);
         assert!(h.app.doc.model.edges.is_empty());
+        assert!(h.app.doc.model.objects.is_empty());
         h.app.undo(&h.ctx, true);
+        assert_eq!(h.app.doc.model.objects[&id].name, tool.label());
         assert_eq!(h.app.doc.model.edges.len(), edges);
         assert_eq!(h.app.doc.model.faces.len(), 1);
     }
@@ -11899,6 +11906,229 @@ fn v_press_and_release_in_one_frame_cancel_an_interrupted_click() {
     assert!(h.app.line_start.is_none());
     assert!(h.app.doc.model.edges.is_empty());
     assert!(h.app.gesture.is_none());
+}
+
+fn space_key_event(pressed: bool) -> Vec<egui::Event> {
+    let mut events = vec![egui::Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }];
+    if pressed {
+        events.push(egui::Event::Text(" ".into()));
+    }
+    events
+}
+
+#[test]
+fn holding_space_and_dragging_pans_from_any_tool() {
+    for tool in [
+        Tool::Select, Tool::Move, Tool::PushPull, Tool::Line, Tool::Rectangle,
+        Tool::TapeMeasure, Tool::Erase, Tool::Orbit,
+    ] {
+        let mut h = Harness::new();
+        ui_solid_box(&mut h.app.doc.model, DVec3::splat(-10.), DVec3::splat(10.));
+        h.app.set_tool(tool);
+        let model = h.app.doc.model.clone();
+        let start = h.app.viewport.center();
+        h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+        let before = h.app.doc.camera.clone();
+
+        // Holding Space offers the hand, but only a drag moves the view.
+        h.frame(space_key_event(true), egui::Modifiers::NONE);
+        let hover = start + egui::vec2(5., 5.);
+        let output = h.frame(vec![egui::Event::PointerMoved(hover)], egui::Modifiers::NONE);
+        assert_eq!(h.app.doc.camera, before, "{tool:?}");
+        assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::Grab, "{tool:?}");
+
+        // Space stays held for as many drags as needed.
+        let mut expected = before;
+        let mut from = hover;
+        for delta in [egui::vec2(12., 8.), egui::vec2(-30., 4.)] {
+            h.pointer(from, egui::PointerButton::Primary, true, false);
+            let output = h.frame(vec![egui::Event::PointerMoved(from + delta)], egui::Modifiers::NONE);
+            expected.pan(dv(delta), h.app.viewport.height() as f64);
+            assert_eq!(h.app.doc.camera, expected, "{tool:?}");
+            assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::Grabbing, "{tool:?}");
+            from += delta;
+            h.pointer(from, egui::PointerButton::Primary, false, false);
+        }
+
+        h.frame(space_key_event(false), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, tool, "Releasing Space must resume the previous tool");
+        h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+        assert_eq!(h.app.doc.camera, expected, "{tool:?}");
+        assert!(h.app.gesture.is_none());
+        assert!(h.app.selected.is_empty(), "{tool:?}: panning must not select");
+        assert_eq!(h.app.doc.model, model, "{tool:?}: panning must not edit");
+        assert!(h.app.doc.history.undo_label().is_none());
+    }
+}
+
+#[test]
+fn releasing_space_during_a_drag_keeps_panning_until_the_button_is_released() {
+    let mut h = Harness::new();
+    h.app.set_tool(Tool::Line);
+    let start = h.app.viewport.center();
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    let mut expected = h.app.doc.camera.clone();
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.frame(space_key_event(false), egui::Modifiers::NONE);
+    let end = start + egui::vec2(20., 10.);
+    h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
+    expected.pan(DVec2::new(20., 10.), h.app.viewport.height() as f64);
+    assert_eq!(h.app.doc.camera, expected);
+    // Pressing Space again belongs to the same pan.
+    h.key(Key::Space);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert!(h.app.panning());
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert!(h.app.line_start.is_none(), "The interrupted drag must not draw");
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    assert_eq!(h.app.doc.camera, expected);
+}
+
+#[test]
+fn tapping_space_keeps_its_shortcut_but_a_long_press_does_not_change_tools() {
+    for assigned in [Tool::Select, Tool::Rotate] {
+        let mut h = Harness::new();
+        if assigned != Tool::Select {
+            let index = |tool| settings::TOOLS.iter().position(|(t, _)| *t == tool).unwrap();
+            h.app.general_settings.tool_keys.swap(index(Tool::Select), index(assigned));
+        }
+        h.app.set_tool(Tool::Line);
+        h.frame(space_key_event(true), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, Tool::Line, "Space may still become a pan");
+        h.frame(space_key_event(false), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, assigned);
+
+        h.app.set_tool(Tool::Line);
+        let start = h.at(DVec3::ZERO);
+        h.click(start);
+        let line_start = h.app.line_start;
+        assert!(line_start.is_some());
+        h.frame(space_key_event(true), egui::Modifiers::NONE);
+        h.time += 1.;
+        h.frame(space_key_event(false), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, Tool::Line, "A held Space is not a tap");
+        assert_eq!(h.app.line_start, line_start);
+    }
+}
+
+#[test]
+fn a_space_tap_selects_while_the_view_is_animating() {
+    let mut h = Harness::new();
+    h.app.set_tool(Tool::Line);
+    let front = accessible_control_position(&mut h, "Front");
+    h.click(front);
+    assert!(h.app.view_transition.is_some());
+    h.key(Key::Space);
+    assert_eq!(h.app.tool, Tool::Select);
+}
+
+#[test]
+fn panning_with_space_preserves_a_pending_line_and_its_dimension_input() {
+    let mut h = Harness::new();
+    h.key(Key::L);
+    let start = h.at(DVec3::ZERO);
+    h.click(start);
+    let line_start = h.app.line_start;
+    assert!(line_start.is_some());
+    let before = h.app.doc.camera.clone();
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    // A held key repeats, delivering its text again.
+    for _ in 0..3 {
+        h.frame(vec![
+            egui::Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text(" ".into()),
+        ], egui::Modifiers::NONE);
+    }
+    let end = start + egui::vec2(25., 5.);
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    h.frame(space_key_event(false), egui::Modifiers::NONE);
+    assert_ne!(h.app.doc.camera, before);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert_eq!(h.app.line_start, line_start);
+    assert!(h.app.length_input.is_empty(), "Space must not type into the dimension");
+    assert!(h.app.doc.model.edges.is_empty());
+
+    // The next plain click continues the line.
+    h.click(h.at(DVec3::X * 2.));
+    assert_eq!(h.app.doc.model.edges.len(), 1);
+}
+
+#[test]
+fn space_pan_replays_key_and_pointer_events_in_order_within_one_frame() {
+    let mut h = Harness::new();
+    h.app.set_tool(Tool::Line);
+    let start = h.at(DVec3::ZERO);
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    let mut expected = h.app.doc.camera.clone();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let end = start + egui::vec2(12., 8.);
+    let mut events = space_key_event(true);
+    events.extend([button(start, true), egui::Event::PointerMoved(end), button(end, false)]);
+    events.extend(space_key_event(false));
+    h.frame_events(events);
+    expected.pan(DVec2::new(12., 8.), h.app.viewport.height() as f64);
+    assert_eq!(h.app.doc.camera, expected);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert!(h.app.line_start.is_none());
+
+    // A click after the release belongs to the tool again.
+    h.click(end);
+    assert!(h.app.line_start.is_some());
+    assert_eq!(h.app.doc.camera, expected);
+}
+
+#[test]
+fn losing_focus_while_holding_space_does_not_leave_panning_stuck() {
+    let mut h = Harness::new();
+    let part = ui_solid_box(&mut h.app.doc.model, DVec3::splat(-10.), DVec3::splat(10.));
+    let start = h.at(DVec3::ZERO);
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    // The release goes to the other window.
+    h.frame(vec![egui::Event::WindowFocused(false)], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::WindowFocused(true)], egui::Modifiers::NONE);
+    let before = h.app.doc.camera.clone();
+    h.click(start);
+    assert_eq!(h.app.doc.camera, before);
+    assert_eq!(h.app.selected, BTreeSet::from([part]));
+}
+
+#[test]
+fn space_selects_on_press_when_hold_space_to_pan_is_off() {
+    let mut h = Harness::new();
+    h.app.general_settings.hold_space_to_pan = false;
+    h.app.set_tool(Tool::Line);
+    let start = h.app.viewport.center();
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    let before = h.app.doc.camera.clone();
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    assert_eq!(h.app.tool, Tool::Select);
+    assert!(!h.app.navigating());
+    let end = start + egui::vec2(20., 10.);
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    h.frame(space_key_event(false), egui::Modifiers::NONE);
+    assert_eq!(h.app.doc.camera, before);
 }
 
 #[test]

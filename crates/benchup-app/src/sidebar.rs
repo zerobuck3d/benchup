@@ -1025,6 +1025,27 @@ mod guide_preference_tests {
     }
 
     #[test]
+    fn hold_space_to_pan_defaults_on_and_saves_without_a_model_edit() {
+        let old: InspectorPreferences =
+            serde_json::from_str(r#"{"general":{"hold_v_to_orbit":false}}"#).unwrap();
+        assert!(old.general.hold_space_to_pan);
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        assert!(app.general_settings.hold_space_to_pan);
+        let mut storage = Storage::default();
+        for enabled in [false, true] {
+            app.general_settings.hold_space_to_pan = enabled;
+            storage.flushed = false;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            assert!(!app.project.modified);
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.general_settings.hold_space_to_pan, enabled);
+        }
+    }
+
+    #[test]
     fn walk_speed_defaults_and_saves_immediately_without_a_model_edit() {
         let old: InspectorPreferences = serde_json::from_str(
             r#"{"general":{"walk":{"eye_height":1.8,"width":0.6,"depth":0.4}}}"#,
@@ -4032,7 +4053,7 @@ mod preference_tests {
                 app.project.cutting_plan_layout.respect_grain = false
             }),
             ("show wood joinery", |app| {
-                app.project.cutting_plan_layout.show_joinery = false
+                app.project.cutting_plan_layout.show_joinery = true
             }),
             ("sheet width", |app| {
                 app.project.cutting_plan_layout.sheet_width_mm = 600.
@@ -4191,7 +4212,7 @@ mod preference_tests {
             assert!(preferences.cutting_plan.selection.is_none());
             assert!(preferences.cutting_plan.layout.validate().is_ok());
             assert!(preferences.cutting_plan.layout.respect_grain);
-            assert!(preferences.cutting_plan.layout.show_joinery);
+            assert!(!preferences.cutting_plan.layout.show_joinery);
             let mut storage = SavedPreferences::default();
             eframe::set_value(&mut storage, PREFERENCE_KEY, &preferences);
             let mut doc = Document::default();

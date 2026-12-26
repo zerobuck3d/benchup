@@ -315,7 +315,11 @@ impl BenchUpApp {
                 .get(id)
                 .is_some_and(|o| o.kind == ObjectKind::Group)
         });
-        let mut item = |ui: &mut egui::Ui, label: &str, enabled, command| {
+        let cut_list = self.main_section == MainSection::CutList;
+        let mut item = |ui: &mut egui::Ui, label: &str, enabled: bool, command| {
+            if cut_list && !enabled {
+                return;
+            }
             let shortcut = match command {
                 ContextAction::Cut => Some((egui::Modifiers::COMMAND, Key::X)),
                 ContextAction::Copy => Some((egui::Modifiers::COMMAND, Key::C)),
@@ -362,77 +366,79 @@ impl BenchUpApp {
             editable && self.selected.len() == 1 && objects,
             ContextAction::Rename,
         );
-        if self.selected.len() == 1
-            && self
-                .selected
-                .first()
-                .is_some_and(|id| self.doc.model.texts.contains_key(id))
-        {
-            item(ui, tr!("context_menu.edit_text"), editable, ContextAction::EditText);
-        }
-        if self.part_edit_mode_available() && self.selected.len() == 1 && objects {
-            let object = &self.doc.model.objects[self.selected.first().unwrap()];
-            let label = if object.kind == ObjectKind::Group {
-                tr!("context_menu.edit_group")
-            } else {
-                tr!("context_menu.edit_component")
-            };
+        if !cut_list {
+            if self.selected.len() == 1
+                && self
+                    .selected
+                    .first()
+                    .is_some_and(|id| self.doc.model.texts.contains_key(id))
+            {
+                item(ui, tr!("context_menu.edit_text"), editable, ContextAction::EditText);
+            }
+            if self.part_edit_mode_available() && self.selected.len() == 1 && objects {
+                let object = &self.doc.model.objects[self.selected.first().unwrap()];
+                let label = if object.kind == ObjectKind::Group {
+                    tr!("context_menu.edit_group")
+                } else {
+                    tr!("context_menu.edit_component")
+                };
+                item(
+                    ui,
+                    label,
+                    !self.doc.model.is_locked(object.id) && !self.doc.model.is_hidden(object.id),
+                    ContextAction::EditObject,
+                );
+                ui.separator();
+            }
+            if self.doc.model.edit_context.is_some() {
+                item(
+                    ui,
+                    tr!("context_menu.close_editing_context"),
+                    true,
+                    ContextAction::CloseContext,
+                );
+                ui.separator();
+            }
+            item(ui, tr!("context_menu.make_group"), editable, ContextAction::Group);
+            item(ui, tr!("context_menu.create_component"), editable, ContextAction::Component);
+            item(ui, tr!("context_menu.ungroup"), editable && groups, ContextAction::Ungroup);
+            item(ui, tr!("context_menu.explode"), editable && objects, ContextAction::Explode);
+            ui.separator();
+            if matches!(self.main_section, MainSection::Design | MainSection::Shaping)
+                && let Some(members) = self.selected_fastener_pair(ui.ctx())
+            {
+                let label = self.saved_joint_for_pair(members).map_or_else(
+                    || tr!("joinery.create_joinery").to_owned(),
+                    |id| tr!("joinery.edit_wood_joint", id = id),
+                );
+                item(ui, &label, true, ContextAction::WoodJoinery);
+                ui.separator();
+            }
+            if fasteners::AVAILABLE {
+                let pair_editable = self.selected_fastener_pair(ui.ctx()).is_some();
+                item(ui, tr!("context_menu.automatic_fasteners"), pair_editable, ContextAction::AutomaticFasteners);
+                ui.separator();
+            }
+            item(ui, tr!("context_menu.cut"), editable, ContextAction::Cut);
+            item(ui, tr!("context_menu.copy"), selected, ContextAction::Copy);
+            item(ui, tr!("context_menu.duplicate"), editable, ContextAction::Duplicate);
+            item(ui, tr!("context_menu.paste"), self.clipboard.is_some(), ContextAction::Paste);
             item(
                 ui,
-                label,
-                !self.doc.model.is_locked(object.id) && !self.doc.model.is_hidden(object.id),
-                ContextAction::EditObject,
+                tr!("context_menu.paste_in_place"),
+                self.clipboard.is_some(),
+                ContextAction::PasteInPlace,
             );
+            item(ui, tr!("common.delete"), editable, ContextAction::Delete);
             ui.separator();
-        }
-        if self.doc.model.edit_context.is_some() {
             item(
                 ui,
-                tr!("context_menu.close_editing_context"),
-                true,
-                ContextAction::CloseContext,
+                tr!("context_menu.clean_aligned_vertices"),
+                editable,
+                ContextAction::CleanAligned,
             );
             ui.separator();
         }
-        item(ui, tr!("context_menu.make_group"), editable, ContextAction::Group);
-        item(ui, tr!("context_menu.create_component"), editable, ContextAction::Component);
-        item(ui, tr!("context_menu.ungroup"), editable && groups, ContextAction::Ungroup);
-        item(ui, tr!("context_menu.explode"), editable && objects, ContextAction::Explode);
-        ui.separator();
-        if matches!(self.main_section, MainSection::Design | MainSection::Shaping)
-            && let Some(members) = self.selected_fastener_pair(ui.ctx())
-        {
-            let label = self.saved_joint_for_pair(members).map_or_else(
-                || tr!("joinery.create_joinery").to_owned(),
-                |id| tr!("joinery.edit_wood_joint", id = id),
-            );
-            item(ui, &label, true, ContextAction::WoodJoinery);
-            ui.separator();
-        }
-        if fasteners::AVAILABLE {
-            let pair_editable = self.selected_fastener_pair(ui.ctx()).is_some();
-            item(ui, tr!("context_menu.automatic_fasteners"), pair_editable, ContextAction::AutomaticFasteners);
-            ui.separator();
-        }
-        item(ui, tr!("context_menu.cut"), editable, ContextAction::Cut);
-        item(ui, tr!("context_menu.copy"), selected, ContextAction::Copy);
-        item(ui, tr!("context_menu.duplicate"), editable, ContextAction::Duplicate);
-        item(ui, tr!("context_menu.paste"), self.clipboard.is_some(), ContextAction::Paste);
-        item(
-            ui,
-            tr!("context_menu.paste_in_place"),
-            self.clipboard.is_some(),
-            ContextAction::PasteInPlace,
-        );
-        item(ui, tr!("common.delete"), editable, ContextAction::Delete);
-        ui.separator();
-        item(
-            ui,
-            tr!("context_menu.clean_aligned_vertices"),
-            editable,
-            ContextAction::CleanAligned,
-        );
-        ui.separator();
         if self
             .selected
             .iter()

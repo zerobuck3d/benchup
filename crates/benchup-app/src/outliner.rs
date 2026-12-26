@@ -3562,7 +3562,8 @@ impl BenchUpApp {
                 self.context_position = None;
             }
             self.context_menu_with(&response, |app, ui| {
-                if let OutlinerMenuTarget::Entity(id) = target {
+                let cut_list = app.main_section == MainSection::CutList;
+                if !cut_list && let OutlinerMenuTarget::Entity(id) = target {
                     app.outliner_joint_delete_items(ui, id);
                 }
                 let geometry = matches!(target, OutlinerMenuTarget::RootGeometry);
@@ -3570,6 +3571,9 @@ impl BenchUpApp {
                     || app.selected.iter().any(|&id| {
                         has_outliner_children(&app.doc.model, id, show_geometry)
                     });
+                if cut_list && (!has_children || app.outliner_cache.filtered_objects.is_some()) {
+                    return;
+                }
                 ui.separator();
                 for (label, open) in [
                     (tr!("outliner.expand_children"), true),
