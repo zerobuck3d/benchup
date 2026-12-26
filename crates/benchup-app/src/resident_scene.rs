@@ -36,6 +36,7 @@ struct FaceVertex {
 struct SurfaceVertex {
     grain: [f32; 3],
     finish: [u8; 4],
+    direction: [f32; 3],
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -459,7 +460,10 @@ pub(crate) fn supported_capture(key: &SceneKey, model: &Model, faces: &FaceCache
         }
     }
     let d = &key.display;
-    model.faces.len() >= 1024
+    // A pull changes the model on every pointer move. Even medium-sized
+    // assemblies benefit from retaining the stationary geometry in this case.
+    let pulling = key.tool == benchup_core::Tool::PushPull && !paper;
+    (model.faces.len() >= 1024 || (pulling && model.faces.len() >= 128))
         && faces.max_edge_faces <= 4
         && (matches!(d.face_style, benchup_core::FaceStyle::Materials | benchup_core::FaceStyle::Shaded)
             || (paper && d.face_style == benchup_core::FaceStyle::HiddenLine && !d.shadows))
@@ -472,7 +476,7 @@ pub(crate) fn supported_capture(key: &SceneKey, model: &Model, faces: &FaceCache
             || d.back_edges
             || d.endpoints
             || d.extensions
-            || d.grain_direction
+            || (d.grain_direction && !pulling)
             || d.hidden_geometry
             || d.hidden_objects
             || d.section_planes
@@ -576,14 +580,16 @@ impl SceneCache {
                 if catalog_changed {
                     dirty.extend(&model.routing_appearance.faces);
                 }
-                if key.surface_catalog.is_some() || self.resident.source_catalog.is_some() {
+                if key.display.grain_direction || key.surface_catalog.is_some() || self.resident.source_catalog.is_some() {
                     let source = self.resident.source.as_ref().unwrap();
                     // Only treatments and the part's grain direction change
                     // baked attributes independently of the affected vertices.
                     let mut touched = std::collections::BTreeSet::new();
                     for (&id, object) in &model.objects {
                         if (catalog_changed && (object.stock_material_id.is_some() || object.stock_material.is_some()))
-                            || source.objects.get(&id).is_some_and(|before| appearance_changed(before, object))
+                            || source.objects.get(&id).is_some_and(|before| appearance_changed(before, object)
+                                || (key.display.grain_direction && (before.world_grain_axis() != object.world_grain_axis()
+                                    || before.entities != object.entities)))
                         {
                             touched.insert(id);
                         }
@@ -873,15 +879,27 @@ impl Geometry {
                 (cached.triangles.as_slice(), &[][..], None),
                 |glue| (glue.bare.as_slice(), glue.coated.as_slice(), Some(glue.material)),
             );
+            let direction = if key.display.grain_direction && !model.routing_appearance.faces.contains(&face.id) {
+                std::iter::successors(entities.parent(face.id), |id| entities.parent(*id))
+                    .find_map(|id| model.objects.get(&id)?.world_grain_axis())
+                    .and_then(|axis| cached.grain_frame(axis))
+            } else {
+                None
+            };
             for (triangle, finish) in bare.iter().map(|triangle| (triangle, finish))
                 .chain(coated.iter().map(|triangle| (triangle, glue)))
             {
                 for &p in triangle {
-                    if let Some(surface) = finish.filter(|_| !paper) {
+                    let surface = finish.filter(|_| !paper);
+                    if surface.is_some() || direction.is_some() {
                         material_vertices.resize(vertices.len(), SurfaceVertex::default());
                         material_vertices.push(SurfaceVertex {
-                            grain: surface.coordinates(p),
-                            finish: surface.params,
+                            grain: surface.map_or([0.; 3], |material| material.coordinates(p)),
+                            finish: surface.map_or([0; 4], |material| material.params),
+                            direction: direction.map_or([0.; 3], |(anchor, along, across, end)| {
+                                let delta = (p - anchor) * 10.;
+                                [delta.dot(along) as f32, delta.dot(across) as f32, if end { 1. } else { -1. }]
+                            }),
                         });
                     }
                     vertices.push(FaceVertex {
@@ -1140,7 +1158,7 @@ pub(super) fn install(
         bind_group_layouts: &[Some(&layout), Some(&visibility_layout)],
         immediate_size: 0,
     });
-    let material_attributes = wgpu::vertex_attr_array![6=>Float32x3,7=>Unorm8x4];
+    let material_attributes = wgpu::vertex_attr_array![6=>Float32x3,7=>Unorm8x4,8=>Float32x3];
     use Pass::*;
     #[derive(Clone, Copy)]
     enum Pass {

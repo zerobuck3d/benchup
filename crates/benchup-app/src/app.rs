@@ -7758,7 +7758,19 @@ impl BenchUpApp {
             .visible
             .then(|| self.general_settings.volume.bounds());
         let has_joint_preview = joint_preview.is_some();
-        let key = ((self.modeling.is_none() || self.tool == Tool::Scale)
+        // Resolve selection against the stock preview. Derived faces from
+        // other boards can have higher IDs than any face of the extrusion.
+        let pull_selection = self.modeling.as_ref()
+            .filter(|_| self.tool == Tool::PushPull && self.history_preview.is_none())
+            .map(|edit| {
+                let cap = edit.preview.as_ref().and_then(|preview| {
+                    preview.faces.keys().rev().copied().find(|id| {
+                        !edit.base.faces.contains_key(id) && preview.parent(*id) == preview.edit_context
+                    })
+                }).or(edit.face);
+                cap.into_iter().collect::<BTreeSet<_>>()
+            });
+        let key = ((self.modeling.is_none() || self.tool == Tool::Scale || pull_selection.is_some())
             && self.grain_anchor.is_none()
             && self.paste_preview.is_none()
             && (self.measurement.is_none()
@@ -7782,7 +7794,7 @@ impl BenchUpApp {
             dark: ui.visuals().dark_mode,
             reference_bounds,
             tool: self.tool,
-            selected: selected.clone(),
+            selected: pull_selection.as_ref().unwrap_or(selected).clone(),
             hidden_wireframes: hidden_wireframes.clone(),
             hover,
             outliner_hover: rendered_hover.clone(),
@@ -7795,7 +7807,7 @@ impl BenchUpApp {
                 _ => BTreeSet::new(),
             },
         });
-        if model.faces.len() >= 1024 {
+        if model.faces.len() >= 1024 || self.tool == Tool::PushPull {
             self.face_cache.update_for_revision(model, cache_revision);
         }
         self.scene_cache.agent_effects = if self.history_preview.is_none() {
@@ -7872,22 +7884,8 @@ impl BenchUpApp {
             };
             let selected_entities = if self.history_preview.is_some() {
                 BTreeSet::new()
-            } else if let Some(edit) = self
-                .modeling
-                .as_ref()
-                .filter(|_| self.tool == Tool::PushPull)
-            {
-                let cap = model
-                    .faces
-                    .keys()
-                    .filter(|id| {
-                        !edit.base.faces.contains_key(id)
-                            && model.parent(**id) == model.edit_context
-                    })
-                    .next_back()
-                    .copied()
-                    .or(edit.face);
-                cap.into_iter().collect()
+            } else if let Some(pull_selection) = pull_selection {
+                pull_selection
             } else if let Some(edit) = self.modeling.as_ref().filter(|edit| edit.copy) {
                 let copies = model
                     .selectable_entities()

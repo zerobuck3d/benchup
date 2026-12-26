@@ -578,3 +578,63 @@ fn floating_push_pull_box_adds_the_total_only_for_extruded_faces() {
     h.app.modeling.as_mut().unwrap().pull_depth = 0.;
     assert_eq!(h.app.dimension_note(), None);
 }
+
+#[test]
+fn birdhouse_rectangle_extrusion_retains_the_assembly_and_tracks_each_preview() {
+    birdhouse_pull(false);
+}
+
+#[test]
+fn birdhouse_rectangle_extrusion_after_ungrouping() {
+    birdhouse_pull(true);
+}
+
+fn birdhouse_pull(ungroup: bool) {
+    let mut h = Harness::new();
+    h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/start/birdhouse.bup")).unwrap();
+    h.app.doc.camera.distance = 1.1;
+    h.app.doc.camera.target.x = 0.17;
+    h.app.doc.camera.pitch = 0.65;
+    let a = DVec3::new(0.25, 0.02, 0.);
+    let b = DVec3::new(0.38, 0.14, 0.);
+    let center = (a + b) * 0.5;
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.key(Key::R);
+    h.click(h.at(a));
+    h.click(h.at(b));
+    let group = *h.app.selected.first().unwrap();
+    if ungroup {
+        h.app.context_action(&h.ctx, ContextAction::Ungroup);
+        assert!(!h.app.doc.model.objects.contains_key(&group));
+    }
+    let before = h.app.doc.model.clone();
+    h.key(Key::P);
+    h.click(h.at(center));
+    let builds = h.app.scene_cache.resident_builds();
+    assert!(builds > 0);
+    let assembly = h.app.render_model.shared();
+    assert!(assembly.faces.len() > before.faces.len());
+    for i in 1..=12 {
+        let pos = h.at(center + DVec3::Z * (0.03 + 0.01 * i as f64));
+        let revision = h.app.render_model.revision();
+        h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);
+        let preview = h.app.modeling.as_ref().unwrap().preview.as_ref().unwrap();
+        let displayed = h.app.render_model.shared();
+        assert_eq!(displayed.faces.len(), assembly.faces.len() + 5);
+        let parent = (!ungroup).then_some(group);
+        let faces = preview.faces.keys().copied()
+            .filter(|&id| preview.parent(id) == parent)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(faces.len(), 6);
+        assert_eq!(displayed.copy_entities(&faces).vertices, preview.copy_entities(&faces).vertices);
+        assert_eq!(h.app.scene_cache.resident_builds(), builds);
+        assert!(h.app.render_model.revision() <= revision + 1, "hover replaced the machined scene");
+    }
+    h.click(h.at(center + DVec3::Z * 0.15));
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.model.faces.len(), before.faces.len() + 5);
+    assert_eq!(h.app.doc.model.objects.contains_key(&group), !ungroup);
+    assert_eq!(h.app.doc.model.connections, before.connections);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
