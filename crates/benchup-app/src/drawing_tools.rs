@@ -333,7 +333,7 @@ impl State {
                 if compact {
                     glyph(ui.painter(), rect, method, ink);
                 } else {
-                    tool_rail::paint_rail_button(ui, rect, label, "", ink, |p, r| {
+                    tool_rail::paint_rail_button(ui, rect, label, ink, |p, r| {
                         glyph(p, r, method, ink)
                     });
                 }

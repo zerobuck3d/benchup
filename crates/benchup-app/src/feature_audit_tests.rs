@@ -959,7 +959,7 @@ fn edit_environment_color(key: &str) {
     h.app.doc.display.environment_horizon = key != "background";
     let before = serde_json::to_value(&h.app.doc.display).unwrap()[key].clone();
     let actual =
-        crate::environment::for_theme(&h.app.doc.display, h.ctx.global_style().visuals.dark_mode);
+        crate::environment::for_theme(&h.app.doc.display, Appearance::of(&h.ctx));
     let actual = serde_json::to_value(actual).unwrap()[key].clone();
     let rgb = [
         actual[0].as_u64().unwrap() as u8,

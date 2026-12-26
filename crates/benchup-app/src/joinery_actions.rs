@@ -67,6 +67,7 @@ impl BenchUpApp {
         if self.joinery_edit_members().and_then(|members| self.draft_extension(members)).is_some() {
             self.joinery.create_overlap = false;
         }
+        self.joinery_dialog.pending = None;
         self.joinery_dialog.preview = None;
         if let Some(edit) = &self.joinery_dialog.saved_edit {
             self.joinery_dialog.saved_edit = SavedEdit::from_connection(edit.id, &edit.original);
@@ -189,7 +190,9 @@ impl BenchUpApp {
         if (choose_all && !all) || (choose_one && all) {
             self.joinery.apply_matching = choose_all;
             self.update_joint_scope(&ctx);
-            if self.joinery_dialog.preview.is_some() {
+            if self.joint_draft_dirty() && let Some(edit) = &self.joinery_dialog.saved_edit {
+                self.refresh_saved_preview(&ctx, edit.id);
+            } else if self.joinery_dialog.preview.is_some() {
                 self.refresh_joint_preview();
                 let revision = self.document_revision(&ctx);
                 self.inspect_joint(revision);
@@ -206,6 +209,7 @@ impl BenchUpApp {
             .preview
             .as_ref()
             .is_some_and(|p| p.result.is_ok())
+            && self.joinery_dialog.pending.is_none()
             && self.active_defect(members).is_none();
         let dirty = self.joint_draft_dirty();
         let colors = ControlPalette::for_ui(ui);

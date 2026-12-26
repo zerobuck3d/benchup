@@ -3138,12 +3138,12 @@ impl BenchUpApp {
         let focus_search = button.clicked() && open && !ui.input(|i| i.has_touch_screen());
         let screen = ui.ctx().content_rect();
         let width = (screen.width() - 36.).clamp(1., 336.);
-        egui::Popup::menu(&button)
+        crate::menu::popup(&button)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .gap(5.)
             .width(width + 24.)
-            .frame(egui::Frame::popup(ui.style()).inner_margin(12).corner_radius(10))
+            .frame(crate::menu::frame(ui, 12))
             .accessible_name(label)
             .show(|ui| {
                 ui.set_width(width);
@@ -3547,7 +3547,8 @@ impl BenchUpApp {
                 self.context_position = None;
             }
             self.context_menu_with(&response, |app, ui| {
-                if let OutlinerMenuTarget::Entity(id) = target {
+                let cut_list = app.main_section == MainSection::CutList;
+                if !cut_list && let OutlinerMenuTarget::Entity(id) = target {
                     app.outliner_joint_delete_items(ui, id);
                 }
                 let geometry = matches!(target, OutlinerMenuTarget::RootGeometry);
@@ -3555,6 +3556,9 @@ impl BenchUpApp {
                     || app.selected.iter().any(|&id| {
                         has_outliner_children(&app.doc.model, id, show_geometry)
                     });
+                if cut_list && (!has_children || app.outliner_cache.filtered_objects.is_some()) {
+                    return;
+                }
                 ui.separator();
                 for (label, open) in [
                     (tr!("outliner.expand_children"), true),

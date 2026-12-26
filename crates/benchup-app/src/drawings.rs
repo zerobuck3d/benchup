@@ -39,6 +39,9 @@ use benchup_core::document::{DrawingTool, DrawingTolerance, DrawingTolerances};
 #[path = "drawing_part_groups.rs"]
 mod part_groups;
 use part_groups::PartGroups;
+#[path = "drawings_agent.rs"]
+mod agent;
+pub(super) use agent::{AgentSet, call as agent_call, geometry as agent_geometry};
 
 // Screenshot view indices in DrawingSheet field order (views, then additional_views).
 const VIEWS: [usize; 7] = [1, 2, 5, 7, 3, 4, 6];
@@ -605,12 +608,6 @@ impl SectionContents<Section> for Sections<'_> {
                     .any(|sheet| !sheet.blank && !sheet.exploded && sheet.object.is_none());
                 let can_add_exploded = model.objects.len() >= 2
                     && !set.sheets.iter().any(|sheet| sheet.exploded);
-                let exploded_sheet = || DrawingSheet {
-                    exploded: true,
-                    views: [false, false, false, true],
-                    dimensions: false,
-                    ..Default::default()
-                };
                 let groups = self.geometry.part_groups();
                 let existing = part_sheet_representatives(set, groups);
                 let marks = self.geometry.cut_list_marks(self.cut_layout);
@@ -937,7 +934,7 @@ impl SectionContents<Section> for Sections<'_> {
                             Some(n) if ![2, 5, 10].contains(&n) => format!("1:{n}"),
                             _ => "…".to_owned(),
                         };
-                        ui.menu_button(label, |ui| {
+                        crate::menu::button(ui, egui::Button::new(label), egui::PopupCloseBehavior::CloseOnClick, |ui| {
                             for n in [1, 20, 50, 100] {
                                 if ui
                                     .selectable_value(
@@ -951,7 +948,6 @@ impl SectionContents<Section> for Sections<'_> {
                                 }
                             }
                         })
-                        .response
                         .accessible_name(tr!("tools.scale"));
                     });
                     if !sheet.exploded {
@@ -1003,7 +999,7 @@ impl SectionContents<Section> for Sections<'_> {
                         Paper::A5 | Paper::Legal => self.prefs.paper.label(),
                         _ => "…",
                     };
-                    ui.menu_button(label, |ui| {
+                    crate::menu::button(ui, egui::Button::new(label), egui::PopupCloseBehavior::CloseOnClick, |ui| {
                         for p in [Paper::A5, Paper::Legal] {
                             if ui
                                 .selectable_value(&mut self.prefs.paper, p, p.label())
@@ -1013,7 +1009,6 @@ impl SectionContents<Section> for Sections<'_> {
                             }
                         }
                     })
-                    .response
                     .accessible_name(tr!("screenshot_dialog.paper_size"));
                 });
                 workshop_controls::group(ui, |ui| {
@@ -1181,6 +1176,16 @@ fn consolidate_part_sheets(set: &mut DrawingSet, groups: &PartGroups, current: &
     });
 }
 
+/// A new exploded sheet shows the isometric view without dimensions.
+fn exploded_sheet() -> DrawingSheet {
+    DrawingSheet {
+        exploded: true,
+        views: [false, false, false, true],
+        dimensions: false,
+        ..Default::default()
+    }
+}
+
 fn marked_part_name(mark: &str, name: &str) -> String {
     let name = name.trim();
     if name.is_empty() {
@@ -1198,7 +1203,7 @@ struct Scene {
     geometry: Arc<SheetGeometry>,
 }
 
-struct SheetGeometry {
+pub(super) struct SheetGeometry {
     stock: Arc<Model>,
     evaluated: [OnceLock<benchup_core::joinery::GeometryEvaluation>; 3],
     part_groups: OnceLock<PartGroups>,
@@ -2017,12 +2022,12 @@ pub(super) fn paint_extents(
 fn preview_controls(ui: &mut egui::Ui, doc: &Document, prefs: &mut Preferences) {
     let stacked = ui.available_width() < 450.;
     egui::Panel::top("drawings_preview_controls")
-        .exact_size(if stacked { 100. } else { 58. })
+        .exact_size(if stacked { 84. } else { 47. })
         .show_separator_line(true)
         .frame(
             egui::Frame::new()
                 .fill(Palette::sidebar_fill(ui))
-                .inner_margin(egui::Margin::symmetric(12, 10)),
+                .inner_margin(egui::Margin::symmetric(12, 7)),
         )
         .show(ui, |ui| {
             workshop_controls::controls(ui);
@@ -2066,11 +2071,11 @@ fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
         title = current_title
     );
     let selector_width = (ui.available_width() - 74.).max(40.);
-    crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {
+    crate::theme::segment_group(ui, |ui| {
         if ui
             .add_enabled(
                 index > 0,
-                egui::Button::new("‹").min_size(egui::vec2(30., 32.)),
+                egui::Button::new("‹").min_size(egui::vec2(30., 26.)),
             )
             .accessible_name(tr!("drawings.previous"))
             .on_hover_text(tr!("drawings.previous"))
@@ -2079,7 +2084,7 @@ fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
             *current = index - 1;
         }
         ui.allocate_ui_with_layout(
-            egui::vec2(selector_width, 32.),
+            egui::vec2(selector_width, 26.),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 crate::theme::borderless_select_box("drawings_sheet_picker")
@@ -2103,7 +2108,7 @@ fn sheet_navigation(ui: &mut egui::Ui, doc: &Document, current: &mut usize) {
         if ui
             .add_enabled(
                 index + 1 < count,
-                egui::Button::new("›").min_size(egui::vec2(30., 32.)),
+                egui::Button::new("›").min_size(egui::vec2(30., 26.)),
             )
             .accessible_name(tr!("drawings.next"))
             .on_hover_text(tr!("drawings.next"))
@@ -2119,7 +2124,7 @@ fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
     if ui
         .add(
             icons::labeled_button("fit", tr!("drawings.fit_page"), color)
-                .min_size(egui::vec2(0., 36.))
+                .min_size(egui::vec2(0., 32.))
                 .selected(prefs.zoom == 100. && prefs.pan == Vec2::ZERO),
         )
         .clicked()
@@ -2128,11 +2133,11 @@ fn preview_zoom_controls(ui: &mut egui::Ui, prefs: &mut Preferences) {
         prefs.pan = Vec2::ZERO;
     }
     ui.allocate_ui_with_layout(
-        egui::vec2(152., 38.),
+        egui::vec2(152., 32.),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            crate::theme::segment_group_sized(ui, 2, 32., egui::vec2(7., 3.), |ui| {
-                let button_size = egui::vec2(30., 32.);
+            crate::theme::segment_group(ui, |ui| {
+                let button_size = egui::vec2(30., 26.);
                 if ui
                     .add_enabled(
                         prefs.zoom > MIN_PREVIEW_ZOOM,
@@ -2323,12 +2328,7 @@ impl BenchUpApp {
                 break;
             }
         }
-        let colors = Palette::for_ui(ui);
-        let desk = if ui.visuals().dark_mode {
-            colors.canvas
-        } else {
-            Color32::from_rgb(232, 229, 224)
-        };
+        let desk = Surfaces::for_ui(ui).desk;
         let rail_height = if self.doc.display.tool_tooltips || sheet.exploded { 122_f32 } else { 92. };
         let mut added_annotation = None;
         let footer = {
@@ -3048,6 +3048,37 @@ mod tests {
         assert!(scene.shrink(INDICATOR_RADIUS).contains(second));
         assert!((first.distance(anchor) - 45.).abs() < 0.01);
         assert!(first.distance(second) >= 2. * INDICATOR_RADIUS + 5.);
+    }
+
+    #[test]
+    fn preview_controls_share_one_height() {
+        use crate::test_ui::ContextExt as _;
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut doc = Document::default();
+        doc.drawings.sheets.push(Default::default());
+        let mut prefs = Preferences { zoom: 125., ..Default::default() };
+        let mut heights = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900., 400.))),
+                ..Default::default()
+            };
+            let output = ctx.run_test_ui(input, |ui| preview_controls(ui, &doc, &mut prefs));
+            heights.clear();
+            for shape in &output.shapes {
+                if let egui::Shape::Rect(rect) = &shape.shape
+                    && rect.stroke.width > 0.
+                    && rect.stroke.color.a() > 0
+                {
+                    heights.push(rect.rect.height());
+                }
+            }
+        }
+        // The sheet picker, the zoom group and Fit page.
+        assert_eq!(heights.len(), 3, "{heights:?}");
+        assert!(heights.iter().all(|height| (height - heights[0]).abs() <= 2.), "{heights:?}");
+        assert!(heights.iter().all(|height| (30. ..=32.).contains(height)), "{heights:?}");
     }
 
     #[test]

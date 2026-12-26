@@ -1494,14 +1494,17 @@ impl SectionContents<InspectorSection> for BenchUpApp {
                 action.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
                 });
-                egui::Popup::menu(&action)
+                crate::menu::popup(&action)
                     .align(egui::emath::RectAlign::BOTTOM_END)
-                    .style(Self::menu_style)
                     .show(|ui| {
                         if ui
                             .add_enabled(
                                 !self.project.blocked(),
-                                egui::Button::new(tr!("inspector_docking.generate_pdf")),
+                                Self::menu_item_button(
+                                    ui,
+                                    tr!("inspector_docking.generate_pdf"),
+                                    Some("export_pdf"),
+                                ),
                             )
                             .on_hover_text(tr!("inspector_docking.export_time_and_cost_estimates_as_pdf"))
                             .clicked()

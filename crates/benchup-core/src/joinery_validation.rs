@@ -1,7 +1,7 @@
 //! Non-destructive checks on full, machined stock, before inspection clipping.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum JointFault {
     Detached,
     Interference,
@@ -24,7 +24,7 @@ impl JointFault {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct JointDefect {
     pub fault: JointFault,
     /// A fragment belongs to one board. A shared cut volume belongs to both.
@@ -262,7 +262,7 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{board_at, pair};
+    use super::super::tests::{board_at, pair, pair_settings};
     use super::*;
 
     #[test]
@@ -414,10 +414,7 @@ mod tests {
         let overlap = stock.prepare_joinery(members).unwrap().overlap();
         for kind in JointKind::ALL {
             let mut result = stock.clone();
-            let settings = JointSettings {
-                kind,
-                ..Default::default()
-            };
+            let settings = pair_settings(kind);
             result
                 .test_cut_joint(members, &settings)
                 .unwrap_or_else(|e| panic!("{kind:?}: {e}"));

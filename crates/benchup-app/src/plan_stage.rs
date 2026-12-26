@@ -8,6 +8,10 @@ use benchup_core::{connections::ConnectionOperation, document::PlanStep};
 use serde::{Deserialize, Serialize};
 use sidebar::{DockSection, InspectorSide, SectionContents};
 
+#[path = "plan_agent.rs"]
+mod agent;
+pub(super) use agent::AgentPlan;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Section {
@@ -314,7 +318,7 @@ fn printable(steps: &[Step], model: &Model, options: &Preferences) -> Vec<(Strin
 
 #[derive(Default)]
 pub(super) struct Cache {
-    preview_stamp: Option<(u64, bool, f32, benchup_core::DisplaySettings)>,
+    preview_stamp: Option<(u64, Appearance, f32, benchup_core::DisplaySettings)>,
     capture: Option<screenshot_dialog::Capture>,
     image: Option<egui::TextureHandle>,
     preview_error: Option<String>,
@@ -340,13 +344,13 @@ impl Cache {
         let Some((device, queue)) = app.screenshot_gpu.as_ref() else {
             return;
         };
-        let dark = ctx.global_style().visuals.dark_mode;
+        let appearance = Appearance::of(ctx);
         if !self
             .preview_stamp
             .as_ref()
-            .is_some_and(|(r, d, p, s)| *r == revision && *d == dark && *p == ctx.pixels_per_point() && *s == app.doc.display)
+            .is_some_and(|(r, d, p, s)| *r == revision && *d == appearance && *p == ctx.pixels_per_point() && *s == app.doc.display)
         {
-            self.preview_stamp = Some((revision, dark, ctx.pixels_per_point(), app.doc.display.clone()));
+            self.preview_stamp = Some((revision, appearance, ctx.pixels_per_point(), app.doc.display.clone()));
             self.image = None;
             self.preview_error = None;
             self.capture = match screenshot_dialog::Capture::model_preview(
@@ -686,11 +690,7 @@ impl Panels<'_> {
         ui.with_layout(row_layout, |ui| {
             let card_width = if stacked { width } else { width * 0.67 };
             ui.spacing_mut().item_spacing.x = 12.;
-            card.fill(if ui.visuals().dark_mode {
-                colors.paper
-            } else {
-                Color32::from_rgb(237, 236, 229)
-            })
+            card.fill(Surfaces::for_ui(ui).plan_preview)
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width((card_width - 30.).max(1.));
@@ -1195,15 +1195,10 @@ impl BenchUpApp {
             print: false,
         };
         layout.show_stage_sidebars(ui, &mut widths, 360., &mut panels);
-        let colors = Palette::for_ui(ui);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(if ui.visuals().dark_mode {
-                        colors.canvas
-                    } else {
-                        Color32::from_rgb(246, 245, 242)
-                    })
+                    .fill(Surfaces::for_ui(ui).plan)
                     .inner_margin(0),
             )
             .show(ui, |ui| {

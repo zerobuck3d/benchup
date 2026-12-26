@@ -67,6 +67,8 @@ impl BenchUpApp {
         // The locator models small furniture assemblies with board footprints.
         // Bound thumbnail work on large documents; full-scene navigation remains available.
         let mut overlays = options.map_or(views, |bar| views.union(bar));
+        let mut status_space = rect.shrink(16.);
+        status_space.min.y = overlays.bottom() + 16.;
         if rect.width() >= 460.
             && rect.height() >= 340.
             && self.doc.model.objects.len() <= 128
@@ -87,9 +89,11 @@ impl BenchUpApp {
                         .show(ui, |ui| self.joinery_location(ui, members));
                 });
             overlays = overlays.union(location.response.rect);
+            status_space.min.x = location.response.rect.right() + 8.;
         }
+        let mut below = overlays.bottom();
         if rect.width() > 660.
-            && let Some(pair) = self.joinery_edit_members()
+            && let Some(pair) = members
         {
             let names = pair.map(|id| {
                 self.doc
@@ -101,7 +105,7 @@ impl BenchUpApp {
             });
             let label = names.join(" → ");
             let top = options.map_or(views.bottom(), |bar| bar.bottom()) + 16.;
-            egui::Area::new(egui::Id::unique("joinery_pair_caption"))
+            let caption = egui::Area::new(egui::Id::unique("joinery_pair_caption"))
                 .order(egui::Order::Foreground)
                 .pivot(Align2::RIGHT_TOP)
                 .fixed_pos(egui::pos2(rect.right() - 16., top))
@@ -116,6 +120,34 @@ impl BenchUpApp {
                         .show(ui, |ui| {
                             ui.set_max_width(rect.width() - 290.);
                             ui.add(egui::Label::new(label).truncate());
+                        });
+                });
+            status_space.max.x = caption.response.rect.left() - 8.;
+            below = below.max(caption.response.rect.bottom());
+        }
+        if members.is_some() && self.joinery_dialog.pending.is_some() {
+            // Keep the status clear of both the locator and the board names.
+            if status_space.width() < 180. {
+                status_space = rect.shrink(16.);
+                status_space.min.y = below + 8.;
+            }
+            egui::Area::new(egui::Id::unique("joinery_recalculating"))
+                .order(egui::Order::Foreground)
+                .pivot(Align2::CENTER_TOP)
+                .fixed_pos(status_space.center_top())
+                .constrain_to(rect)
+                .interactable(false)
+                .movable(false)
+                .fade_in(false)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style())
+                        .corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(12, 7))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Spinner::new().size(18.));
+                                ui.label(tr!("joinery.recalculating"));
+                            });
                         });
                 });
         }
@@ -230,6 +262,7 @@ impl BenchUpApp {
             .as_ref()
             .is_none_or(|edit| edit.id != id || edit.original != original)
         {
+            self.joinery_dialog.pending = None;
             self.joinery_dialog.preview = None;
             self.joinery_dialog.saved_edit = SavedEdit::from_connection(id, &original);
         }
@@ -260,10 +293,9 @@ impl BenchUpApp {
         let dirty = edit.members != original.members || &edit.settings != settings;
         self.update_joint_scope(&ctx);
         if dirty && eligible {
-            if self.refresh_joint_preview() {
-                ctx.request_repaint();
-            }
+            self.refresh_saved_preview(&ctx, id);
         } else {
+            self.joinery_dialog.pending = None;
             self.joinery_dialog.preview = None;
         }
         if let Some(stock) = self

@@ -338,6 +338,12 @@ impl BenchUpApp {
                     ],
                 );
             }
+            if self.general_settings.hold_space_to_pan {
+                navigation.rows.insert(
+                    2,
+                    (tr!("shortcuts.pan_from_any_tool"), tr!("shortcuts.hold_space_drag").to_owned()),
+                );
+            }
             navigation.rows.extend(
                 MainSection::NUMBERED.into_iter().zip(SECTION_KEYS)
                     .map(|(section, key)| (section.label(), key.name().to_owned())),

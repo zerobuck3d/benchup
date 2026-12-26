@@ -1,6 +1,7 @@
 use eframe::{egui, egui_wgpu, wgpu};
 use egui::{Color32, Rect};
 use crate::app::JoineryScope;
+use crate::color_theme::Appearance;
 use crate::app::surface_appearance::{Catalog, FaceMaterial};
 use benchup_core::{Camera, CameraView, DVec2, DVec3, Face, Model};
 use std::collections::BTreeMap;
@@ -287,7 +288,7 @@ pub struct SceneKey {
     pub pixels_per_point: f32,
     pub display: benchup_core::DisplaySettings,
     pub(crate) surface_catalog: Option<Arc<Catalog>>,
-    pub dark: bool,
+    pub(crate) appearance: Appearance,
     pub tool: benchup_core::Tool,
     pub selected: std::collections::BTreeSet<u64>,
     pub hidden_wireframes: std::collections::BTreeSet<u64>,
@@ -374,7 +375,7 @@ pub(crate) fn scale_preview_supported(camera: &Camera, display: &benchup_core::D
     resident_supported(&SceneKey {
         stage_joint: false, joinery_members: None, joint_preview: None, model_revision: 0,
         edit_context: model.edit_context, camera: camera.clone(), size: DVec2::ONE,
-        pixels_per_point: 1., display: display.clone(), surface_catalog: None, dark: false,
+        pixels_per_point: 1., display: display.clone(), surface_catalog: None, appearance: Appearance::original(false),
         tool: benchup_core::Tool::Scale, selected: Default::default(), hover: None,
         hidden_wireframes: Default::default(),
         outliner_hover: Default::default(), solid_sidebar_hover: false, erasing: Default::default(), reference_bounds: None,
@@ -1505,34 +1506,7 @@ impl Mesh {
         color: Color32,
         opaque_surface: bool,
     ) {
-        let Some(plane) = face.plane else { return };
-        let tangent = axis - plane.normal * plane.normal.dot(axis);
-        let end_grain = tangent.length_squared() < 1e-8;
-        let along = if end_grain {
-            plane.u
-        } else {
-            // Reversing an unoriented axis must not mirror the pattern.
-            let u = tangent.dot(plane.u);
-            let v = tangent.dot(plane.v);
-            let sign = if u.abs() >= v.abs() { u } else { v };
-            tangent.normalize() * sign.signum()
-        };
-        let across = plane.normal.cross(along);
-        // Anchor the pattern inside the face even when the outline's mean
-        // falls in a hole or outside a concave boundary.
-        let anchor = if face.contains_point(face.center) {
-            face.center
-        } else {
-            let Some(triangle) = face.triangles.iter().max_by(|[a, b, c], [d, e, f]| {
-                (*b - *a)
-                    .cross(*c - *a)
-                    .length_squared()
-                    .total_cmp(&(*e - *d).cross(*f - *d).length_squared())
-            }) else {
-                return;
-            };
-            triangle.iter().sum::<DVec3>() / 3.
-        };
+        let Some((anchor, along, across, end_grain)) = face.grain_frame(axis) else { return };
         let project = |point: DVec3| {
             let delta = point - anchor;
             DVec2::new(delta.dot(along), delta.dot(across))
@@ -2033,9 +2007,9 @@ impl Mesh {
         {
             let end = direction * length;
             let color = Color32::from_rgb(r, g, b);
-            // Keep both halves distinct from the subpixel grid strokes.
-            self.axis_line(&fade, -end, DVec3::ZERO, 1.5, color.gamma_multiply(0.6));
-            self.axis_line(&fade, DVec3::ZERO, end, 2., color.gamma_multiply(0.95));
+            // Quiet reference lines that still stand out from the grid strokes.
+            self.axis_line(&fade, -end, DVec3::ZERO, 1.25, color.gamma_multiply(0.35));
+            self.axis_line(&fade, DVec3::ZERO, end, 1.5, color.gamma_multiply(0.65));
         }
     }
 
@@ -4134,6 +4108,38 @@ pub(crate) struct GlueMesh {
     pub(crate) bare: Vec<[DVec3; 3]>,
     pub(crate) coated: Vec<[DVec3; 3]>,
 }
+impl CachedFace {
+    fn grain_frame(&self, axis: DVec3) -> Option<(DVec3, DVec3, DVec3, bool)> {
+        let plane = self.plane?;
+        let tangent = axis - plane.normal * plane.normal.dot(axis);
+        let end_grain = tangent.length_squared() < 1e-8;
+        let along = if end_grain {
+            plane.u
+        } else {
+            // Reversing an unoriented axis must not mirror the pattern.
+            let u = tangent.dot(plane.u);
+            let v = tangent.dot(plane.v);
+            let sign = if u.abs() >= v.abs() { u } else { v };
+            tangent.normalize() * sign.signum()
+        };
+        let across = plane.normal.cross(along);
+        // Anchor the pattern inside the face even when the outline's mean
+        // falls in a hole or outside a concave boundary.
+        let anchor = if self.contains_point(self.center) {
+            self.center
+        } else {
+            let triangle = self.triangles.iter().max_by(|[a, b, c], [d, e, f]| {
+                (*b - *a)
+                    .cross(*c - *a)
+                    .length_squared()
+                    .total_cmp(&(*e - *d).cross(*f - *d).length_squared())
+            })?;
+            triangle.iter().sum::<DVec3>() / 3.
+        };
+        Some((anchor, along, across, end_grain))
+    }
+}
+
 impl FaceCache {
     /// Picking also tracks loose edges, which need not change face geometry.
     pub(crate) fn source_revision(&self) -> Option<u64> { self.source_revision }
@@ -8609,7 +8615,7 @@ mod reference_axis_tests {
         let mut mesh = Mesh::new(&camera, size);
         mesh.world_axes(&camera, &display);
         for [r, g, b] in display.axis_colors {
-            let color = Color32::from_rgb(r, g, b).gamma_multiply(0.95).to_array();
+            let color = Color32::from_rgb(r, g, b).gamma_multiply(0.65).to_array();
             assert!(mesh.vertices.iter().any(|vertex| vertex.color == color));
         }
         display.axes = false;

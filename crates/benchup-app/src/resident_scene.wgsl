@@ -100,6 +100,7 @@ struct FaceOutput {
     @location(5) grain: vec3<f32>,
     @location(6) @interpolate(flat) finish: vec4<f32>,
     @location(9) world: vec3<f32>,
+    @location(10) direction: vec3<f32>,
 }
 fn target_color(color: vec4<f32>) -> vec4<f32> {
     if camera.flags.x == 0.0 { return color; }
@@ -151,6 +152,7 @@ fn surface_vertex(position: vec3<f32>, normal: vec3<f32>, anchor: vec3<f32>, col
     output.clip = output.position.xyw;
     output.color = shaded;
     output.shadow = (camera.shadow_matrix * vec4<f32>(preview_point(position,state,interaction.x),1.0)).xyz;
+    output.direction = vec3<f32>(0.0);
     output.grain = grain;
     output.finish = surface;
     output.faces = vec4<u32>(face_id,0u,0u,0u);
@@ -166,8 +168,10 @@ fn face_vertex(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>,
 fn material_vertex(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>,
     @location(2) anchor: vec3<f32>, @location(3) color: vec4<f32>, @location(4) face_id: u32,
     @location(5) interaction: vec2<u32>, @location(6) grain: vec3<f32>,
-    @location(7) finish: vec4<f32>) -> FaceOutput {
-    return surface_vertex(position, normal, anchor, color, face_id, interaction, grain, finish);
+    @location(7) finish: vec4<f32>, @location(8) direction: vec3<f32>) -> FaceOutput {
+    var output = surface_vertex(position, normal, anchor, color, face_id, interaction, grain, finish);
+    output.direction = direction;
+    return output;
 }
 @vertex
 fn shadow_vertex(@location(0) position: vec3<f32>, @location(4) face_id: u32,
@@ -227,7 +231,18 @@ fn material_color(input: FaceOutput) -> @location(0) vec4<f32> {
     let dark = floor(input.color.rgb * (1.0-camera.shadow_params.x) * 255.0 + vec3<f32>(0.5))/255.0;
     let rgb = mix(input.color.rgb,dark,amount);
     let finish = vec4<f32>(input.finish.xyz, input.finish.w * (1.0 - amount * camera.shadow_params.x));
-    let color = agent_color(vec4<f32>(finish_color(rgb, input.color.a, input.grain, finish), input.color.a), input.stamp, input.clip);
+    var surface = finish_color(rgb, input.color.a, input.grain, finish);
+    // Match the precision renderer's perspective-correct dash coordinates.
+    let packed = vec4<f32>(input.direction, 1.0) * input.position.w;
+    let dx = dpdx(packed);
+    let dy = dpdy(packed);
+    if abs(input.direction.z) > 0.5 {
+        let coverage = grain_direction_coverage(packed, dx, dy, 0.85 * camera.viewport.z);
+        let light = dot(input.color.rgb, vec3<f32>(0.3, 0.59, 0.11)) > 0.52;
+        let ink = select(vec3<f32>(231.0,197.0,255.0), vec3<f32>(67.0,27.0,143.0), light) / 255.0;
+        surface = mix(surface, ink, coverage);
+    }
+    let color = agent_color(vec4<f32>(surface, input.color.a), input.stamp, input.clip);
     return reference_overflow_tint(target_color(color), input.world, camera.volume_low, camera.volume_high, camera.flags.x != 0.0);
 }
 // Offset depth only across the actual incident face, never its extension past

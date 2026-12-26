@@ -1,3 +1,4 @@
+use crate::color_theme::{self, Appearance, ColorTheme, ColorThemes};
 use eframe::egui::{
     self, Color32, FontFamily, FontId, Stroke, TextStyle,
     class::HasClasses,
@@ -24,6 +25,33 @@ pub(crate) fn warning_colors(dark: bool) -> (Color32, Color32) {
     } else {
         (Color32::from_rgb(94, 52, 0), Color32::from_rgba_unmultiplied(255, 239, 204, 235))
     }
+}
+
+pub(crate) fn warning_card<R>(ui: &mut egui::Ui, message: &str, footer: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let (text, background) = warning_colors(ui.visuals().dark_mode);
+    let warning = ui.visuals().warn_fg_color;
+    egui::Frame::new()
+        .fill(background)
+        .stroke(Stroke::new(1., warning.gamma_multiply(0.65)))
+        .corner_radius(8)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (bounds, _) = ui.allocate_exact_size(egui::Vec2::splat(24.), egui::Sense::hover());
+                crate::icons::sized_line_icon(ui.painter(), bounds.center(), "warning", warning, 28.);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(message)
+                            .semibold()
+                            .color(text),
+                    )
+                    .wrap(),
+                );
+            });
+
+            footer(ui)
+        })
+        .inner
 }
 
 const PREFERENCE_KEY: &str = "benchup.theme.v1";
@@ -151,15 +179,23 @@ impl Palette {
     }
 
     pub fn for_ui(ui: &egui::Ui) -> Self {
-        Self::new(ui.visuals().dark_mode)
+        Self::new(Appearance::for_ui(ui))
     }
 
     pub fn for_painter(p: &egui::Painter) -> Self {
-        Self::new(p.ctx().global_style().visuals.dark_mode)
+        Self::new(Appearance::of(p.ctx()))
     }
 
-    pub(crate) fn new(dark: bool) -> Self {
-        if dark {
+    /// Colors drawn on the model, which do not follow the color theme.
+    pub(crate) fn for_model(ui: &egui::Ui) -> Self {
+        Self::new(Appearance::for_ui(ui).for_model())
+    }
+
+    pub(crate) fn new(appearance: impl Into<Appearance>) -> Self {
+        let Appearance { theme, dark } = appearance.into();
+        if theme == ColorTheme::Workshop {
+            color_theme::workshop_palette(dark)
+        } else if dark {
             Self {
                 ink: Color32::from_rgb(229, 234, 226),
                 accent: Color32::from_rgb(246, 142, 125),
@@ -214,8 +250,10 @@ pub(crate) struct ControlPalette {
     pub hover_border: Color32,
     pub subtle: Color32,
     pub hover: Color32,
-    /// Fill of a selected row or tool. Red stays for errors and deletion.
+    /// Fill of a selected row or tool.
     pub selected: Color32,
+    /// Icon and label of the selected tool.
+    pub selected_tool: Color32,
     /// Border of a focused, pressed or open control.
     pub focus: Color32,
     /// Soft ring around `focus`.
@@ -225,15 +263,35 @@ pub(crate) struct ControlPalette {
 
 impl ControlPalette {
     pub(crate) fn for_ui(ui: &egui::Ui) -> Self {
-        Self::new(ui.visuals().dark_mode)
+        Self::new(Appearance::for_ui(ui))
     }
 
-    pub(crate) fn new(dark: bool) -> Self {
-        let colors = Palette::new(dark);
-        let border = if dark {
-            Color32::from_rgb(82, 91, 88)
+    pub(crate) fn new(appearance: impl Into<Appearance>) -> Self {
+        let appearance = appearance.into();
+        let dark = appearance.dark;
+        let colors = Palette::new(appearance);
+        // Workshop marks a selection in pale red, like the design it comes from.
+        let selected = if appearance.theme == ColorTheme::Workshop {
+            color_theme::workshop_selected(dark)
         } else {
-            Color32::from_rgb(218, 211, 201)
+            colors
+                .surface
+                .lerp_to_gamma(colors.green, if dark { 0.26 } else { 0.18 })
+        };
+        let [border, subtle, hover] = if appearance.theme == ColorTheme::Workshop {
+            color_theme::workshop_controls(dark)
+        } else if dark {
+            [
+                Color32::from_rgb(82, 91, 88),
+                Color32::from_rgb(60, 68, 65),
+                Color32::from_rgb(48, 56, 53),
+            ]
+        } else {
+            [
+                Color32::from_rgb(218, 211, 201),
+                Color32::from_rgb(245, 244, 241),
+                Color32::from_rgb(237, 235, 231),
+            ]
         };
         Self {
             ink: colors.ink,
@@ -241,19 +299,14 @@ impl ControlPalette {
             surface: colors.surface,
             border,
             hover_border: border.lerp_to_gamma(colors.muted, 0.55),
-            subtle: if dark {
-                Color32::from_rgb(60, 68, 65)
+            subtle,
+            hover,
+            selected,
+            selected_tool: if appearance.theme == ColorTheme::Workshop {
+                colors.accent
             } else {
-                Color32::from_rgb(245, 244, 241)
+                colors.ink
             },
-            hover: if dark {
-                Color32::from_rgb(48, 56, 53)
-            } else {
-                Color32::from_rgb(237, 235, 231)
-            },
-            selected: colors
-                .surface
-                .lerp_to_gamma(colors.green, if dark { 0.26 } else { 0.18 }),
             focus: colors.ink,
             focus_ring: colors.ink.gamma_multiply(if dark { 0.22 } else { 0.14 }),
             primary_hover: if dark {
@@ -361,7 +414,7 @@ struct ControlStyle;
 impl StyleProvider<CheckboxStyle> for ControlStyle {
     fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
         let mut style: CheckboxStyle = DefaultStyle.style(args);
-        let colors = ControlPalette::new(args.style.visuals.dark_mode);
+        let colors = ControlPalette::new(Appearance::with_visuals(args.ctx, &args.style.visuals));
         let checked = args.classes.has_class(CHECKED);
         let active = args.state == WidgetState::Active;
         let hovered = args.state == WidgetState::Hovered;
@@ -459,7 +512,7 @@ impl StyleProvider<ButtonStyle> for ControlStyle {
     fn style(&mut self, args: &StyleArgs<'_>) -> ButtonStyle {
         let mut style: ButtonStyle = DefaultStyle.style(args);
         let layout = &mut style.atom_layout;
-        let colors = ControlPalette::new(args.style.visuals.dark_mode);
+        let colors = ControlPalette::new(Appearance::with_visuals(args.ctx, &args.style.visuals));
         if args.classes.has_class(SELECT_BOX)
             || (args.classes.has_class(&egui::DragValue::CLASS) && args.style.visuals.button_frame)
         {
@@ -529,7 +582,7 @@ impl StyleProvider<TextEditStyle> for ControlStyle {
             // Compound dimensions already have an outer frame with the label and unit.
             style.atom_layout.frame = egui::Frame::NONE;
         } else if !args.classes.has_class(&egui::TextEdit::CLASS_READ_ONLY) {
-            let colors = ControlPalette::new(args.style.visuals.dark_mode);
+            let colors = ControlPalette::new(Appearance::with_visuals(args.ctx, &args.style.visuals));
             style.atom_layout.frame = style
                 .atom_layout
                 .frame
@@ -543,6 +596,7 @@ impl StyleProvider<TextEditStyle> for ControlStyle {
 pub(crate) fn select_box<'a>(id_salt: impl egui::AsIdSalt) -> egui::ComboBox<'a> {
     egui::ComboBox::from_id_salt(id_salt)
         .with_class(SELECT_BOX)
+        .popup_style(crate::menu::style.into())
         .icon(|ui, rect, _, _| {
             crate::icons::dropdown_chevron(
                 ui.painter(),
@@ -611,7 +665,11 @@ pub struct GridPalette {
 
 impl GridPalette {
     pub fn for_ui(ui: &egui::Ui) -> Self {
-        if ui.visuals().dark_mode {
+        let Appearance { theme, dark } = Appearance::for_ui(ui);
+        if theme == ColorTheme::Workshop {
+            let [major, minor] = color_theme::workshop_grid(dark);
+            Self { major, minor }
+        } else if dark {
             Self {
                 major: Color32::from_rgb(83, 96, 83),
                 minor: Color32::from_rgb(61, 72, 61),
@@ -815,10 +873,26 @@ pub fn apply(ctx: &egui::Context) {
     ctx.replace_widget_theme::<CheckboxStyle>(ControlStyle);
     ctx.replace_widget_theme::<ButtonStyle>(ControlStyle);
     ctx.replace_widget_theme::<TextEditStyle>(ControlStyle);
-    ctx.set_style_of(egui::Theme::Light, style(false));
-    ctx.set_style_of(egui::Theme::Dark, style(true));
+    let ColorThemes { light, dark } = ColorThemes::active(ctx);
+    ctx.set_style_of(egui::Theme::Light, style(Appearance { theme: light, dark: false }));
+    ctx.set_style_of(egui::Theme::Dark, style(Appearance { theme: dark, dark: true }));
     ctx.options_mut(|options| options.fallback_theme = egui::Theme::Light);
     ctx.set_theme(egui::ThemePreference::System);
+}
+
+/// Change the colors of `ctx` between frames. Light and dark mode, and any
+/// other style setting, stay as they are.
+pub(crate) fn set_color_themes(ctx: &egui::Context, themes: ColorThemes) {
+    if ColorThemes::active(ctx) == themes {
+        return;
+    }
+    themes.store(ctx);
+    for (mode, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+        let theme = themes.of_mode(dark);
+        let visuals = style(Appearance { theme, dark }).visuals;
+        ctx.style_mut_of(mode, |style| style.visuals = visuals);
+    }
+    ctx.request_repaint();
 }
 
 pub fn restore_preference(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) {
@@ -837,9 +911,10 @@ pub fn save_preference(preference: egui::ThemePreference, storage: &mut dyn efra
     storage.flush();
 }
 
-fn style(dark: bool) -> egui::Style {
-    let colors = Palette::new(dark);
-    let controls = ControlPalette::new(dark);
+fn style(appearance: Appearance) -> egui::Style {
+    let dark = appearance.dark;
+    let colors = Palette::new(appearance);
+    let controls = ControlPalette::new(appearance);
     let mut style = egui::Style::default();
     style.interaction.tooltip_delay = 1.0;
     // Each newly hovered tool should wait, even after another tooltip was shown.
@@ -859,6 +934,7 @@ fn style(dark: bool) -> egui::Style {
     visuals.selection.bg_fill = controls.selected;
     visuals.selection.stroke = Stroke::new(1., controls.focus);
     visuals.menu_corner_radius = egui::CornerRadius::same(10);
+    visuals.popup_shadow = crate::menu::shadow(dark);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., colors.border);
     visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
     for (state, fill, border) in [
@@ -882,11 +958,18 @@ fn style(dark: bool) -> egui::Style {
         state.corner_radius = egui::CornerRadius::same(8);
         state.expansion = 0.;
     }
+    if appearance.theme == ColorTheme::Workshop {
+        color_theme::workshop_visuals(&mut visuals);
+    }
     style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(8., 8.);
     style.spacing.button_padding = egui::vec2(10., 5.);
     style.spacing.interact_size = egui::vec2(32., 32.);
     style.spacing.icon_spacing = 6.;
+    // A thin gray handle that only darkens under the pointer.
+    style.spacing.scroll.bar_width = 8.;
+    style.spacing.scroll.active_handle_opacity = 0.25;
+    style.spacing.scroll.interact_handle_opacity = 0.5;
     for (text_style, size) in [
         (TextStyle::Small, text_size::SMALL),
         (TextStyle::Body, text_size::BODY),
@@ -1317,7 +1400,7 @@ mod tests {
             assert!(controls.selected.g() > controls.selected.r());
             assert!(contrast(controls.focus, controls.surface) > 4.5);
             assert!(contrast(controls.ink, controls.selected) > 4.5);
-            let visuals = style(dark).visuals;
+            let visuals = style(dark.into()).visuals;
             assert_eq!(visuals.selection.bg_fill, controls.selected);
             assert_eq!(visuals.selection.stroke.color, controls.focus);
         }

@@ -538,6 +538,10 @@ mod modeling_anchors;
 mod compass;
 #[path = "context_menu_tests.rs"]
 mod context_menus;
+#[path = "menu_tests.rs"]
+mod menus;
+#[path = "menu_visual_tests.rs"]
+mod menu_visuals;
 #[path = "drawing_inference_tests.rs"]
 mod drawing_inference;
 #[path = "feature_audit_tests.rs"]
@@ -578,6 +582,8 @@ struct Harness {
     time: f64,
     size: Vec2,
     maximized: bool,
+    /// Collected only for GPU captures; interaction tests discard them.
+    textures: Option<egui::TexturesDelta>,
 }
 
 #[path = "arc_tool_tests.rs"]
@@ -586,6 +592,10 @@ mod arc_tool_tests;
 mod sketch_tool_tests;
 impl Harness {
     fn new() -> Self {
+        Self::with_textures(None)
+    }
+
+    fn with_textures(textures: Option<egui::TexturesDelta>) -> Self {
         let ctx = egui::Context::default();
         // egui reports the host platform by default, which makes Ctrl/Option
         // modifiers and shortcut labels differ between macOS and Linux runs.
@@ -603,6 +613,7 @@ impl Harness {
             time: 0.,
             size: egui::vec2(1440., 900.),
             maximized: false,
+            textures,
         };
         // Interaction tests use an explicit, expanded legacy workspace so
         // control access and cached row positions do not depend on defaults.
@@ -684,8 +695,11 @@ impl Harness {
         app.raw_input_hook(&self.ctx, &mut input);
         let mut output = self
             .ctx
-            .run_test_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
-        output.textures_delta.clear();
+            .run_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
+        match &mut self.textures {
+            Some(collected) => collected.append(std::mem::take(&mut output.textures_delta)),
+            None => output.textures_delta.clear(),
+        }
         output
     }
     fn pointer(
@@ -928,17 +942,67 @@ fn theme_toggle_applies_before_the_next_frame() {
 
         let output = h.frame(vec![], egui::Modifiers::NONE);
         assert_eq!(h.ctx.theme(), after);
-        let toolbar_fill = match after {
-            egui::Theme::Dark => {
-                Palette::for_painter(&h.ctx.layer_painter(egui::LayerId::background())).canvas
-            }
-            egui::Theme::Light => Color32::from_gray(235),
-        };
+        let toolbar_fill = crate::color_theme::Surfaces::new(Appearance::of(&h.ctx)).header;
         assert!(output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
                 if rect.rect.width() == h.size.x && (rect.rect.height() - APP_BAR_HEIGHT).abs() <= 1.
                     && rect.fill == toolbar_fill)
         }));
+    }
+}
+
+#[test]
+fn choosing_a_theme_in_settings_recolors_only_its_mode_from_the_next_frame() {
+    use ColorTheme::{BenchUp, Workshop};
+    let mut h = Harness::new();
+    for (label, light, dark) in [
+        (tr!("settings.dark_theme"), BenchUp, Workshop),
+        (tr!("settings.light_theme"), Workshop, BenchUp),
+    ] {
+        h.app.general_settings.light_theme = BenchUp;
+        h.app.general_settings.dark_theme = BenchUp;
+        h.ctx.set_theme(egui::Theme::Light);
+        h.app.settings_open = true;
+        h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        // The label and its picker share a row of two equal columns.
+        let row = text_position(&output, label);
+        let picker = text_position_in(&output, BenchUp.label(), Rect::everything_right_of(row.x)
+            .intersect(Rect::from_x_y_ranges(egui::Rangef::EVERYTHING, row.y - 12. ..=row.y + 12.)));
+        h.click(picker);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        h.click(text_position(&output, Workshop.label()));
+        assert_eq!(h.app.general_settings.color_themes(), ColorThemes { light, dark });
+
+        for (mode, dark, theme) in
+            [(egui::Theme::Light, false, light), (egui::Theme::Dark, true, dark)]
+        {
+            h.ctx.set_theme(mode);
+            let output = h.frame(vec![], egui::Modifiers::NONE);
+            let fills: BTreeSet<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) => Some(rect.fill.to_array()),
+                    _ => None,
+                })
+                .collect();
+            let other = if theme == Workshop { BenchUp } else { Workshop };
+            let [current, other] = [theme, other].map(|theme| Appearance { theme, dark });
+            let [r, g, b] =
+                crate::environment::for_theme(&h.app.doc.display, current).background;
+            let expected = [
+                Surfaces::new(current).header,
+                Palette::new(current).paper,
+                Color32::from_rgb(r, g, b),
+            ];
+            for fill in expected {
+                assert!(fills.contains(&fill.to_array()), "{current:?}: {fill:?}");
+            }
+            // Other roles can share a value between themes; panels never do.
+            let stale = Palette::new(other).paper;
+            assert!(!fills.contains(&stale.to_array()), "{current:?}: {stale:?}");
+        }
     }
 }
 
@@ -1056,7 +1120,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
-                    bounds.x0 - previous_right >= 48.,
+                    bounds.x0 - previous_right >= 20.,
                     "The two groups need a visible gap"
                 );
             }
@@ -1625,6 +1689,32 @@ fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting
 }
 
 #[test]
+fn shaping_drill_ctrl_wheel_is_limited_to_the_canvas_and_plain_wheel_zooms() {
+    let mut h = Harness::new();
+    h.app.main_section = MainSection::Shaping;
+    h.app.arm_drill();
+    h.frame(vec![], egui::Modifiers::NONE);
+    let center = h.app.viewport.center();
+    let wheel = |modifiers| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        source: egui::MouseWheelSource::Wheel,
+        phase: egui::TouchPhase::Move,
+        delta: egui::vec2(0., -1.),
+        modifiers,
+    };
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    h.app.router.diameter = 0.0005;
+    h.frame(vec![egui::Event::PointerMoved(Pos2::ZERO), wheel(ctrl)], ctrl);
+    assert_eq!(h.app.router.diameter, 0.0005);
+    h.frame(vec![egui::Event::PointerMoved(center), wheel(ctrl)], ctrl);
+    assert_eq!(h.app.router.diameter, *benchup_core::router::Settings::SIZE.start());
+    let before = h.app.doc.camera.distance;
+    h.frame(vec![wheel(egui::Modifiers::NONE)], egui::Modifiers::NONE);
+    assert!(h.app.doc.camera.distance > before);
+    assert_eq!(h.app.router.diameter, *benchup_core::router::Settings::SIZE.start());
+}
+
+#[test]
 fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     let mut h = Harness::new();
     h.size.x = 1600.;
@@ -1642,8 +1732,25 @@ fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     let frame = h.frame(vec![egui::Event::PointerMoved(point)], egui::Modifiers::NONE);
     text_position(&frame, tr!("joinery.diameter"));
     assert!(h.app.router.through);
+    assert!(h.app.drill_placement().unwrap().offset(h.app.drill_settings()).is_none());
     assert!(h.app.snap.unwrap().point.distance(center) < 1e-5);
     let face = h.app.hover.unwrap();
+    let camera = h.app.doc.camera.clone();
+    let wheel = |y| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        source: egui::MouseWheelSource::Unknown,
+        phase: egui::TouchPhase::Move,
+        delta: egui::vec2(0., y),
+        modifiers: egui::Modifiers::CTRL,
+    };
+    let overlays = h.app.drill_overlay.mesh_builds;
+    h.frame(vec![wheel(100.)], egui::Modifiers::CTRL);
+    assert_eq!(h.app.router.diameter, 0.009);
+    assert!(h.app.drill_overlay.mesh_builds > overlays);
+    h.frame(vec![wheel(-100.), wheel(-100.)], egui::Modifiers::CTRL);
+    h.frame(vec![], egui::Modifiers::NONE);
+    assert_eq!(h.app.router.diameter, 0.007);
+    assert_eq!(h.app.doc.camera, camera);
     let builds = h.app.scene_cache.mesh_builds;
     let overlays = h.app.drill_overlay.mesh_builds;
     let other = h.at(center + DVec3::X * 0.04);
@@ -1656,6 +1763,8 @@ fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     h.click(point);
     assert_eq!(h.app.doc.history.position(), 1);
     assert_eq!(h.app.doc.model.faces[&face].holes.len(), 1);
+    let holes = h.app.doc.model.drills();
+    assert!((holes.values().next().unwrap().settings.diameter - 0.007).abs() < 1e-6);
     let bytes = crate::project_files::encode(&serde_json::to_string(&h.app.doc).unwrap()).unwrap();
     let saved = crate::project_files::decode(&bytes).unwrap();
     assert_eq!(saved.model.faces, h.app.doc.model.faces);
@@ -1669,7 +1778,15 @@ fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     h.click(through);
     assert!(!h.app.router.through);
     let frame = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&frame, tr!("router.depth"));
+    let depth_field = text_position(&frame, tr!("router.depth"));
+    h.frame(vec![egui::Event::PointerMoved(other)], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::PointerMoved(depth_field)], egui::Modifiers::NONE);
+    for depth in [0.005, 0.014] {
+        h.app.router.drill_depth = depth;
+        h.frame(vec![], egui::Modifiers::NONE);
+        let target = h.app.drill_placement().unwrap();
+        assert_eq!(target.offset(h.app.drill_settings()), Some(-DVec3::Z * depth));
+    }
     h.key(Key::Escape);
     assert_eq!(h.app.tool, Tool::Select);
 }
@@ -1695,6 +1812,10 @@ fn shaping_drill_select_edit_clean_and_undo() {
     h.click(menu_text_position(&frame, tr!("drill.through")));
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&frame, tr!("router.depth"));
+    let (target, settings) = h.app.draft_preview().unwrap();
+    let offset = target.offset(settings).unwrap();
+    assert!((offset + DVec3::Z * h.app.router.drill_depth).length() < 1e-8);
+    assert_eq!(h.app.doc.history.position(), 0);
     h.click(text_position(&frame, tr!("common.apply")));
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     let id = h.app.selected_drill().unwrap();
@@ -2252,19 +2373,67 @@ fn drawings_remove_assembly_save_empty_set_and_add_again() {
 }
 
 #[test]
+fn app_bar_tabs_and_buttons_share_their_heights() {
+    let mut h = Harness::new();
+    crate::test_ui::add_part(&mut h.app.doc.model);
+    h.size.x = 1440.;
+    h.ctx.enable_accesskit();
+    let mut nodes = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        if let Some(update) = frame.platform_output.accesskit_update {
+            nodes.extend(update.nodes);
+        }
+    }
+    let size = |label: &str| {
+        nodes
+            .values()
+            .filter(|node| node.label() == Some(label))
+            .filter_map(|node| node.bounds())
+            .find(|bounds| bounds.y1 <= 64.)
+            .map(|bounds| (bounds.width().round(), bounds.height().round()))
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    };
+    for label in ["Design", "Joinery", "Shaping", "Cut list", "Estimate", "Drawings"] {
+        assert_eq!(size(label).1, 32., "{label}");
+    }
+    let theme = if h.ctx.global_style().visuals.dark_mode {
+        tr!("app.switch_to_light_mode")
+    } else {
+        tr!("app.switch_to_dark_mode")
+    };
+    for label in [tr!("common.undo"), tr!("common.redo"), theme] {
+        assert_eq!(size(label), (32., 32.), "{label}");
+    }
+    assert_eq!(size(tr!("app.suggest_a_feature")).1, 32.);
+}
+
+#[test]
 fn app_bar_indicator_slides_and_retargets_between_sections() {
     let mut h = Harness::new();
     crate::test_ui::add_part(&mut h.app.doc.model);
     h.ctx
         .style_mut_of(h.ctx.theme(), |style| style.animation_time = 0.14);
-    let fill = ControlPalette::new(h.ctx.global_style().visuals.dark_mode).subtle;
+    // The open stage is the one raised surface in the recessed bar.
+    let dark = h.ctx.global_style().visuals.dark_mode;
+    let controls = ControlPalette::new(dark);
+    let fill = if dark { controls.subtle } else { controls.surface };
     let indicator = |output: egui::FullOutput| {
-        let mut rects = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.bottom() < 64. => {
-                Some(rect.rect)
-            }
-            _ => None,
-        });
+        let in_bar = |radius: u8| {
+            output.shapes.iter().filter_map(move |shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius == egui::CornerRadius::same(radius)
+                        && rect.rect.bottom() < 64. =>
+                {
+                    Some((rect.rect, rect.fill))
+                }
+                _ => None,
+            })
+        };
+        let bars: Vec<Rect> = in_bar(11).map(|(rect, _)| rect).collect();
+        let mut rects = in_bar(8)
+            .filter(|(rect, color)| *color == fill && bars.iter().any(|bar| bar.contains(rect.center())))
+            .map(|(rect, _)| rect);
         let rect = rects.next().expect("stage indicator");
         assert!(rects.next().is_none());
         rect
@@ -2389,12 +2558,19 @@ fn shape_tools_create_faces_and_undo_as_one_operation() {
         h.click(end);
         assert_eq!(h.app.doc.model.edges.len(), edges, "{tool:?}");
         assert_eq!(h.app.doc.model.faces.len(), 1, "{tool:?}");
-        assert!(h.app.doc.model.objects.is_empty(), "{tool:?}");
+        assert_eq!(h.app.doc.model.objects.len(), 1);
+        let (&id, group) = h.app.doc.model.objects.first_key_value().unwrap();
+        assert_eq!(group.kind, ObjectKind::Group);
+        assert_eq!(group.name, tool.label());
+        assert_eq!(group.entities.len(), edges + 1);
+        assert_eq!(h.app.selected, BTreeSet::from([id]));
         assert!(h.app.object_rename.is_none(), "{tool:?}");
         h.app.doc.model.validate().unwrap();
         h.app.undo(&h.ctx, false);
         assert!(h.app.doc.model.edges.is_empty());
+        assert!(h.app.doc.model.objects.is_empty());
         h.app.undo(&h.ctx, true);
+        assert_eq!(h.app.doc.model.objects[&id].name, tool.label());
         assert_eq!(h.app.doc.model.edges.len(), edges);
         assert_eq!(h.app.doc.model.faces.len(), 1);
     }
@@ -2814,7 +2990,7 @@ fn floating_toolbar_fits_the_viewport_and_scrolls_without_zooming_the_model() {
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let rail = h.app.tool_rail_rect(h.app.viewport).unwrap();
-    let hint = text_position(&output, Tool::Select.instructions());
+    let hint = text_position(&output, tr!("tools.select_hint"));
     assert!((hint.x - rail.center().x).abs() < 1.);
     assert!(hint.y < rail.top());
     assert!(h.app.viewport.contains_rect(rail));
@@ -5592,6 +5768,20 @@ fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
     find_text_position(output, label).unwrap_or_else(|| panic!("Missing UI text: {label}"))
 }
 
+fn text_position_in(output: &egui::FullOutput, label: &str, area: Rect) -> Pos2 {
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                let center = text.pos + text.galley.rect.center().to_vec2();
+                area.contains(center).then_some(center)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Missing UI text in {area:?}: {label}"))
+}
+
 fn menu_text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
     fn locate(shape: &egui::Shape, label: &str) -> Option<Pos2> {
         match shape {
@@ -8204,6 +8394,15 @@ fn joinery_actions_require_two_editable_overlapping_boards_and_follow_deselectio
         h.app.selected = selected.iter().copied().collect();
         h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
+        let prompt = find_text_position(&output, tr!("joinery.select_connected_parts"));
+        assert_eq!(prompt.is_some(), selected.is_empty());
+        if let Some(prompt) = prompt {
+            let first = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.first_board"));
+            assert!(prompt.y < text_position(&output, &first).y);
+            // The separate Joints list can still show its own empty-state hint.
+            let hint = tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery");
+            assert!(find_text_position(&output, hint).is_none_or(|p| p.x < h.app.viewport.left()));
+        }
         for label in [&*tr!("joinery.apply_to").to_uppercase(), tr!("joinery.only_this"),
             tr!("common.apply"), tr!("joinery.revert"), tr!("joinery.no_identical")] {
             assert_eq!(find_text_position(&output, label).is_some(), ready, "{selected:?} {label}");
@@ -9157,9 +9356,10 @@ fn dimensions_locked_during_selection_or_placement_keep_three_lines_and_a_label(
             }
             let placed_layout = dimension.layout(&h.app.doc.model).map(|point| h.at(point));
             assert_eq!(placed_layout, layout);
+            let accent = Palette::new(Appearance::of(&h.ctx)).accent;
             let mut ink = vec![];
             for shape in &placed.shapes {
-                colored_points(&shape.shape, ACCENT, &mut ink);
+                colored_points(&shape.shape, accent, &mut ink);
             }
             for [a, b] in lines {
                 assert!(
@@ -9829,7 +10029,8 @@ fn display_and_tags_menus_fit_their_content_up_to_the_window_height_limit() {
         fn height(shape: &egui::Shape, anchor: Pos2) -> Option<f32> {
             match shape {
                 egui::Shape::Rect(rect)
-                    if rect.corner_radius == egui::CornerRadius::same(10)
+                    if rect.corner_radius == egui::CornerRadius::same(crate::menu::MENU_RADIUS)
+                        && rect.blur_width == 0.
                         && rect.rect.contains(anchor) => {
                     Some(rect.rect.height())
                 }
@@ -12057,6 +12258,229 @@ fn v_press_and_release_in_one_frame_cancel_an_interrupted_click() {
     assert!(h.app.line_start.is_none());
     assert!(h.app.doc.model.edges.is_empty());
     assert!(h.app.gesture.is_none());
+}
+
+fn space_key_event(pressed: bool) -> Vec<egui::Event> {
+    let mut events = vec![egui::Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }];
+    if pressed {
+        events.push(egui::Event::Text(" ".into()));
+    }
+    events
+}
+
+#[test]
+fn holding_space_and_dragging_pans_from_any_tool() {
+    for tool in [
+        Tool::Select, Tool::Move, Tool::PushPull, Tool::Line, Tool::Rectangle,
+        Tool::TapeMeasure, Tool::Erase, Tool::Orbit,
+    ] {
+        let mut h = Harness::new();
+        ui_solid_box(&mut h.app.doc.model, DVec3::splat(-10.), DVec3::splat(10.));
+        h.app.set_tool(tool);
+        let model = h.app.doc.model.clone();
+        let start = h.app.viewport.center();
+        h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+        let before = h.app.doc.camera.clone();
+
+        // Holding Space offers the hand, but only a drag moves the view.
+        h.frame(space_key_event(true), egui::Modifiers::NONE);
+        let hover = start + egui::vec2(5., 5.);
+        let output = h.frame(vec![egui::Event::PointerMoved(hover)], egui::Modifiers::NONE);
+        assert_eq!(h.app.doc.camera, before, "{tool:?}");
+        assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::Grab, "{tool:?}");
+
+        // Space stays held for as many drags as needed.
+        let mut expected = before;
+        let mut from = hover;
+        for delta in [egui::vec2(12., 8.), egui::vec2(-30., 4.)] {
+            h.pointer(from, egui::PointerButton::Primary, true, false);
+            let output = h.frame(vec![egui::Event::PointerMoved(from + delta)], egui::Modifiers::NONE);
+            expected.pan(dv(delta), h.app.viewport.height() as f64);
+            assert_eq!(h.app.doc.camera, expected, "{tool:?}");
+            assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::Grabbing, "{tool:?}");
+            from += delta;
+            h.pointer(from, egui::PointerButton::Primary, false, false);
+        }
+
+        h.frame(space_key_event(false), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, tool, "Releasing Space must resume the previous tool");
+        h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+        assert_eq!(h.app.doc.camera, expected, "{tool:?}");
+        assert!(h.app.gesture.is_none());
+        assert!(h.app.selected.is_empty(), "{tool:?}: panning must not select");
+        assert_eq!(h.app.doc.model, model, "{tool:?}: panning must not edit");
+        assert!(h.app.doc.history.undo_label().is_none());
+    }
+}
+
+#[test]
+fn releasing_space_during_a_drag_keeps_panning_until_the_button_is_released() {
+    let mut h = Harness::new();
+    h.app.set_tool(Tool::Line);
+    let start = h.app.viewport.center();
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    let mut expected = h.app.doc.camera.clone();
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.frame(space_key_event(false), egui::Modifiers::NONE);
+    let end = start + egui::vec2(20., 10.);
+    h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE);
+    expected.pan(DVec2::new(20., 10.), h.app.viewport.height() as f64);
+    assert_eq!(h.app.doc.camera, expected);
+    // Pressing Space again belongs to the same pan.
+    h.key(Key::Space);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert!(h.app.panning());
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert!(h.app.line_start.is_none(), "The interrupted drag must not draw");
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    assert_eq!(h.app.doc.camera, expected);
+}
+
+#[test]
+fn tapping_space_keeps_its_shortcut_but_a_long_press_does_not_change_tools() {
+    for assigned in [Tool::Select, Tool::Rotate] {
+        let mut h = Harness::new();
+        if assigned != Tool::Select {
+            let index = |tool| settings::TOOLS.iter().position(|(t, _)| *t == tool).unwrap();
+            h.app.general_settings.tool_keys.swap(index(Tool::Select), index(assigned));
+        }
+        h.app.set_tool(Tool::Line);
+        h.frame(space_key_event(true), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, Tool::Line, "Space may still become a pan");
+        h.frame(space_key_event(false), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, assigned);
+
+        h.app.set_tool(Tool::Line);
+        let start = h.at(DVec3::ZERO);
+        h.click(start);
+        let line_start = h.app.line_start;
+        assert!(line_start.is_some());
+        h.frame(space_key_event(true), egui::Modifiers::NONE);
+        h.time += 1.;
+        h.frame(space_key_event(false), egui::Modifiers::NONE);
+        assert_eq!(h.app.tool, Tool::Line, "A held Space is not a tap");
+        assert_eq!(h.app.line_start, line_start);
+    }
+}
+
+#[test]
+fn a_space_tap_selects_while_the_view_is_animating() {
+    let mut h = Harness::new();
+    h.app.set_tool(Tool::Line);
+    let front = accessible_control_position(&mut h, "Front");
+    h.click(front);
+    assert!(h.app.view_transition.is_some());
+    h.key(Key::Space);
+    assert_eq!(h.app.tool, Tool::Select);
+}
+
+#[test]
+fn panning_with_space_preserves_a_pending_line_and_its_dimension_input() {
+    let mut h = Harness::new();
+    h.key(Key::L);
+    let start = h.at(DVec3::ZERO);
+    h.click(start);
+    let line_start = h.app.line_start;
+    assert!(line_start.is_some());
+    let before = h.app.doc.camera.clone();
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    // A held key repeats, delivering its text again.
+    for _ in 0..3 {
+        h.frame(vec![
+            egui::Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text(" ".into()),
+        ], egui::Modifiers::NONE);
+    }
+    let end = start + egui::vec2(25., 5.);
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    h.frame(space_key_event(false), egui::Modifiers::NONE);
+    assert_ne!(h.app.doc.camera, before);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert_eq!(h.app.line_start, line_start);
+    assert!(h.app.length_input.is_empty(), "Space must not type into the dimension");
+    assert!(h.app.doc.model.edges.is_empty());
+
+    // The next plain click continues the line.
+    h.click(h.at(DVec3::X * 2.));
+    assert_eq!(h.app.doc.model.edges.len(), 1);
+}
+
+#[test]
+fn space_pan_replays_key_and_pointer_events_in_order_within_one_frame() {
+    let mut h = Harness::new();
+    h.app.set_tool(Tool::Line);
+    let start = h.at(DVec3::ZERO);
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    let mut expected = h.app.doc.camera.clone();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let end = start + egui::vec2(12., 8.);
+    let mut events = space_key_event(true);
+    events.extend([button(start, true), egui::Event::PointerMoved(end), button(end, false)]);
+    events.extend(space_key_event(false));
+    h.frame_events(events);
+    expected.pan(DVec2::new(12., 8.), h.app.viewport.height() as f64);
+    assert_eq!(h.app.doc.camera, expected);
+    assert_eq!(h.app.tool, Tool::Line);
+    assert!(h.app.line_start.is_none());
+
+    // A click after the release belongs to the tool again.
+    h.click(end);
+    assert!(h.app.line_start.is_some());
+    assert_eq!(h.app.doc.camera, expected);
+}
+
+#[test]
+fn losing_focus_while_holding_space_does_not_leave_panning_stuck() {
+    let mut h = Harness::new();
+    let part = ui_solid_box(&mut h.app.doc.model, DVec3::splat(-10.), DVec3::splat(10.));
+    let start = h.at(DVec3::ZERO);
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    // The release goes to the other window.
+    h.frame(vec![egui::Event::WindowFocused(false)], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::WindowFocused(true)], egui::Modifiers::NONE);
+    let before = h.app.doc.camera.clone();
+    h.click(start);
+    assert_eq!(h.app.doc.camera, before);
+    assert_eq!(h.app.selected, BTreeSet::from([part]));
+}
+
+#[test]
+fn space_selects_on_press_when_hold_space_to_pan_is_off() {
+    let mut h = Harness::new();
+    h.app.general_settings.hold_space_to_pan = false;
+    h.app.set_tool(Tool::Line);
+    let start = h.app.viewport.center();
+    h.frame(vec![egui::Event::PointerMoved(start)], egui::Modifiers::NONE);
+    let before = h.app.doc.camera.clone();
+    h.frame(space_key_event(true), egui::Modifiers::NONE);
+    assert_eq!(h.app.tool, Tool::Select);
+    assert!(!h.app.navigating());
+    let end = start + egui::vec2(20., 10.);
+    h.pointer(start, egui::PointerButton::Primary, true, false);
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    h.frame(space_key_event(false), egui::Modifiers::NONE);
+    assert_eq!(h.app.doc.camera, before);
 }
 
 #[test]

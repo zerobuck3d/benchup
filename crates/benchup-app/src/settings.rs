@@ -196,11 +196,16 @@ impl NavigationType {
 pub(super) struct GeneralSettings {
     pub section: Section,
     pub language: String,
+    /// Themes of light and dark mode, which the title bar switches between.
+    pub light_theme: ColorTheme,
+    pub dark_theme: ColorTheme,
     pub autosave: bool,
     pub navigation_type: NavigationType,
     pub middle_mouse_pan: bool,
     /// Holding V orbits (Shift + V pans) from any tool without clicking.
     pub hold_v_to_orbit: bool,
+    /// Holding Space pans with a left drag from any tool; a tap keeps its shortcut.
+    pub hold_space_to_pan: bool,
     pub trackpad_gestures: bool,
     pub orbit_speed: f64,
     pub pan_speed: f64,
@@ -226,10 +231,13 @@ impl Default for GeneralSettings {
         Self {
             section: Section::default(),
             language: DEFAULT_LANGUAGE.into(),
+            light_theme: ColorTheme::default(),
+            dark_theme: ColorTheme::default(),
             autosave: true,
             navigation_type: NavigationType::default(),
             middle_mouse_pan: false,
             hold_v_to_orbit: true,
+            hold_space_to_pan: true,
             trackpad_gestures: false,
             orbit_speed: 1.,
             pan_speed: 1.,
@@ -253,6 +261,10 @@ impl Default for GeneralSettings {
 }
 
 impl GeneralSettings {
+    pub(super) fn color_themes(&self) -> ColorThemes {
+        ColorThemes { light: self.light_theme, dark: self.dark_theme }
+    }
+
     pub(super) fn navigation_pans(&self, button: Option<egui::PointerButton>, shift: bool) -> bool {
         // Shift switches modes during a drag; only middle-button navigation
         // uses the alternate mapping. Orbit-tool and drawing controls stay fixed.
@@ -441,6 +453,8 @@ impl BenchUpApp {
             );
             ui.control_checkbox(&mut self.general_settings.hold_v_to_orbit, tr!("settings.hold_v_to_orbit"));
             ui.text_weak(tr!("settings.hold_v_to_orbit_hint"));
+            ui.control_checkbox(&mut self.general_settings.hold_space_to_pan, tr!("settings.hold_space_to_pan"));
+            ui.text_weak(tr!("settings.hold_space_to_pan_hint"));
             #[cfg(target_os = "macos")]
             {
                 ui.control_checkbox(
@@ -700,6 +714,25 @@ impl BenchUpApp {
                     tr!("settings.autosave_project_locally"),
                 );
                 ui.text_weak(tr!("settings.autosave_off_hint"));
+                ui.separator();
+                ui.text_label(RichText::new(tr!("app.appearance")).strong());
+                for (key, label, theme) in [
+                    ("light", tr!("settings.light_theme"), &mut self.general_settings.light_theme),
+                    ("dark", tr!("settings.dark_theme"), &mut self.general_settings.dark_theme),
+                ] {
+                    inspector_field(ui, ("settings/theme", key), label, |ui| {
+                        crate::theme::select_box(("settings_theme", key))
+                            .width(ui.available_width())
+                            .selected_text(theme.label())
+                            .show_ui(ui, |ui| {
+                                for choice in ColorTheme::ALL {
+                                    ui.selectable_value(theme, choice, choice.label());
+                                }
+                            })
+                            .response
+                    });
+                }
+                ui.text_weak(tr!("settings.theme_hint"));
             }
             Section::Tools => {
                 ui.control_checkbox(

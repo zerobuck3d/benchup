@@ -1,3 +1,4 @@
+use crate::color_theme::{Appearance, ColorTheme, ColorThemes, Surfaces, error_text, warning_text};
 #[cfg(test)]
 use crate::cutting_plan::CutReport;
 use crate::natural_text::TextUi as _;
@@ -300,6 +301,7 @@ const MIN_INSPECTOR_WIDTH: f32 = 260.;
 const MAX_INSPECTOR_WIDTH: f32 = 2000.;
 const EMPTY_INSPECTOR_WIDTH: f32 = 24.;
 const APP_BAR_HEIGHT: f32 = 56.;
+const APP_BAR_ICON_SIZE: f32 = 28.;
 const APP_BAR_MARGIN: egui::Margin = egui::Margin::symmetric(18, 7);
 const COMPASS_SCALE: f32 = 1.3;
 const COMPASS_RADIUS: f32 = 32. * COMPASS_SCALE;
@@ -331,6 +333,8 @@ impl CompassAxis {
 enum GestureKind {
     Compass { pivot: Option<DVec3>, dragged: bool },
     Navigate { pivot: Option<DVec3> },
+    /// Left drag while Space was held.
+    Pan,
     DrawingNavigate,
     Select { additive: bool },
     Line,
@@ -356,6 +360,16 @@ struct GeometryClipboard {
 struct PastePreview {
     clipboard: GeometryClipboard,
     point: DVec3,
+}
+/// Holding Space longer than this without clicking is not a tap.
+const SPACE_TAP_SECONDS: f64 = 0.5;
+
+/// Space held to pan with the left button.
+#[derive(Clone, Copy)]
+struct PanKey {
+    pressed_at: f64,
+    /// A button was pressed while Space was held, so its release is not a tap.
+    used: bool,
 }
 struct Gesture {
     button: egui::PointerButton,
@@ -600,8 +614,11 @@ pub struct BenchUpApp {
     orbit_key_down: bool,
     /// The held V key has moved the camera, so its release is not a tap.
     orbit_key_moved: bool,
-    /// Accepted V transitions, replayed in order with this frame's pointer events.
-    orbit_key_transitions: Vec<egui::Event>,
+    pan_key: Option<PanKey>,
+    /// `pan_key` is held at the pointer event being replayed in the viewport.
+    pan_key_down: bool,
+    /// Accepted V and Space transitions, replayed in order with this frame's pointer events.
+    navigation_key_transitions: Vec<egui::Event>,
     viewport_pointer: Option<Pos2>,
     viewport: Rect,
     touch_zoom: viewports::TouchZoom,
@@ -855,7 +872,9 @@ impl BenchUpApp {
             drawing_orbit_pivot: None,
             orbit_key_down: false,
             orbit_key_moved: false,
-            orbit_key_transitions: Vec::new(),
+            pan_key: None,
+            pan_key_down: false,
+            navigation_key_transitions: Vec::new(),
             viewport_pointer: None,
             viewport: Rect::NOTHING,
             touch_zoom: Default::default(),
@@ -2743,7 +2762,7 @@ impl BenchUpApp {
         }
         if self.tool == Tool::Scale {
             let parameters = (edit.center, value, edit.scale_constraint);
-            let display = display_scene::effective_display(&self.doc.display, &edit.base, false);
+            let display = display_scene::effective_display(&self.doc.display, &edit.base, Appearance::original(false));
             let gpu_factors = edit
                 .scale_preview
                 .as_ref()
@@ -3068,10 +3087,13 @@ impl BenchUpApp {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
-        // Hold-to-orbit ends whenever text entry, a dialog, or Walk owns the
-        // keyboard; it is restored below only when viewport shortcuts apply.
+        // Hold-to-orbit and hold-to-pan end whenever text entry, a dialog, or
+        // Walk owns the keyboard; they are restored below only when viewport
+        // shortcuts apply.
         let orbit_key_was_down = std::mem::take(&mut self.orbit_key_down);
-        self.orbit_key_transitions.clear();
+        let pan_key = self.pan_key.take();
+        self.pan_key_down = false;
+        self.navigation_key_transitions.clear();
         // Track Ctrl through dialogs and shortcut early returns. When modeling
         // input is allowed, replay modifier events from the previous state.
         let pull_modifier_was_down = self.push_pull_modifier_down;
@@ -3309,6 +3331,8 @@ impl BenchUpApp {
             return;
         }
         self.orbit_key_down = orbit_key_was_down && self.general_settings.hold_v_to_orbit;
+        self.pan_key = pan_key.filter(|_| self.general_settings.hold_space_to_pan);
+        self.pan_key_down = self.pan_key.is_some();
         // Track text ownership here, but defer navigation and tap actions until
         // the viewport replays the corresponding pointer/key event sequence.
         let mut orbit_key_down = self.orbit_key_down;
@@ -3354,6 +3378,9 @@ impl BenchUpApp {
                     )
             }
             _ => false,
+        });
+        let space_pressed = events.iter().any(|event| {
+            matches!(event, egui::Event::Key { key: Key::Space, pressed: true, .. })
         });
         self.push_pull_modifier_down = pull_modifier_was_down;
         for event in events {
@@ -3401,7 +3428,7 @@ impl BenchUpApp {
                     ..
                 } if self.orbit_key_available(modifiers) => {
                     orbit_key_down = true;
-                    self.orbit_key_transitions.push(event);
+                    self.navigation_key_transitions.push(event);
                 }
                 egui::Event::Key {
                     key: Key::V,
@@ -3409,10 +3436,49 @@ impl BenchUpApp {
                     ..
                 } if orbit_key_down => {
                     orbit_key_down = false;
-                    self.orbit_key_transitions.push(event);
+                    self.navigation_key_transitions.push(event);
                 }
                 // The held orbit key must not type into a pending dimension.
                 egui::Event::Text(text) if orbit_key_down && text.eq_ignore_ascii_case("v") => {}
+                egui::Event::Key {
+                    key: Key::Space,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if self.pan_key_available(modifiers) => {
+                    self.pan_key = Some(PanKey {
+                        pressed_at: ctx.input(|i| i.time),
+                        used: self.panning(),
+                    });
+                    self.navigation_key_transitions.push(event);
+                }
+                egui::Event::Key {
+                    key: Key::Space,
+                    pressed: false,
+                    ..
+                } => {
+                    if let Some(pan_key) = self.pan_key.take() {
+                        self.navigation_key_transitions.push(event);
+                        // Decide taps here rather than in the viewport, which
+                        // ignores input while a view animates.
+                        let held = ctx.input(|i| i.time) - pan_key.pressed_at;
+                        if !pan_key.used && held <= SPACE_TAP_SECONDS {
+                            self.tap_navigation_key(Key::Space, ctx);
+                        }
+                    }
+                }
+                egui::Event::PointerButton { pressed: true, .. } => {
+                    if let Some(pan_key) = &mut self.pan_key {
+                        pan_key.used = true;
+                    }
+                }
+                // Space's key event decides between a tap and a pan. Its text may
+                // come first, and repeats while the key is held.
+                egui::Event::Text(text)
+                    if text == " "
+                        && (space_pressed || self.pan_key.is_some())
+                        && !self.dimension_has_typed_value() => {}
                 egui::Event::Key {
                     key,
                     pressed: true,
@@ -3538,8 +3604,8 @@ impl BenchUpApp {
                     }
                 }
                 egui::Event::Text(text) if self.precision_available() => {
-                    // Some backends deliver Space as text before its key event,
-                    // or as text alone. Do not seed an empty dimension with it.
+                    // Some backends deliver Space as text alone. Do not seed an
+                    // empty dimension with it.
                     if text == " " && !self.dimension_has_typed_value() {
                         self.set_tool(Tool::Select);
                         continue;
@@ -3573,6 +3639,10 @@ impl BenchUpApp {
             }
         }
         self.push_pull_modifier_down = ctx.input(|i| i.modifiers.ctrl);
+        // The release is missing when another window took it.
+        if !ctx.input(|i| i.key_down(Key::Space)) {
+            self.pan_key = None;
+        }
     }
 
     /// Plain V, or Shift + V for panning, starts hold-to-orbit. Command
@@ -3581,6 +3651,25 @@ impl BenchUpApp {
         self.general_settings.hold_v_to_orbit
             && !(modifiers.ctrl || modifiers.command || modifiers.mac_cmd || modifiers.alt)
             && !(self.precision_available() && !self.length_input.is_empty())
+    }
+
+    /// Space pans with the left button from any tool. During another drag it
+    /// keeps its own shortcut, and it belongs to a dimension being typed.
+    fn pan_key_available(&self, modifiers: egui::Modifiers) -> bool {
+        self.general_settings.hold_space_to_pan
+            && !(modifiers.ctrl || modifiers.command || modifiers.mac_cmd || modifiers.alt)
+            && (self.gesture.is_none() || self.panning())
+            && !(self.precision_available() && self.dimension_has_typed_value())
+    }
+
+    /// A tapped navigation key keeps its own shortcut, with the same precedence
+    /// as ordinary keys: a tool first, then the volume toggle.
+    fn tap_navigation_key(&mut self, key: Key, ctx: &egui::Context) {
+        if let Some(tool) = self.general_settings.tool_for_key(key) {
+            self.set_tool(tool);
+        } else if self.general_settings.volume.hotkey() == Some(key) {
+            self.toggle_printer_volume(ctx);
+        }
     }
 
     fn icon_button(
@@ -3603,11 +3692,7 @@ impl BenchUpApp {
             ui.painter().rect_filled(
                 rect,
                 5,
-                if kind == "close" {
-                    ACCENT
-                } else {
-                    ui.visuals().widgets.hovered.weak_bg_fill
-                },
+                ui.visuals().widgets.hovered.weak_bg_fill,
             );
         }
         if enabled {
@@ -3625,32 +3710,82 @@ impl BenchUpApp {
         );
         response.on_hover_text(label).clicked() && enabled
     }
+    /// Quiet icon button in the app bar: muted at rest, ink under the pointer or focus.
+    fn app_bar_icon(
+        ui: &mut egui::Ui,
+        kind: &str,
+        label: &str,
+        tooltip: &str,
+        enabled: bool,
+    ) -> egui::Response {
+        let response = ui.add_enabled(
+            enabled,
+            egui::Button::new("")
+                .min_size(egui::vec2(32., 32.))
+                .corner_radius(8)
+                .frame_when_inactive(false),
+        );
+        let controls = ControlPalette::for_ui(ui);
+        let color = if !enabled {
+            controls.muted.gamma_multiply(0.4)
+        } else if response.hovered() || response.has_focus() {
+            controls.ink
+        } else {
+            controls.muted
+        };
+        icons::sized_line_icon(
+            ui.painter(),
+            response.rect.center(),
+            kind,
+            color,
+            APP_BAR_ICON_SIZE,
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        response.on_hover_text(tooltip)
+    }
+    /// Window buttons share the quiet style of the app bar. Only Close turns red.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn window_button(ui: &mut egui::Ui, kind: &str, label: &str) -> bool {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(32., 32.), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        let controls = ControlPalette::for_ui(ui);
+        let mut color = controls.muted;
+        if response.hovered() || response.has_focus() {
+            let (fill, ink) = if kind == "close" {
+                (ACCENT, Color32::WHITE)
+            } else {
+                (ui.visuals().widgets.hovered.weak_bg_fill, controls.ink)
+            };
+            ui.painter().rect_filled(rect, 8, fill);
+            color = ink;
+        }
+        controls.paint_focus(ui, &response, 8);
+        icons::sized_line_icon(ui.painter(), rect.center(), kind, color, APP_BAR_ICON_SIZE);
+        response.on_hover_text(label).clicked()
+    }
     #[cfg(not(target_arch = "wasm32"))]
     fn window_controls(ui: &mut egui::Ui) {
+        // Keep the three buttons together, apart from the rest of the bar.
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.);
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-        let color = ui.visuals().text_color();
         // The toolbar flows right to left, placing Close at the outer edge.
-        if Self::icon_button(ui, "close", tr!("common.close"), true, color) {
+        if Self::window_button(ui, "close", tr!("common.close")) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if Self::icon_button(
-            ui,
-            if maximized { "restore" } else { "maximize" },
-            if maximized {
-                tr!("app.restore")
-            } else {
-                tr!("app.maximize")
-            },
-            true,
-            color,
-        ) {
+        let (icon, label) = if maximized {
+            ("restore", tr!("app.restore"))
+        } else {
+            ("maximize", tr!("app.maximize"))
+        };
+        if Self::window_button(ui, icon, label) {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
         }
-        if Self::icon_button(ui, "minimize", tr!("app.minimize"), true, color) {
+        if Self::window_button(ui, "minimize", tr!("app.minimize")) {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
+        ui.spacing_mut().item_spacing.x = spacing;
         ui.add_space(12.);
     }
 
@@ -3730,9 +3865,8 @@ impl BenchUpApp {
             app_menu::show_section(ui, tr!("app.file"), |ui| {
                 ui.visuals_mut().override_text_color = Some(colors.ink);
                 let file_command = |ui: &mut egui::Ui, label, icon, modifiers, key| {
-                    let shortcut =
-                        ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key));
-                    ui.add(Self::menu_item_button(ui, label, Some(icon)).shortcut_text(shortcut))
+                    let item = Self::menu_item_button(ui, label, Some(icon));
+                    ui.add(crate::menu::with_shortcut(&ctx, item, modifiers, key))
                         .menu_activated()
                 };
                 let command = egui::Modifiers::COMMAND;
@@ -3777,7 +3911,7 @@ impl BenchUpApp {
                     }
                 }
                 ui.separator();
-                Self::menu_submenu(ui, tr!("app.import"), None, |ui| {
+                Self::menu_submenu(ui, tr!("app.import"), Some("import"), |ui| {
                     for (extension, label, help) in [
                         (
                             "skp",
@@ -3801,7 +3935,7 @@ impl BenchUpApp {
                         ),
                     ] {
                         if ui
-                            .add(Self::menu_item_button(ui, label, None))
+                            .add(egui::Button::new(label))
                             .on_hover_text(help)
                             .menu_activated()
                             && !self.project.blocked()
@@ -3813,7 +3947,7 @@ impl BenchUpApp {
                     }
                 });
                 if !at_start {
-                    Self::menu_submenu(ui, tr!("app.export"), None, |ui| {
+                    Self::menu_submenu(ui, tr!("app.export"), Some("export"), |ui| {
                         for (stl, label, help) in [
                             (
                                 false,
@@ -3827,7 +3961,7 @@ impl BenchUpApp {
                             ),
                         ] {
                             if ui
-                                .add(Self::menu_item_button(ui, label, None))
+                                .add(egui::Button::new(label))
                                 .on_hover_text(help)
                                 .menu_activated()
                                 && !self.project.blocked()
@@ -3871,10 +4005,15 @@ impl BenchUpApp {
 
                 ui.visuals_mut().override_text_color = Some(colors.ink);
                 if ui
-                    .add(Self::menu_item_button(
-                        ui,
-                        tr!("app.keyboard_shortcuts"),
-                        None,
+                    .add(crate::menu::with_shortcut(
+                        &ctx,
+                        Self::menu_item_button(
+                            ui,
+                            tr!("app.keyboard_shortcuts"),
+                            Some("settings_shortcuts"),
+                        ),
+                        egui::Modifiers::NONE,
+                        Key::F1,
                     ))
                     .menu_activated()
                 {
@@ -3883,7 +4022,11 @@ impl BenchUpApp {
                 }
                 ui.separator();
                 if ui
-                    .add(Self::menu_item_button(ui, tr!("app.report_a_bug"), None))
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.report_a_bug"),
+                        None,
+                    ))
                     .menu_activated()
                 {
                     crate::system_info::request_issue(&ctx);
@@ -3918,7 +4061,11 @@ impl BenchUpApp {
                     ui.close();
                 }
                 if ui
-                    .add(Self::menu_item_button(ui, tr!("app.release_notes"), None))
+                    .add(Self::menu_item_button(
+                        ui,
+                        tr!("app.release_notes"),
+                        Some("history"),
+                    ))
                     .menu_activated()
                 {
                     self.release_notes.open();
@@ -3942,7 +4089,7 @@ impl BenchUpApp {
                     .add(Self::menu_item_button(
                         ui,
                         tr!("app.system_information"),
-                        None,
+                        Some("diagnostics"),
                     ))
                     .menu_activated()
                 {
@@ -3986,12 +4133,12 @@ impl BenchUpApp {
                 let label = label
                     .map(|label| tr!("app.history_menu_action", action = action, label = label))
                     .unwrap_or_else(|| action.to_owned());
-                let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, Key::Z));
+                let item =
+                    Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" }));
                 if ui
                     .add_enabled(
                         enabled,
-                        Self::menu_item_button(ui, label, Some(if redo { "redo" } else { "undo" }))
-                            .shortcut_text(shortcut),
+                        crate::menu::with_shortcut(ctx, item, modifiers, Key::Z),
                     )
                     .menu_activated()
                 {
@@ -4151,10 +4298,15 @@ impl BenchUpApp {
     }
 
     fn main_section_groups(&mut self, ui: &mut egui::Ui, gap: Rect, colors: Palette) {
+        // Tabs are as tall as the other buttons of the app bar.
+        const GROUP_HEIGHT: f32 = 38.;
         const GROUP_PADDING: f32 = 3.;
-        const GROUP_GAP: f32 = 48.;
+        const GROUP_GAP: f32 = 16.;
+        const TAB_GAP: f32 = 2.;
         const COMPACT_BUTTON_WIDTH: f32 = 26.;
-        const BUTTON_PADDING: f32 = 12.;
+        // Numbered badges sit closer to the edge than icons, so both look centered.
+        const LEADING_PADDING: [f32; 2] = [8., 12.];
+        const TRAILING_PADDING: f32 = 14.;
         const LABEL_GAP: f32 = 8.;
 
         let painter = ui.painter().clone();
@@ -4170,14 +4322,16 @@ impl BenchUpApp {
                 .map(|&button| {
                     let label = painter.layout_no_wrap(
                         button.label().into(),
-                        FontId::proportional(text_size::BODY),
+                        crate::theme::medium(text_size::BODY),
                         Color32::PLACEHOLDER,
                     );
                     (button, label)
                 })
                 .collect::<Vec<_>>()
         });
-        let compact_width = |count: usize| GROUP_PADDING * 2. + COMPACT_BUTTON_WIDTH * count as f32;
+        let gaps = |count: usize| TAB_GAP * count.saturating_sub(1) as f32;
+        let compact_width =
+            |count: usize| GROUP_PADDING * 2. + COMPACT_BUTTON_WIDTH * count as f32 + gaps(count);
         if compact_width(groups[0].len()) + GROUP_GAP + compact_width(groups[1].len()) > gap.width()
         {
             groups[1].clear();
@@ -4191,8 +4345,9 @@ impl BenchUpApp {
 
         let group_gap = if groups[1].is_empty() { 0. } else { GROUP_GAP };
         let symbol_sizes = [MainSection::BADGE_SIZE, 14.];
-        let labeled_width =
-            |symbol: f32, text: f32| 2. * BUTTON_PADDING + symbol + LABEL_GAP + text;
+        let labeled_width = |group: usize, text: f32| {
+            LEADING_PADDING[group] + symbol_sizes[group] + LABEL_GAP + text + TRAILING_PADDING
+        };
         let mut widths = groups.each_ref().map(|entries| {
             if entries.is_empty() {
                 0.
@@ -4204,9 +4359,10 @@ impl BenchUpApp {
         // Spend the available width on workspace names first, then report names.
         for (index, entries) in groups.iter().enumerate() {
             let full_width = 2. * GROUP_PADDING
+                + gaps(entries.len())
                 + entries
                     .iter()
-                    .map(|(_, label)| labeled_width(symbol_sizes[index], label.size().x))
+                    .map(|(_, label)| labeled_width(index, label.size().x))
                     .sum::<f32>();
             if !entries.is_empty() && full_width + group_gap + widths[1 - index] <= gap.width() {
                 widths[index] = full_width;
@@ -4220,7 +4376,7 @@ impl BenchUpApp {
             .iter()
             .find(|(button, _)| *button == active)
             .map_or(0., |(_, label)| {
-                labeled_width(symbol_sizes[active_group], label.size().x) - COMPACT_BUTTON_WIDTH
+                labeled_width(active_group, label.size().x) - COMPACT_BUTTON_WIDTH
             });
         let compact_total = widths.iter().sum::<f32>() + group_gap;
         let show_active_label =
@@ -4230,27 +4386,24 @@ impl BenchUpApp {
         }
         let total_width = widths.iter().sum::<f32>() + group_gap;
         let mut left = gap.center().x - total_width / 2.;
-        let border = Stroke::new(1., controls.border);
+        let rule = Stroke::new(1., colors.border);
+        // The bar is recessed and the open stage is the one surface that rises from it.
+        let (well, tab) = if dark {
+            (colors.paper, controls.subtle)
+        } else {
+            (controls.subtle, controls.surface)
+        };
         let mut buttons = Vec::with_capacity(groups.iter().map(Vec::len).sum());
         for (index, entries) in groups.into_iter().enumerate() {
             if entries.is_empty() {
                 continue;
             }
             let numbered = index == 0;
-            let height = if numbered { 42. } else { 40. };
             let group = Rect::from_min_size(
-                egui::pos2(left, gap.center().y - height / 2.),
-                egui::vec2(widths[index], height),
+                egui::pos2(left, gap.center().y - GROUP_HEIGHT / 2.),
+                egui::vec2(widths[index], GROUP_HEIGHT),
             );
-            if !numbered {
-                let divider_x = left - group_gap / 2.;
-                painter.vline(
-                    divider_x,
-                    (gap.center().y - 10.)..=(gap.center().y + 10.),
-                    Stroke::new(1., colors.muted.gamma_multiply(0.55)),
-                );
-            }
-            painter.rect(group, 8, controls.surface, border, egui::StrokeKind::Inside);
+            painter.rect(group, 11, well, rule, egui::StrokeKind::Inside);
             // Presses between buttons must not start a native title-bar drag.
             ui.interact(
                 group,
@@ -4262,17 +4415,16 @@ impl BenchUpApp {
             for (position, (button, label)) in entries.into_iter().enumerate() {
                 let selected = button == active;
                 let show_label = show_labels[index] || (selected && show_active_label);
-                let symbol = symbol_sizes[index];
                 let width = if show_label {
-                    labeled_width(symbol, label.size().x)
+                    labeled_width(index, label.size().x)
                 } else {
                     COMPACT_BUTTON_WIDTH
                 };
                 let rect = Rect::from_min_size(
                     egui::pos2(x, group.top() + GROUP_PADDING),
-                    egui::vec2(width, height - 2. * GROUP_PADDING),
+                    egui::vec2(width, GROUP_HEIGHT - 2. * GROUP_PADDING),
                 );
-                x = rect.right();
+                x = rect.right() + TAB_GAP;
                 let mut button_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 if !self.section_available(button) {
                     button_ui.disable();
@@ -4285,14 +4437,14 @@ impl BenchUpApp {
                 if response.clicked() {
                     self.switch_main_section(button, ui.ctx());
                 }
-                buttons.push((button, label, position, show_label, symbol, response));
+                buttons.push((button, label, position, show_label, index, response));
             }
             left = group.right() + group_gap;
         }
 
         for (button, _, _, _, _, response) in &buttons {
             if *button != self.main_section && response.hovered() {
-                painter.rect_filled(response.rect, 6, controls.hover);
+                painter.rect_filled(response.rect, 8, controls.hover);
             }
         }
         if let Some((_, _, _, _, _, response)) =
@@ -4317,11 +4469,18 @@ impl BenchUpApp {
                     origin.y + edge(3, target.bottom() - origin.y),
                 ),
             );
-            painter
-                .with_clip_rect(gap)
-                .rect_filled(indicator, 6, controls.subtle);
+            let painter = painter.with_clip_rect(gap);
+            let shadow = egui::Shadow {
+                offset: [0, 1],
+                blur: 3,
+                spread: 0,
+                color: Color32::from_black_alpha(if dark { 100 } else { 28 }),
+            };
+            painter.add(shadow.as_shape(indicator, 8));
+            painter.rect(indicator, 8, tab, rule, egui::StrokeKind::Inside);
         }
-        for (button, label, position, show_label, symbol, response) in buttons {
+        for (button, label, position, show_label, group, response) in buttons {
+            let symbol = symbol_sizes[group];
             let rect = response.rect;
             let selected = button == self.main_section;
             response.widget_info(|| {
@@ -4332,9 +4491,12 @@ impl BenchUpApp {
                     button.label(),
                 )
             });
-            controls.paint_focus(ui, &response, 6);
+            controls.paint_focus(ui, &response, 8);
             let center = if show_label {
-                egui::pos2(rect.left() + BUTTON_PADDING + symbol / 2., rect.center().y)
+                egui::pos2(
+                    rect.left() + LEADING_PADDING[group] + symbol / 2.,
+                    rect.center().y,
+                )
             } else {
                 rect.center()
             };
@@ -4347,7 +4509,7 @@ impl BenchUpApp {
                 controls.muted
             };
             if let Some(icon) = button.icon() {
-                icons::line_icon(&painter, center, icon, foreground);
+                icons::sized_line_icon(&painter, center, icon, foreground, 26.);
             } else {
                 Self::paint_section_badge(&painter, center, position + 1, selected, colors, dark);
             }
@@ -4374,24 +4536,8 @@ impl BenchUpApp {
         } else {
             ("fullscreen", tr!("app.enter_fullscreen"))
         };
-        let icon = egui::Atom::paint(egui::vec2(18., 18.), move |ui, args| {
-            icons::line_icon(
-                ui.painter(),
-                args.rect.center(),
-                icon,
-                args.fallback_text_color,
-            );
-        });
-        let response = ui.add_enabled(
-            fullscreen || document.fullscreen_enabled(),
-            egui::Button::new(icon)
-                .min_size(egui::vec2(32., 32.))
-                .frame_when_inactive(false),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
-        });
-        if response.on_hover_text(label).clicked() {
+        let enabled = fullscreen || document.fullscreen_enabled();
+        if Self::app_bar_icon(ui, icon, label, label, enabled).clicked() {
             let transition = toggle_fullscreen();
             let ctx = ui.ctx().clone();
             wasm_bindgen_futures::spawn_local(async move {
@@ -4410,11 +4556,7 @@ impl BenchUpApp {
             .exact_size(APP_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
-                    .fill(if dark {
-                        colors.canvas
-                    } else {
-                        Color32::from_gray(235)
-                    })
+                    .fill(Surfaces::for_ui(ui).header)
                     .inner_margin(APP_BAR_MARGIN),
             )
             .show(ui, |ui| {
@@ -4503,69 +4645,57 @@ impl BenchUpApp {
                         } else {
                             ("fullscreen", tr!("app.enter_fullscreen"))
                         };
-                        if Self::icon_button(ui, icon, label, true, foreground) {
+                        if Self::app_bar_icon(ui, icon, label, label, true).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
                         }
                     }
                     #[cfg(target_arch = "wasm32")]
                     Self::fullscreen_button(ui);
-                    let suggestion_icon = egui::Atom::paint(egui::vec2(18., 18.), |ui, args| {
-                        icons::line_icon(
-                            ui.painter(),
-                            args.rect.center(),
-                            "suggest_feature",
-                            args.fallback_text_color,
-                        );
-                    });
+                    let label = tr!("app.suggest_a_feature");
+                    let tooltip = tr!("app.suggest_a_feature_on_github");
                     let suggestion = if compact_app_bar {
-                        egui::Button::new(suggestion_icon)
-                            .min_size(egui::vec2(32., 32.))
-                            .frame_when_inactive(false)
+                        Self::app_bar_icon(ui, "suggest_feature", label, tooltip, true)
                     } else {
-                        egui::Button::new((suggestion_icon, tr!("app.suggest_a_feature")))
+                        let icon = egui::Atom::paint(egui::vec2(16., 16.), |ui, args| {
+                            icons::sized_line_icon(
+                                ui.painter(),
+                                args.rect.center(),
+                                "suggest_feature",
+                                args.fallback_text_color,
+                                APP_BAR_ICON_SIZE,
+                            );
+                        });
+                        ui.scope(|ui| {
+                            ui.spacing_mut().button_padding.x = 12.;
+                            ui.spacing_mut().icon_spacing = 6.;
+                            ui.add(
+                                egui::Button::new((icon, label))
+                                    .min_size(egui::vec2(0., 32.))
+                                    .corner_radius(8),
+                            )
+                        })
+                        .inner
+                        .on_hover_text(tooltip)
                     };
-                    let suggestion = ui
-                        .add(suggestion)
-                        .on_hover_text(tr!("app.suggest_a_feature_on_github"));
                     suggestion.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            suggestion.enabled(),
-                            tr!("app.suggest_a_feature"),
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::Button, suggestion.enabled(), label)
                     });
                     if suggestion.clicked() {
                         crate::system_info::request_issue(&ctx);
                     }
-                    ui.scope(|ui| {
-                        let tooltip = if dark {
-                            tr!("app.switch_to_light_mode")
+                    let (icon, label) = if dark {
+                        ("sun", tr!("app.switch_to_light_mode"))
+                    } else {
+                        ("moon", tr!("app.switch_to_dark_mode"))
+                    };
+                    if Self::app_bar_icon(ui, icon, label, label, true).clicked() {
+                        self.pending_theme = Some(if dark {
+                            egui::Theme::Light
                         } else {
-                            tr!("app.switch_to_dark_mode")
-                        };
-                        let response = ui.add(
-                            egui::Button::new("")
-                                .min_size(egui::vec2(32., 32.))
-                                .frame_when_inactive(false),
-                        );
-                        icons::line_icon(
-                            ui.painter(),
-                            response.rect.center(),
-                            if dark { "sun" } else { "moon" },
-                            foreground,
-                        );
-                        response.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip)
+                            egui::Theme::Dark
                         });
-                        if response.on_hover_text(tooltip).clicked() {
-                            self.pending_theme = Some(if dark {
-                                egui::Theme::Light
-                            } else {
-                                egui::Theme::Dark
-                            });
-                            ctx.request_repaint();
-                        }
-                    });
+                        ctx.request_repaint();
+                    }
                     self.agent_status_chip(ui);
                     let mut section_gap = ui.available_rect_before_wrap();
                     let section_padding = ui.spacing().item_spacing.x;
@@ -4606,26 +4736,9 @@ impl BenchUpApp {
                                             )
                                         })
                                         .unwrap_or_else(|| action.to_owned());
-                                    let response = ui.add_enabled(
-                                        enabled,
-                                        egui::Button::new("")
-                                            .min_size(egui::vec2(32., 32.))
-                                            .frame_when_inactive(false),
-                                    );
-                                    icons::line_icon(
-                                        ui.painter(),
-                                        response.rect.center(),
-                                        kind,
-                                        foreground.gamma_multiply(if enabled { 1. } else { 0.3 }),
-                                    );
-                                    response.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::Role::Button,
-                                            enabled,
-                                            &tooltip,
-                                        )
-                                    });
-                                    if response.on_hover_text(&tooltip).clicked() {
+                                    if Self::app_bar_icon(ui, kind, &tooltip, &tooltip, enabled)
+                                        .clicked()
+                                    {
                                         self.undo(&ctx, redo);
                                     }
                                 }
@@ -4651,7 +4764,9 @@ impl BenchUpApp {
         if let Some(status) = self.shared_status(ctx.input(|i| i.time)) {
             return status.into();
         }
-        let message = if orbit_key {
+        let message = if self.pan_key_down || self.panning() {
+            tr!("app.hold_space_pan_status")
+        } else if orbit_key {
             tr!("app.hold_v_orbit_status")
         } else if drawing_orbit {
             tr!("app.move_the_cursor_to_orbit_hold_shift_to")
@@ -4725,6 +4840,9 @@ impl BenchUpApp {
             } else {
                 tr!("app.arc_choose_end")
             }
+        } else if self.tool == Tool::Select {
+            // One line over the model. The tooltip of the tool has the full text.
+            tr!("tools.select_hint")
         } else {
             self.tool.instructions()
         };
@@ -4843,7 +4961,7 @@ impl BenchUpApp {
                 )
             };
             ui.text_strong(title);
-            ui.text_label(tool.instructions());
+            ui.text_label(crate::key_hint::plain(ui.ctx(), tool.instructions()));
             if self.main_section == MainSection::Shaping
                 && matches!(
                     tool,
@@ -4857,7 +4975,7 @@ impl BenchUpApp {
     fn tool_menu_item(&mut self, ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
         let colors = ControlPalette::for_ui(ui);
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 32.),
+            egui::vec2(ui.available_width(), crate::menu::ITEM_HEIGHT),
             Sense::click_and_drag(),
         );
         response.widget_info(|| {
@@ -4865,9 +4983,13 @@ impl BenchUpApp {
         });
         if active || response.contains_pointer() || response.has_focus() {
             ui.painter()
-                .rect_filled(rect, 6, if active { colors.subtle } else { colors.hover });
+                .rect_filled(
+                    rect,
+                    crate::menu::ITEM_RADIUS,
+                    if active { colors.subtle } else { colors.hover },
+                );
         }
-        colors.paint_focus(ui, &response, 6);
+        colors.paint_focus(ui, &response, crate::menu::ITEM_RADIUS);
         let color = if active || response.hovered() {
             colors.ink
         } else {
@@ -4877,18 +4999,17 @@ impl BenchUpApp {
             ui.painter(),
             Rect::from_center_size(
                 egui::pos2(rect.left() + 18., rect.center().y),
-                egui::vec2(22., 22.),
+                egui::vec2(20., 20.),
             ),
             tool,
             color,
         );
         let shortcut = self.general_settings.tool_shortcut(tool);
-        let label = ui.painter().layout_job(tool_rail::tool_label_layout(
-            tool.label(),
-            shortcut,
+        let label = ui.painter().layout_no_wrap(
+            tool.label().to_owned(),
             FontId::proportional(text_size::BODY),
             color,
-        ));
+        );
         let label_rect = Align2::LEFT_CENTER
             .anchor_size(egui::pos2(rect.left() + 38., rect.center().y), label.size());
         ui.painter().galley(label_rect.min, label, color);
@@ -5968,12 +6089,12 @@ impl BenchUpApp {
         )
     }
     fn modeling_face_hover(&mut self, pos: Pos2) -> Option<u64> {
-        let model = self
-            .modeling
-            .as_ref()?
-            .preview
-            .as_ref()
-            .unwrap_or(&self.doc.model);
+        let edit = self.modeling.as_ref()?;
+        let source = edit.preview.as_ref().unwrap_or(&self.doc.model);
+        let model = edit.face
+            .filter(|_| self.tool == Tool::PushPull && !source.connections.is_empty())
+            .and_then(|face| self.joinery_geometry.pull_preview(source, edit.base.parent(face)))
+            .unwrap_or(source);
         // Hit the same geometry that is drawn, after updating this pointer's
         // preview. Reuse the render caches so caps, walls and holes all occlude
         // correctly without a second scene triangulation or CPU projection.
@@ -6291,12 +6412,20 @@ impl BenchUpApp {
         (lo + hi) * 0.5
     }
 
+    /// Space + left drag is moving the view.
+    fn panning(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|g| matches!(g.kind, GestureKind::Pan))
+    }
+
     fn navigating(&self) -> bool {
         self.drawing_orbit_down
+            || self.pan_key_down
             || self.gesture.as_ref().is_some_and(|g| {
                 matches!(
                     g.kind,
-                    GestureKind::Navigate { .. } | GestureKind::Compass { dragged: true, .. }
+                    GestureKind::Navigate { .. }
+                        | GestureKind::Pan
+                        | GestureKind::Compass { dragged: true, .. }
                 )
             })
     }
@@ -6323,6 +6452,7 @@ impl BenchUpApp {
                     && !matches!(
                         gesture.kind,
                         GestureKind::Navigate { .. }
+                            | GestureKind::Pan
                             | GestureKind::Compass { .. }
                             | GestureKind::Freehand { .. }
                             | GestureKind::DrawingNavigate
@@ -6550,35 +6680,34 @@ impl BenchUpApp {
         // cannot turn one pending pointer position into hundreds of snap queries.
         // Match the accepted key events themselves: UI controls may consume
         // other events between keyboard handling and viewport replay.
-        let mut orbit_key_transitions = std::mem::take(&mut self.orbit_key_transitions);
+        let mut navigation_key_transitions = std::mem::take(&mut self.navigation_key_transitions);
         let mut events = events
             .into_iter()
             .filter(|event| !matches!(event, egui::Event::MouseMoved(_)))
             .peekable();
         while let Some(event) = events.next() {
             if let egui::Event::Key {
-                key: Key::V,
+                key: key @ (Key::V | Key::Space),
                 pressed,
                 modifiers,
                 ..
             } = &event
-                && let Some(index) = orbit_key_transitions
+                && let Some(index) = navigation_key_transitions
                     .iter()
                     .position(|key_event| key_event == &event)
             {
-                orbit_key_transitions.drain(..=index);
+                navigation_key_transitions.drain(..=index);
+                if *key == Key::Space {
+                    self.pan_key_down = *pressed;
+                    refresh_pointer = true;
+                    continue;
+                }
                 let was_down = self.orbit_key_down;
                 self.orbit_key_down = *pressed;
                 if *pressed {
                     self.orbit_key_moved = false;
                 } else if was_down && !self.orbit_key_moved {
-                    // A tap keeps V's own shortcut, with the same precedence as
-                    // ordinary keys: a tool first, then the volume toggle.
-                    if let Some(tool) = self.general_settings.tool_for_key(Key::V) {
-                        self.set_tool(tool);
-                    } else if self.general_settings.volume.hotkey() == Some(Key::V) {
-                        self.toggle_printer_volume(ctx);
-                    }
+                    self.tap_navigation_key(Key::V, ctx);
                 }
                 refresh_pointer = true;
                 self.update_drawing_orbit(*modifiers);
@@ -6603,6 +6732,20 @@ impl BenchUpApp {
                 continue;
             }
             match event {
+                egui::Event::MouseWheel {
+                    modifiers,
+                    source: egui::MouseWheelSource::Wheel | egui::MouseWheelSource::Unknown,
+                    phase: egui::TouchPhase::Move,
+                    delta,
+                    ..
+                } if modifiers.ctrl && self.drilling() && response.hovered()
+                    && delta.y.is_finite() && delta.y != 0. =>
+                {
+                    let size = benchup_core::router::Settings::SIZE;
+                    let mm = self.router.diameter * 1000. + f64::from(delta.y.signum());
+                    self.router.diameter = (mm / 1000.).clamp(*size.start(), *size.end());
+                    ctx.request_repaint();
+                }
                 egui::Event::ModifiersChanged(modifiers) => {
                     refresh_pointer |=
                         self.drawing_orbit_down && !self.hover_orbit_active(modifiers);
@@ -6634,7 +6777,7 @@ impl BenchUpApp {
                         }
                         continue;
                     }
-                    if self.tool == Tool::Orbit && self.setting_orbit_focus {
+                    if self.tool == Tool::Orbit && self.setting_orbit_focus && !self.pan_key_down {
                         if button == egui::PointerButton::Primary {
                             self.prepare_picking();
                             if let Some(snap) = self.infer_snap(pos, None, None, false) {
@@ -6682,7 +6825,12 @@ impl BenchUpApp {
                     if self.gesture.is_some() {
                         continue;
                     }
-                    let kind = if button == egui::PointerButton::Middle
+                    let kind = if self.pan_key_down && button == egui::PointerButton::Primary {
+                        self.selection_click = None;
+                        self.hover = None;
+                        self.flip_hover = None;
+                        GestureKind::Pan
+                    } else if button == egui::PointerButton::Middle
                         || (button == egui::PointerButton::Primary && self.tool == Tool::Orbit)
                     {
                         self.hover = None;
@@ -6772,7 +6920,9 @@ impl BenchUpApp {
                     let mouse_navigation = self.gesture.as_ref().is_some_and(|gesture| {
                         matches!(
                             gesture.kind,
-                            GestureKind::Navigate { .. } | GestureKind::Compass { .. }
+                            GestureKind::Navigate { .. }
+                                | GestureKind::Pan
+                                | GestureKind::Compass { .. }
                         )
                     });
                     // Modifier navigation follows hover motion as well as drags.
@@ -6801,6 +6951,10 @@ impl BenchUpApp {
                                     pivot,
                                     Some(gesture.button),
                                 );
+                            }
+                            GestureKind::Pan => {
+                                self.pan_viewport(dv(pos - gesture.last));
+                                self.camera_changed(ctx);
                             }
                             GestureKind::Erase { ids } => {
                                 ids.extend(self.sweep_erase(gesture.last, pos));
@@ -6836,6 +6990,7 @@ impl BenchUpApp {
                         match gesture.kind {
                             GestureKind::Compass { .. }
                             | GestureKind::Navigate { .. }
+                            | GestureKind::Pan
                             | GestureKind::DrawingNavigate => {}
                             GestureKind::Select { additive } => {
                                 let dragged = gesture.start.distance(pos) > 4.;
@@ -7039,6 +7194,7 @@ impl BenchUpApp {
         if self.orbit_key_down && !ctx.input(|i| i.key_down(Key::V)) {
             self.orbit_key_down = false;
         }
+        self.pan_key_down = self.pan_key.is_some();
         self.update_drawing_orbit(ctx.input(|i| i.modifiers));
         // Menus and other overlays can cover the viewport without pointer motion.
         let over_compass = ctx
@@ -7078,6 +7234,10 @@ impl BenchUpApp {
         if self.orbit_key_down && self.drawing_orbit_down {
             return;
         }
+        if self.panning() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            return;
+        }
         if self.tool == Tool::Walk && self.walk.person.is_some() {
             if response.hovered() {
                 ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -7103,6 +7263,10 @@ impl BenchUpApp {
                 .as_ref()
                 .is_some_and(|gesture| matches!(gesture.kind, GestureKind::Compass { .. }))
         {
+            return;
+        }
+        if self.pan_key_down {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
             return;
         }
         if self.tool == Tool::Orbit && self.setting_orbit_focus && !self.navigating() {
@@ -7263,7 +7427,7 @@ impl BenchUpApp {
     }
 
     fn add_drawing_preview(&self, mesh: &mut renderer::Mesh, camera: &Camera, ui: &egui::Ui) {
-        let colors = Palette::for_ui(ui);
+        let colors = Palette::for_model(ui);
         if matches!(self.tool, Tool::Router | Tool::Clean)
             && self.history_preview.is_none()
             && let Some(edge) = self.hover.and_then(|id| self.doc.model.edges.get(&id))
@@ -7333,6 +7497,7 @@ impl BenchUpApp {
                 })
             });
         let colors = Palette::for_ui(ui);
+        let model_colors = Palette::for_model(ui);
         let faces = FacePalette::for_ui(ui);
         let committed = self.history_preview.is_none()
             && self
@@ -7414,7 +7579,7 @@ impl BenchUpApp {
                     connectors
                         .map_or_else(|| self.joinery_depth_axis(), |settings| settings.depth_axis),
                     machining_revision.or(source_revision)?,
-                    joint_preview.clone(),
+                    self.active_joint_preview(),
                     connectors,
                 )
             });
@@ -7534,7 +7699,7 @@ impl BenchUpApp {
         let view = camera.view(size);
         let p = ui.painter().with_clip_rect(rect);
         let mut themed_display =
-            display_scene::effective_display(&self.doc.display, model, ui.visuals().dark_mode);
+            display_scene::effective_display(&self.doc.display, model, Appearance::for_ui(ui));
         // Include the effective guide visibility in the retained scene key
         // without changing the user's display preference when switching sections.
         themed_display.wood_joinery = self.joint_indicators_visible();
@@ -7620,7 +7785,7 @@ impl BenchUpApp {
                 rect,
                 camera,
                 display,
-                ui.visuals().dark_mode,
+                Appearance::for_ui(ui),
                 self.doc.display.shadows,
             );
             if self.gpu_ready
@@ -7660,7 +7825,19 @@ impl BenchUpApp {
             .visible
             .then(|| self.general_settings.volume.bounds());
         let has_joint_preview = joint_preview.is_some();
-        let key = ((self.modeling.is_none() || self.tool == Tool::Scale)
+        // Resolve selection against the stock preview. Derived faces from
+        // other boards can have higher IDs than any face of the extrusion.
+        let pull_selection = self.modeling.as_ref()
+            .filter(|_| self.tool == Tool::PushPull && self.history_preview.is_none())
+            .map(|edit| {
+                let cap = edit.preview.as_ref().and_then(|preview| {
+                    preview.faces.keys().rev().copied().find(|id| {
+                        !edit.base.faces.contains_key(id) && preview.parent(*id) == preview.edit_context
+                    })
+                }).or(edit.face);
+                cap.into_iter().collect::<BTreeSet<_>>()
+            });
+        let key = ((self.modeling.is_none() || self.tool == Tool::Scale || pull_selection.is_some())
             && self.grain_anchor.is_none()
             && self.paste_preview.is_none()
             && (self.measurement.is_none()
@@ -7681,10 +7858,10 @@ impl BenchUpApp {
                 ..display.clone()
             },
             surface_catalog: surface_catalog.clone(),
-            dark: ui.visuals().dark_mode,
+            appearance: Appearance::for_ui(ui),
             reference_bounds,
             tool: self.tool,
-            selected: selected.clone(),
+            selected: pull_selection.as_ref().unwrap_or(selected).clone(),
             hidden_wireframes: hidden_wireframes.clone(),
             hover,
             outliner_hover: rendered_hover.clone(),
@@ -7697,7 +7874,7 @@ impl BenchUpApp {
                 _ => BTreeSet::new(),
             },
         });
-        if model.faces.len() >= 1024 {
+        if model.faces.len() >= 1024 || self.tool == Tool::PushPull {
             self.face_cache.update_for_revision(model, cache_revision);
         }
         self.scene_cache.agent_effects = if self.history_preview.is_none() {
@@ -7774,22 +7951,8 @@ impl BenchUpApp {
             };
             let selected_entities = if self.history_preview.is_some() {
                 BTreeSet::new()
-            } else if let Some(edit) = self
-                .modeling
-                .as_ref()
-                .filter(|_| self.tool == Tool::PushPull)
-            {
-                let cap = model
-                    .faces
-                    .keys()
-                    .filter(|id| {
-                        !edit.base.faces.contains_key(id)
-                            && model.parent(**id) == model.edit_context
-                    })
-                    .next_back()
-                    .copied()
-                    .or(edit.face);
-                cap.into_iter().collect()
+            } else if let Some(pull_selection) = pull_selection {
+                pull_selection
             } else if let Some(edit) = self.modeling.as_ref().filter(|edit| edit.copy) {
                 let copies = model
                     .selectable_entities()
@@ -8139,21 +8302,21 @@ impl BenchUpApp {
                     let pending =
                         erasing.is_some_and(|ids| root.is_some_and(|id| ids.contains(&id)));
                     let color = if muted {
-                        colors.muted.gamma_multiply(0.55)
+                        model_colors.muted.gamma_multiply(0.55)
                     } else if root.is_none() && !outliner_hover {
                         if ui.visuals().dark_mode {
-                            colors.border
+                            model_colors.border
                         } else {
                             Color32::from_rgb(184, 193, 181)
                         }
                     } else if pending {
                         Color32::from_rgb(220, 91, 76)
                     } else if solid_hover {
-                        colors.green
+                        model_colors.green
                     } else if entity.locked {
                         Color32::from_rgb(90, 133, 176)
                     } else if joinery_color(e.id).is_some() {
-                        colors.ink
+                        model_colors.ink
                     } else if selected {
                         ACCENT
                     } else if hover
@@ -8162,9 +8325,9 @@ impl BenchUpApp {
                     {
                         ACCENT
                     } else if hover {
-                        colors.green
+                        model_colors.green
                     } else {
-                        colors.ink
+                        model_colors.ink
                     };
                     let (a, b) = model.points(e);
                     // Emphasis changes the surrounding geometry, preserving interaction feedback.
@@ -8222,7 +8385,7 @@ impl BenchUpApp {
                     mesh.draw_edges(&wireframe_draws, false, false);
                 }
             }
-            self.add_route_selection(&mut mesh, camera, model, colors.accent, colors.green);
+            self.add_route_selection(&mut mesh, camera, model, model_colors.accent, model_colors.green);
             self.add_drawing_preview(&mut mesh, camera, ui);
             if let Some(preview) = &self.paste_preview {
                 self.paste_face_cache.update(&preview.clipboard.model);
@@ -8242,7 +8405,7 @@ impl BenchUpApp {
                     .filter(|e| !preview.clipboard.model.is_hidden(e.id))
                 {
                     let (a, b) = preview.clipboard.model.points(edge);
-                    mesh.world_line(camera, a + offset, b + offset, 2.4, colors.green);
+                    mesh.world_line(camera, a + offset, b + offset, 2.4, model_colors.green);
                 }
             }
             mesh.set_entity(None);
@@ -8275,14 +8438,14 @@ impl BenchUpApp {
         // The scene key stays constant while the cursor travels across one
         // face. Keep the small, moving drill marker out of cached scene frames.
         if self.main_section == MainSection::Shaping && self.history_preview.is_none()
-            && (self.drilling() && self.snap.is_some() && self.hover.is_some()
+            && (self.drilling() && self.drill_placement().is_some()
                 || self.hover.is_some_and(|id| self.shaping_lists.drills.contains_key(&id))
                 || self.selected_drill().is_some())
         {
             let mut overlay = renderer::Mesh::cached(camera, size, &mut self.drill_overlay);
             overlay.set_pixels_per_point(ui.ctx().pixels_per_point());
             overlay.set_display(display);
-            self.drill_overlay_lines(&mut overlay, colors.accent, colors.green);
+            self.drill_overlay_lines(&mut overlay, model_colors.accent, model_colors.green);
             overlay.paint_cached(&p, rect, &mut self.drill_overlay);
         }
         self.scene_cache.last_edit_context = model.edit_context;
@@ -8954,7 +9117,6 @@ impl BenchUpApp {
         }
     }
     fn snapping_menu_contents(&mut self, ui: &mut egui::Ui) {
-        Self::menu_style(ui.style_mut());
         let edges_changed =
             Self::menu_checkbox(ui, &mut self.snap_to_edge, tr!("app.snap_to_edge"))
                 .on_hover_text(tr!(
@@ -9132,7 +9294,7 @@ impl BenchUpApp {
         let colors = Palette::for_ui(ui);
         let ctx = ui.ctx().clone();
         let [r, g, b] =
-            crate::environment::for_theme(&self.doc.display, ui.visuals().dark_mode).background;
+            crate::environment::for_theme(&self.doc.display, Appearance::for_ui(ui)).background;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(r, g, b)))
             .show(ui, |ui| {
@@ -9595,8 +9757,24 @@ impl eframe::App for BenchUpApp {
         if let Some(theme) = self.pending_theme.take() {
             ctx.set_theme(theme);
         }
+        crate::theme::set_color_themes(ctx, self.general_settings.color_themes());
         if self.main_section.has_modeling_tools() {
             self.space_mouse.filter_input(raw_input);
+        }
+        // On macOS Ctrl is distinct from Command. Keep drill wheel events out
+        // of egui's smoothed scroll stream, including its tail after Ctrl is released.
+        if self.drilling() {
+            for event in &mut raw_input.events {
+                if let egui::Event::MouseWheel {
+                    modifiers,
+                    source: egui::MouseWheelSource::Wheel | egui::MouseWheelSource::Unknown,
+                    ..
+                } = event
+                    && modifiers.ctrl
+                {
+                    modifiers.command = true;
+                }
+            }
         }
     }
 

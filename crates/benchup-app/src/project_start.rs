@@ -485,9 +485,8 @@ impl BenchUpApp {
     }
 
     pub(super) fn project_start(&mut self, ui: &mut egui::Ui) {
-        let colors = Palette::for_ui(ui);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(colors.canvas))
+            .frame(egui::Frame::new().fill(crate::color_theme::Surfaces::for_ui(ui).start))
             .show(ui, |ui| {
                 self.viewport = ui.available_rect_before_wrap();
                 egui::ScrollArea::vertical()
@@ -589,17 +588,10 @@ impl BenchUpApp {
                 .corner_radius(8)
                 .min_size(height),
             );
-            egui::Popup::menu(&import)
+            crate::menu::popup(&import)
                 .align(egui::RectAlign::BOTTOM_START)
                 .gap(8.)
                 .width(300.)
-                .frame(
-                    egui::Frame::popup(ui.style())
-                        .fill(colors.paper)
-                        .stroke(Stroke::new(1., colors.border))
-                        .corner_radius(12)
-                        .inner_margin(6),
-                )
                 .show(|ui| self.start_import_formats(ui));
         });
     }

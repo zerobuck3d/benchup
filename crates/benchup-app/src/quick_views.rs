@@ -391,12 +391,20 @@ pub(in crate::app) fn view_button(
     icon: Option<fn(Color32) -> egui::Atom<'static>>,
 ) -> egui::Response {
     let colors = crate::theme::ControlPalette::for_ui(ui);
-    let ink = if selected { colors.ink } else { colors.muted };
-    let button = if let Some(icon) = icon {
-        egui::Button::new((icon(ink), label)).gap(4.)
+    // The active view is a solid fill, legible over any model behind the strip.
+    let ink = if selected { colors.surface } else { colors.muted };
+    let mut text = egui::RichText::new(label);
+    if selected {
+        text = text.color(ink);
+    }
+    let mut button = if let Some(icon) = icon {
+        egui::Button::new((icon(ink), text)).gap(4.)
     } else {
-        egui::Button::new(label)
+        egui::Button::new(text)
     };
+    if selected {
+        button = button.fill(colors.ink);
+    }
     ui.add(button.selected(selected))
 }
 

@@ -457,36 +457,79 @@ impl Default for AgentLink {
     }
 }
 
+/// The `benchup` command when the system has to find it on the `PATH`.
+pub(super) const TOOL_ON_PATH: &str = "benchup";
+
+/// The command the setup snippets name: the tool shipped with this app when
+/// its path stays the same between launches, otherwise [`TOOL_ON_PATH`], as in
+/// the browser, in an AppImage and in builds that have no tool beside them.
+pub(super) fn setup_tool() -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static SHIPPED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let shipped = SHIPPED.get_or_init(|| {
+            // A path that is not Unicode cannot be written in a snippet.
+            crate::bundled_cli::stable_path()?.into_os_string().into_string().ok()
+        });
+        if let Some(path) = shipped {
+            return path;
+        }
+    }
+    TOOL_ON_PATH
+}
+
+/// `text` as one word of a command typed in a terminal. A plain command name
+/// stays as it is; a path is quoted when the shell would not take it literally.
+fn shell_word(text: &str) -> String {
+    if cfg!(windows) { windows_word(text) } else { posix_word(text) }
+}
+
+fn posix_word(text: &str) -> String {
+    let literal = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%".contains(c);
+    if !text.is_empty() && text.chars().all(literal) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+/// Double quotes keep spaces and backslashes in PowerShell, Command Prompt and
+/// Git Bash alike. A Windows path cannot contain a double quote.
+fn windows_word(text: &str) -> String {
+    let literal = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    if !text.is_empty() && text.chars().all(literal) { text.to_owned() } else { format!("\"{text}\"") }
+}
+
 /// `claude mcp add` command for this token (and port, when not the default).
 /// The token goes in the environment, never in the program's arguments (which
 /// other local users can read).
-pub(super) fn claude_command(token: &str, port: u16) -> String {
+pub(super) fn claude_command(tool: &str, token: &str, port: u16) -> String {
     let port = if port == DEFAULT_PORT { String::new() } else { format!(" --port {port}") };
-    format!("claude mcp add benchup -e BENCHUP_AGENT_TOKEN={token} -- benchup bridge{port}")
+    format!("claude mcp add benchup -e BENCHUP_AGENT_TOKEN={token} -- {} bridge{port}", shell_word(tool))
 }
 
 /// `codex mcp add` command; the bridge receives the token in its environment.
-pub(super) fn codex_command(token: &str, port: u16) -> String {
+pub(super) fn codex_command(tool: &str, token: &str, port: u16) -> String {
     let port = if port == DEFAULT_PORT { String::new() } else { format!(" --port {port}") };
-    format!("codex mcp add benchup --env BENCHUP_AGENT_TOKEN={token} -- benchup bridge{port}")
+    format!("codex mcp add benchup --env BENCHUP_AGENT_TOKEN={token} -- {} bridge{port}", shell_word(tool))
 }
 
 /// Generic `mcpServers` entry; the token travels in the environment.
-pub(super) fn mcp_json(token: &str, port: u16) -> String {
+pub(super) fn mcp_json(tool: &str, token: &str, port: u16) -> String {
     let mut args = vec![json!("bridge")];
     if port != DEFAULT_PORT {
         args.extend([json!("--port"), json!(port.to_string())]);
     }
     serde_json::to_string_pretty(&json!({
-        "mcpServers": {"benchup": {"command": "benchup", "args": args, "env": {"BENCHUP_AGENT_TOKEN": token}}}
+        "mcpServers": {"benchup": {"command": tool, "args": args, "env": {"BENCHUP_AGENT_TOKEN": token}}}
     }))
     .unwrap_or_default()
 }
 
 /// Shell lines for agents that use the `benchup` command (`--live`).
-pub(super) fn shell_setup(token: &str, port: u16) -> String {
+pub(super) fn shell_setup(tool: &str, token: &str, port: u16) -> String {
     let port = if port == DEFAULT_PORT { String::new() } else { format!("\nexport BENCHUP_BRIDGE_PORT={port}") };
-    format!("export BENCHUP_AGENT_TOKEN={token}{port}\nbenchup scene --live")
+    format!("export BENCHUP_AGENT_TOKEN={token}{port}\n{} scene --live", shell_word(tool))
 }
 
 impl AgentLink {
@@ -1213,7 +1256,7 @@ impl BenchUpApp {
             || self.gesture.as_ref().is_some_and(|gesture| {
                 !matches!(
                     gesture.kind,
-                    GestureKind::Navigate { .. } | GestureKind::DrawingNavigate | GestureKind::Compass { .. }
+                    GestureKind::Navigate { .. } | GestureKind::Pan | GestureKind::DrawingNavigate | GestureKind::Compass { .. }
                 )
             })
     }
@@ -1359,6 +1402,11 @@ impl BenchUpApp {
         let mut pending_catalog = None;
         let mut pending_cutting: Option<agent_workshop::CuttingOptions> = None;
         let mut pending_estimate: Option<time_estimates::EstimateSettings> = None;
+        let mut pending_drawings: Option<drawings::AgentSet> = None;
+        let mut pending_plan: Option<plan_stage::Preferences> = None;
+        // The part groups behind the sheet list, kept until a call changes the model.
+        let mut drawing_geometry: Option<drawings::SheetGeometry> = None;
+        let read_only = env.read_only;
         let scope = self.doc.model.edit_context;
         let mut results: Vec<Value> = Vec::with_capacity(calls.len());
         let (mut created, mut modified) = (Vec::new(), Vec::new());
@@ -1406,7 +1454,8 @@ impl BenchUpApp {
                     catalog_answer(agent_workshop::set_cutting_options(options, arguments))
                 }
                 Ok(arguments) if name == "get_estimate_settings" => {
-                    let settings = pending_estimate.clone().unwrap_or_else(|| self.estimate_settings());
+                    let settings = pending_estimate.clone()
+                        .unwrap_or_else(|| self.estimate_settings(pending_drawings.as_ref()));
                     let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
                     catalog_answer(if arguments.as_object().is_some_and(|args| args.is_empty()) {
                         Ok(settings.json(&catalog.currency))
@@ -1415,27 +1464,91 @@ impl BenchUpApp {
                     })
                 }
                 Ok(arguments) if name == "set_estimate_settings" => {
-                    let settings = pending_estimate.get_or_insert_with(|| self.estimate_settings());
+                    let settings = pending_estimate
+                        .get_or_insert_with(|| self.estimate_settings(pending_drawings.as_ref()));
                     let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
-                    catalog_answer(settings.update(arguments, &catalog.currency, env.read_only))
+                    let answer = settings.update(arguments, &catalog.currency, read_only);
+                    // The quote's client and issuer are the title block's client and designer.
+                    if answer.is_ok() && let Some(pending) = &mut pending_drawings {
+                        pending.set.client.clone_from(&settings.client);
+                        pending.set.designer.clone_from(&settings.issuer);
+                    }
+                    catalog_answer(answer)
+                }
+                Ok(arguments) if benchup_tools::is_drawing_tool(name) => {
+                    let layout = pending_cutting.map_or(self.project.cutting_plan_layout, |options| options.layout);
+                    // Like the other reports, the sheets see stock revised earlier in the batch.
+                    let geometry = drawing_geometry.get_or_insert_with(|| {
+                        let model = self.stock_synced_model(&env.catalog);
+                        drawings::agent_geometry(model.unwrap_or_else(|| self.doc.model.clone()))
+                    });
+                    let tentative = pending_drawings.is_some();
+                    let mut set = pending_drawings.take().unwrap_or_else(|| self.drawing_set(pending_estimate.as_ref()));
+                    let answer = drawings::agent_call(name, &mut set, geometry, layout, arguments, read_only);
+                    // Reading the set starts no change of its own.
+                    if tentative || (answer.is_ok() && name != "get_drawings") {
+                        if let Some(estimate) = &mut pending_estimate {
+                            estimate.client.clone_from(&set.set.client);
+                            estimate.issuer.clone_from(&set.set.designer);
+                        }
+                        pending_drawings = Some(set);
+                    }
+                    catalog_answer(answer)
+                }
+                Ok(arguments) if benchup_tools::is_plan_tool(name) => {
+                    let plan = {
+                        let layout = pending_cutting.map_or(self.project.cutting_plan_layout, |options| options.layout);
+                        let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
+                        let (joinery_rates, router_rates) = pending_estimate.as_ref().map_or(
+                            (&self.joinery_rates, self.router_rates),
+                            |estimate| (&estimate.joinery_rates, estimate.router_rates),
+                        );
+                        let synced = self.stock_synced_model(&env.catalog);
+                        let model = synced.as_ref().unwrap_or(&self.doc.model);
+                        plan_stage::AgentPlan::compute(
+                            model, catalog, layout, &self.time_estimates, joinery_rates, router_rates,
+                        )
+                    };
+                    match name.as_str() {
+                        "get_plan" => {
+                            let options = pending_plan.as_ref().unwrap_or(&self.plan_options);
+                            catalog_answer(if arguments.as_object().is_some_and(|args| args.is_empty()) {
+                                Ok(plan.report(options, &self.doc.model.plan_progress))
+                            } else {
+                                Err("get_plan takes no arguments".into())
+                            })
+                        }
+                        "set_plan_options" => {
+                            let options = pending_plan.get_or_insert_with(|| self.plan_options.clone());
+                            catalog_answer(plan.set_options(options, &self.doc.model.plan_progress, arguments))
+                        }
+                        // Progress is part of the project, like any other edit.
+                        _ if read_only => Err(json!({"ok": false, "error": "read-only",
+                            "hint": "This project is read-only for the designer; describe what you would change instead."})),
+                        _ => {
+                            let mut progress = self.doc.model.plan_progress.clone();
+                            let answer = plan.set_progress(&mut progress, arguments);
+                            if answer.is_ok() && progress != self.doc.model.plan_progress {
+                                // Recorded with the batch's other edits as one undo step.
+                                if env.before.is_none() {
+                                    env.before = Some(self.doc.model.clone());
+                                }
+                                self.doc.model.plan_progress = progress;
+                            }
+                            catalog_answer(answer)
+                        }
+                    }
                 }
                 Ok(arguments) => {
                     let call = Call::new(format!("agent-{index}"), name, arguments);
                     let report = matches!(name.as_str(), "get_estimate" | "get_cutting_plan");
-                    // A quote in the same batch sees revised stock dimensions before
-                    // the preference commit refreshes the document's portable copies.
-                    let mut updated_model = (report && self.doc.model.stock_materials
-                        .iter().any(|(id, stock)| env.catalog.get(id).is_some_and(|current| stock != current)))
-                        .then(|| {
-                            let mut model = self.doc.model.clone();
-                            model.sync_stock_materials(&env.catalog);
-                            model
-                        });
+                    let mut updated_model = report.then(|| self.stock_synced_model(&env.catalog)).flatten();
                     let cutting = pending_cutting.unwrap_or_else(|| self.cutting_options());
                     // The Estimate stage reports the whole project, so a scoped
                     // estimate keeps to its own parts.
                     let estimate = (name == "get_estimate" && call.arguments.get("ids").is_none_or(Value::is_null))
-                        .then(|| pending_estimate.clone().unwrap_or_else(|| self.estimate_settings()));
+                        .then(|| pending_estimate.clone()
+                            .unwrap_or_else(|| self.estimate_settings(pending_drawings.as_ref())));
                     let model = updated_model.as_mut().unwrap_or(&mut self.doc.model);
                     let catalog = pending_catalog.as_ref().unwrap_or(&self.general_settings.stock);
                     if name == "get_cutting_plan" {
@@ -1468,6 +1581,9 @@ impl BenchUpApp {
                     return batch::report(calls, failure(result, results), batch);
                 }
             };
+            if outcome.mutated || benchup_tools::changes_catalog(name) {
+                drawing_geometry = None;
+            }
             created.extend(outcome.created);
             modified.extend(outcome.modified);
             if name == "get_scene" {
@@ -1509,6 +1625,12 @@ impl BenchUpApp {
         if let Some(settings) = pending_estimate {
             self.apply_estimate_settings(settings, ctx);
         }
+        if let Some(pending) = pending_drawings {
+            self.apply_drawing_set(pending, read_only, ctx);
+        }
+        if let Some(options) = pending_plan {
+            self.plan_options = options;
+        }
         if let Some(selection) = selection {
             self.apply_agent_selection(selection);
         }
@@ -1524,8 +1646,26 @@ impl BenchUpApp {
         }
     }
 
-    /// The Estimate stage's settings: device preferences and the project's quote texts.
-    fn estimate_settings(&self) -> time_estimates::EstimateSettings {
+    /// A copy of the model with the catalog's current stock dimensions, when a
+    /// call earlier in the batch revised them. A report in the same batch sees
+    /// them before the preference commit refreshes the document's portable copies.
+    fn stock_synced_model(
+        &self,
+        catalog: &std::collections::BTreeMap<benchup_core::MaterialId, benchup_core::StockMaterial>,
+    ) -> Option<Model> {
+        let stock = &self.doc.model.stock_materials;
+        stock.iter().any(|(id, stock)| catalog.get(id).is_some_and(|current| stock != current)).then(|| {
+            let mut model = self.doc.model.clone();
+            model.sync_stock_materials(catalog);
+            model
+        })
+    }
+
+    /// The Estimate stage's settings: device preferences and the project's quote
+    /// texts. The client and issuer names are the title block's, which the
+    /// Drawings tools may have changed earlier in the batch.
+    fn estimate_settings(&self, drawings: Option<&drawings::AgentSet>) -> time_estimates::EstimateSettings {
+        let set = drawings.map_or(&self.doc.drawings, |pending| &pending.set);
         time_estimates::EstimateSettings {
             pricing: self.estimate_pricing,
             allowances: self.estimate_operation_allowances.clone(),
@@ -1533,8 +1673,36 @@ impl BenchUpApp {
             router_rates: self.router_rates,
             quote_options: self.quote_options,
             quote: self.doc.quote.clone(),
-            client: self.doc.drawings.client.clone(),
-            issuer: self.doc.drawings.designer.clone(),
+            client: set.client.clone(),
+            issuer: set.designer.clone(),
+        }
+    }
+
+    /// The Drawings set with its options, and the names the quote shares with
+    /// its title block when the batch has already changed them.
+    fn drawing_set(&self, estimate: Option<&time_estimates::EstimateSettings>) -> drawings::AgentSet {
+        let mut set = self.doc.drawings.clone();
+        if let Some(estimate) = estimate {
+            set.client.clone_from(&estimate.client);
+            set.designer.clone_from(&estimate.issuer);
+        }
+        drawings::AgentSet {
+            set,
+            prefs: self.drawings.preferences.clone(),
+            part_indicators: self.doc.display.drawing_part_indicators,
+        }
+    }
+
+    /// Paper options are preferences, saved with the next frame. The sheets and
+    /// the title block belong to the project, which is saved as when the
+    /// designer edits them in the Drawings stage: outside its undo history.
+    fn apply_drawing_set(&mut self, pending: drawings::AgentSet, read_only: bool, ctx: &egui::Context) {
+        self.drawings.preferences = pending.prefs;
+        self.doc.display.drawing_part_indicators = pending.part_indicators;
+        if !read_only && self.doc.drawings != pending.set {
+            self.doc.drawings = pending.set;
+            self.changed_without_geometry(ctx);
+            self.persist();
         }
     }
 
@@ -1542,7 +1710,7 @@ impl BenchUpApp {
     /// changes. The quote texts belong to the project, which is saved as when
     /// the designer types them in the Quote section.
     fn apply_estimate_settings(&mut self, settings: time_estimates::EstimateSettings, ctx: &egui::Context) {
-        let texts_changed = settings.project_texts_differ(&self.estimate_settings());
+        let texts_changed = settings.project_texts_differ(&self.estimate_settings(None));
         self.estimate_pricing = settings.pricing;
         self.estimate_operation_allowances = settings.allowances;
         self.joinery_rates = settings.joinery_rates;

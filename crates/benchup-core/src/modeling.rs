@@ -794,14 +794,23 @@ impl Model {
         )?;
         let mut next = self.clone();
         next.erase(&ids);
-        let group = solids::output(&mut next, result, frame, "", false, true)?;
-        let result_ids = group
-            .map(|id| next.dissolve_objects(&BTreeSet::from([id]), true))
-            .unwrap_or_default();
-        let result_faces: Vec<_> = result_ids
-            .into_iter()
-            .filter(|id| next.faces.contains_key(id))
-            .collect();
+        // Clipping the triangulated walls leaves points where their diagonals
+        // crossed the cut. Each extra edge would become a separate wall on the
+        // next pull. Clean only the cut body, keeping real junctions intact.
+        let mut cut = Model {
+            next_id: next.next_id,
+            ..Default::default()
+        };
+        if let Some(group) = solids::output(&mut cut, result, frame, "", false, true)? {
+            let entities = cut.dissolve_objects(&BTreeSet::from([group]), true);
+            cut.clean_collinear_vertices(&entities)?;
+        }
+        let result_faces: Vec<_> = cut.faces.keys().copied().collect();
+        next.next_id = cut.next_id;
+        next.vertices.extend(cut.vertices);
+        next.edges.extend(cut.edges);
+        next.faces.extend(cut.faces);
+        next.face_colors.extend(cut.face_colors);
         for id in &result_faces {
             let point = next.face_triangles(&next.faces[id])[0]
                 .iter()
@@ -910,17 +919,44 @@ impl Model {
                     })
                 })
         };
-        if !keep_starting_face
-            && boundary.iter().all(|&(a, b)| {
-                self.faces.values().any(|other| {
-                    other.id != face_id
-                        && self.parent(other.id).is_none()
-                        && faces::plane(self, &other.vertices)
-                            .is_some_and(|p| p.normal.cross(normal).length() > EPS)
-                        && shares_edge(other, a, b)
-                })
+        let wall_at = |&(a, b)| {
+            self.faces.values().find(|other| {
+                other.id != face_id
+                    && shares_edge(other, a, b)
+                    && self.parent(other.id).is_none()
+                    && faces::plane(self, &other.vertices)
+                        .is_some_and(|p| p.normal.cross(normal).length() > EPS)
             })
+        };
+        if !keep_starting_face
+            && let Some(walls) = boundary.iter().map(wall_at).collect::<Option<Vec<_>>>()
         {
+            // After switching back to normal mode, stretching a wall through
+            // its starting partition would fold it over the previous layer.
+            // Only look for a partition when the cap reaches a wall edge.
+            let travel = delta.dot(normal);
+            let origin = self.vertices[&face.vertices[0]].position;
+            let reached = |id| {
+                let depth = (self.vertices[&id].position - origin).dot(normal) * travel.signum();
+                depth > EPS && depth <= travel.abs() + EPS
+            };
+            let crosses_seam = walls.iter().any(|wall| {
+                let ring = &wall.vertices;
+                (0..ring.len()).any(|i| {
+                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                    reached(a)
+                        && reached(b)
+                        && self
+                            .faces
+                            .values()
+                            .filter(|other| other.id != wall.id && shares_edge(other, a, b))
+                            .nth(1)
+                            .is_some()
+                })
+            });
+            if crosses_seam && let Some(cap) = self.inward_new_face(face_id, delta)? {
+                return Ok(cap);
+            }
             self.move_selection(&BTreeSet::from([face_id]), delta)?;
             return Ok(face_id);
         }

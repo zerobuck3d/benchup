@@ -262,10 +262,9 @@ impl BenchUpApp {
             tr!("settings.printer_and_tool_volume"),
         ))
         .gap(ui.spacing().icon_spacing)
-        .right_text(egui::menu::SubMenuButton::arrow_atom(None));
+        .right_text(crate::menu::submenu_arrow());
         egui::menu::SubMenuButton::from_button(button)
             .ui(ui, |ui| {
-                Self::menu_style(ui.style_mut());
                 ui.set_width(264.);
                 self.reference_volume_controls(ui);
             })

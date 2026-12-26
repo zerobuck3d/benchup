@@ -230,6 +230,14 @@ fn unchanged_views_skip_mesh_builds_and_appearance_changes_invalidate_them() {
     ctx.set_pixels_per_point(1.5);
     render(&mut app, &ctx, rect.shrink(10.));
     assert_eq!(app.scene_cache.mesh_builds, previous + 3);
+    // The retained mesh includes the grid, even with a custom background.
+    app.doc.display.background = [97, 111, 105];
+    render(&mut app, &ctx, rect.shrink(10.));
+    let previous = app.scene_cache.mesh_builds - 3;
+    crate::theme::set_color_themes(&ctx, ColorThemes::both(ColorTheme::Workshop));
+    render(&mut app, &ctx, rect.shrink(10.));
+    assert_eq!(app.scene_cache.mesh_builds, previous + 4);
+    let previous = previous + 1;
 
     // A different project can reuse entity IDs while changing the geometry.
     app.doc.model = Model::default();
@@ -566,7 +574,9 @@ fn shaping_drill_preview_reuses_large_scene_buffers() {
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
     app.viewport = rect;
     render(&mut app, &ctx, rect);
+    app.router.through = false;
     for offset in [0., 20., 40.] {
+        app.router.drill_depth = 0.005 + f64::from(offset) * 0.0005;
         app.update_pointer(rect.center() + egui::vec2(offset, 0.));
         assert_eq!(app.doc.model.parent(app.hover.unwrap()), Some(board));
         assert!(app.snap.is_some());

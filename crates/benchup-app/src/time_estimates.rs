@@ -58,7 +58,7 @@ impl JoineryRates {
             JointKind::Rabbet => 5.,
             JointKind::Dovetail => 25.,
             JointKind::Finger => 15.,
-            JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino => 5.,
+            JointKind::Screw | JointKind::PocketScrew | JointKind::Dowel | JointKind::Biscuit | JointKind::Domino => 5.,
             JointKind::Groove => 5.,
             JointKind::LooseTongue => 8.,
         }
@@ -218,7 +218,7 @@ struct MaterialEstimate {
 impl EstimateCache {
     /// For a single report, such as an agent's estimate. It keeps no copy of
     /// the model to compare later reads against.
-    fn single_use() -> Self {
+    pub(super) fn single_use() -> Self {
         Self { single_use: true, ..Self::default() }
     }
 
