@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod resident;
 #[path = "scale_handles.rs"]
 mod scale_handles;
+#[path = "drawing_lines.rs"]
+pub(crate) mod drawing_lines;
 #[path = "agent_effects.rs"]
 pub(crate) mod agent_effects;
 #[path = "scene_buffers.rs"]
@@ -3712,6 +3714,7 @@ pub(crate) fn install_resources(
     ground_shadow::install(device, format, renderer);
     crate::reference_image_gpu::install(device, format, renderer);
     scale_handles::install(device, format, renderer);
+    drawing_lines::install(device, format, renderer);
     agent_effects::install(device, format, renderer);
     agent_effects::install_projected(device, format, renderer);
 }
