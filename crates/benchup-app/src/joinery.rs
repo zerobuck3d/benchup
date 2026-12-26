@@ -6,6 +6,8 @@ use benchup_core::connections::{Connection, ConnectionOperation};
 use benchup_core::joinery::{GeometryEvaluation, JoineryExtension, JointKind, JointSettings, KeepEnd, TrimBoard};
 use std::collections::BTreeMap;
 
+#[path = "joinery_preview.rs"]
+mod saved_preview;
 #[path = "joinery_actions.rs"]
 mod actions;
 #[path = "joinery_contacts.rs"]
@@ -55,6 +57,7 @@ pub(super) struct Dialog {
     diagnostics: EditorDiagnostics,
     pub members: Option<[u64; 2]>,
     preview: Option<Preview>,
+    pending: Option<saved_preview::Pending>,
 }
 struct SavedEdit {
     id: u64,
@@ -125,9 +128,9 @@ impl JointDetail {
 }
 
 pub(super) fn detail_view(ctx: &egui::Context, evaluated: &Model, stock: &Model, members: [u64;2], axis: usize,
-    revision: u64, preview: Option<([u64;2],JointSettings)>, connector_settings: Option<&JointSettings>) -> Option<JointDetail> {
-    type Cached = ((u64, [u64;2], usize, Option<([u64;2],JointSettings)>, Option<JointSettings>), JointDetail);
-    let key = (revision, members, axis, preview, connector_settings.cloned());
+    revision: u64, preview: Option<&Preview>, connector_settings: Option<&JointSettings>) -> Option<JointDetail> {
+    type Cached = ((u64, [u64;2], usize, Option<Vec<Peer>>, Option<JointSettings>), JointDetail);
+    let key = (revision, members, axis, preview.map(|p| p.matching.clone()), connector_settings.cloned());
     let id = egui::Id::unique("joinery_exploded_snapshot");
     if let Some((_,detail)) = ctx.data(|d| d.get_temp::<Cached>(id)).filter(|(k,_)| *k == key) {
         return Some(detail);
@@ -135,7 +138,9 @@ pub(super) fn detail_view(ctx: &egui::Context, evaluated: &Model, stock: &Model,
     let options = stock.prepare_joinery(members).ok()?;
     // Isolate the same joint members in both assembled and exploded views.
     let ids: BTreeSet<_> = members.into_iter().collect();
-    let mut model = evaluated.joint_detail(&ids, options.overlap()).unwrap_or_else(|_| evaluated.copy_entities(&ids));
+    let mut model = preview.and_then(|p| p.prepared.as_ref()?.crop.clone())
+        .unwrap_or_else(|| evaluated.joint_detail(&ids, options.overlap())
+            .unwrap_or_else(|_| evaluated.copy_entities(&ids)));
     // Isolated copies lose their parent chain, including inherited stock.
     for member in members {
         if let Some(board) = model.objects.get_mut(&member)
@@ -311,7 +316,8 @@ impl Peer {
     }
 }
 
-struct Preview {
+pub(super) struct Preview {
+    prepared: Option<saved_preview::Prepared>,
     extension: Option<JoineryExtension>,
     matching: Vec<Peer>,
     source: Model,
@@ -1602,16 +1608,7 @@ impl BenchUpApp {
             }
             let mut affected = BTreeSet::new();
             let id = if let Some(id) = editing {
-                let swapped = model.connections[&id].members != members;
-                for peer in &matching {
-                    if let Peer::Edit(other) = *peer {
-                        let c = model.connections.get_mut(&other).unwrap();
-                        if swapped { c.members.swap(0, 1); }
-                        c.operation = connection.operation.clone();
-                        affected.insert(other);
-                    }
-                }
-                model.connections.insert(id, connection);
+                saved_preview::replace_joint(&mut model, id, connection, &matching, &mut affected);
                 id
             } else {
                 let id = model.add_connection(connection.clone())?;
@@ -1625,17 +1622,11 @@ impl BenchUpApp {
             affected.insert(id);
             geometry.update(&model);
             let errors = geometry.source_errors(&model);
-            if !errors.is_empty() {
-                // A suspended joint elsewhere in the project must not block this repair.
-                let existing = self.doc.model.evaluate_joinery().errors;
-                let messages: Vec<_> = errors.iter()
-                    .filter(|issue| affected.contains(&issue.0) || !existing.contains(issue))
-                    .map(|(_, message)| message.as_str()).collect();
-                if !messages.is_empty() { return Err(messages.join(tr!("joinery.diagnostic_separator"))); }
-            }
+            self.check_preview_errors(errors, &affected)?;
             Ok((id, geometry))
         })();
         self.joinery_dialog.preview = Some(Preview {
+            prepared: None,
             extension,
             matching,
             source: self.doc.model.clone(),
@@ -1646,6 +1637,7 @@ impl BenchUpApp {
         true
     }
     fn apply_joint_preview(&mut self, ctx: &egui::Context) -> bool {
+        if self.joinery_dialog.pending.is_some() { return false; }
         let Some(preview) = self.joinery_dialog.preview.as_ref() else {
             return false;
         };
@@ -1720,7 +1712,11 @@ impl BenchUpApp {
             self.stage_saved_joint(ui,id,joint);
             return;
         }
-        if self.joinery_dialog.saved_edit.take().is_some() { self.joinery_dialog.preview = None; self.joinery_dialog.matching.clear(); }
+        if self.joinery_dialog.saved_edit.take().is_some() {
+            self.joinery_dialog.pending = None;
+            self.joinery_dialog.preview = None;
+            self.joinery_dialog.matching.clear();
+        }
         let eligible = self.fastener_pair_eligible(&ctx, members);
         if !eligible { warning(ui, self.fastener_pair_block_reason(&ctx, members)); }
         let revision = self.document_revision(&ctx);
@@ -1786,12 +1782,13 @@ impl BenchUpApp {
             }
         }
     }
-    fn active_joint_preview(&self) -> Option<&Preview> {
+    pub(super) fn active_joint_preview(&self) -> Option<&Preview> {
         if !self.joint_editor_active() || self.history_preview.is_some()
             || self.modeling.as_ref().is_some_and(|edit| edit.preview.is_some()) { return None; }
         let members = self.joinery_edit_members()?;
         let preview = self.joinery_dialog.preview.as_ref()?;
-        (preview.source == self.doc.model && &preview.settings == self.draft_settings()
+        (preview.source == self.doc.model
+            && (&preview.settings == self.draft_settings() || self.joinery_dialog.pending.is_some())
             && preview.extension == self.draft_extension(members)
             && preview.members == members && self.selected == BTreeSet::from(members)
             && preview.result.is_ok()).then_some(preview)

@@ -57,6 +57,10 @@ struct Projection {
 impl BenchUpApp {
     pub(super) fn inspect_joint(&mut self, revision: u64) -> Option<JointFault> {
         let members = self.joinery_edit_members()?;
+        if self.joinery_dialog.pending.is_some() {
+            // Do not validate the committed cuts against the pending settings.
+            return None;
+        }
         let preview = self
             .joinery_dialog
             .preview
@@ -99,11 +103,9 @@ impl BenchUpApp {
                 .filter(|r| !r.errors.iter().any(|(id, _)| Some(*id) == saved))
         };
         let (defects, needs_create_overlap) = if let Some((result, options)) = evaluated.zip(options) {
-            let mut defects = result
-                .model
-                .joint_defects(stock, members, options.overlap(), &key.settings)
-                .unwrap_or_default();
-            adjacent_interference(stock, result, members, key.settings.kind, &mut defects);
+            let defects = preview.and_then(|p| p.prepared.as_ref())
+                .map(|prepared| prepared.defects.clone())
+                .unwrap_or_else(|| check_cut(stock, result, members, options, &key.settings));
             (defects, false)
         } else {
             let mut regions = orientation.stock.and_then(|stock| stock.face_contact_defect())
@@ -280,6 +282,19 @@ impl BenchUpApp {
         check.overlay = Some((projection, mesh));
         Some((point, check.message()))
     }
+}
+
+pub(super) fn check_cut(
+    stock: &Model,
+    result: &GeometryEvaluation,
+    members: [u64; 2],
+    options: benchup_core::joinery::JoineryOptions,
+    settings: &JointSettings,
+) -> Vec<JointDefect> {
+    let mut defects = result.model.joint_defects(stock, members, options.overlap(), settings)
+        .unwrap_or_default();
+    adjacent_interference(stock, result, members, settings.kind, &mut defects);
+    defects
 }
 
 fn adjacent_interference(

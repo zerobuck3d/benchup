@@ -1,7 +1,7 @@
 //! Non-destructive checks on full, machined stock, before inspection clipping.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum JointFault {
     Detached,
     Interference,
@@ -24,7 +24,7 @@ impl JointFault {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct JointDefect {
     pub fault: JointFault,
     /// A fragment belongs to one board. A shared cut volume belongs to both.

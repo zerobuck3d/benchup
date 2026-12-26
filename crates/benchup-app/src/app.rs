@@ -7545,7 +7545,7 @@ impl BenchUpApp {
                     connectors
                         .map_or_else(|| self.joinery_depth_axis(), |settings| settings.depth_axis),
                     machining_revision.or(source_revision)?,
-                    joint_preview.clone(),
+                    self.active_joint_preview(),
                     connectors,
                 )
             });

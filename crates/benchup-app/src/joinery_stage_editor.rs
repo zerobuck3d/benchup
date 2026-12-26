@@ -230,6 +230,7 @@ impl BenchUpApp {
             .as_ref()
             .is_none_or(|edit| edit.id != id || edit.original != original)
         {
+            self.joinery_dialog.pending = None;
             self.joinery_dialog.preview = None;
             self.joinery_dialog.saved_edit = SavedEdit::from_connection(id, &original);
         }
@@ -260,10 +261,9 @@ impl BenchUpApp {
         let dirty = edit.members != original.members || &edit.settings != settings;
         self.update_joint_scope(&ctx);
         if dirty && eligible {
-            if self.refresh_joint_preview() {
-                ctx.request_repaint();
-            }
+            self.refresh_saved_preview(&ctx, id);
         } else {
+            self.joinery_dialog.pending = None;
             self.joinery_dialog.preview = None;
         }
         if let Some(stock) = self
