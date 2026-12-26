@@ -1120,7 +1120,7 @@ fn app_bar_separates_numbered_workspaces_from_report_buttons() {
             assert!(bounds.x0 >= previous_right, "{label}");
             if label == "Cut list" {
                 assert!(
-                    bounds.x0 - previous_right >= 48.,
+                    bounds.x0 - previous_right >= 20.,
                     "The two groups need a visible gap"
                 );
             }
@@ -2052,7 +2052,7 @@ fn app_bar_tabs_and_buttons_share_their_heights() {
             .unwrap_or_else(|| panic!("Missing {label}"))
     };
     for label in ["Design", "Joinery", "Shaping", "Cut list", "Estimate", "Drawings"] {
-        assert_eq!(size(label).1, 34., "{label}");
+        assert_eq!(size(label).1, 32., "{label}");
     }
     let theme = if h.ctx.global_style().visuals.dark_mode {
         tr!("app.switch_to_light_mode")

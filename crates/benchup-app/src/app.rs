@@ -3663,6 +3663,8 @@ impl BenchUpApp {
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn window_controls(ui: &mut egui::Ui) {
+        // Keep the three buttons together, apart from the rest of the bar.
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.);
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
         // The toolbar flows right to left, placing Close at the outer edge.
         if Self::window_button(ui, "close", tr!("common.close")) {
@@ -3681,6 +3683,7 @@ impl BenchUpApp {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
+        ui.spacing_mut().item_spacing.x = spacing;
         ui.add_space(12.);
     }
 
@@ -4188,9 +4191,10 @@ impl BenchUpApp {
     }
 
     fn main_section_groups(&mut self, ui: &mut egui::Ui, gap: Rect, colors: Palette) {
-        const GROUP_HEIGHT: f32 = 42.;
-        const GROUP_PADDING: f32 = 4.;
-        const GROUP_GAP: f32 = 48.;
+        // Tabs are as tall as the other buttons of the app bar.
+        const GROUP_HEIGHT: f32 = 38.;
+        const GROUP_PADDING: f32 = 3.;
+        const GROUP_GAP: f32 = 16.;
         const TAB_GAP: f32 = 2.;
         const COMPACT_BUTTON_WIDTH: f32 = 26.;
         // Numbered badges sit closer to the edge than icons, so both look centered.
@@ -4292,14 +4296,6 @@ impl BenchUpApp {
                 egui::pos2(left, gap.center().y - GROUP_HEIGHT / 2.),
                 egui::vec2(widths[index], GROUP_HEIGHT),
             );
-            if !numbered {
-                let divider_x = left - group_gap / 2.;
-                painter.vline(
-                    divider_x,
-                    (gap.center().y - 10.)..=(gap.center().y + 10.),
-                    Stroke::new(1., colors.muted.gamma_multiply(0.55)),
-                );
-            }
             painter.rect(group, 11, well, rule, egui::StrokeKind::Inside);
             // Presses between buttons must not start a native title-bar drag.
             ui.interact(
@@ -4406,7 +4402,7 @@ impl BenchUpApp {
                 controls.muted
             };
             if let Some(icon) = button.icon() {
-                icons::line_icon(&painter, center, icon, foreground);
+                icons::sized_line_icon(&painter, center, icon, foreground, 26.);
             } else {
                 Self::paint_section_badge(&painter, center, position + 1, selected, colors, dark);
             }
