@@ -574,7 +574,9 @@ fn shaping_drill_preview_reuses_large_scene_buffers() {
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.));
     app.viewport = rect;
     render(&mut app, &ctx, rect);
+    app.router.through = false;
     for offset in [0., 20., 40.] {
+        app.router.drill_depth = 0.005 + f64::from(offset) * 0.0005;
         app.update_pointer(rect.center() + egui::vec2(offset, 0.));
         assert_eq!(app.doc.model.parent(app.hover.unwrap()), Some(board));
         assert!(app.snap.is_some());

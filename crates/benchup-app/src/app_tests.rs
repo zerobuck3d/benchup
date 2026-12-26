@@ -1517,6 +1517,7 @@ fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     let frame = h.frame(vec![egui::Event::PointerMoved(point)], egui::Modifiers::NONE);
     text_position(&frame, tr!("joinery.diameter"));
     assert!(h.app.router.through);
+    assert!(h.app.drill_placement().unwrap().offset(h.app.drill_settings()).is_none());
     assert!(h.app.snap.unwrap().point.distance(center) < 1e-5);
     let face = h.app.hover.unwrap();
     let camera = h.app.doc.camera.clone();
@@ -1562,7 +1563,15 @@ fn shaping_drill_click_persists_a_real_hole_and_undoes_once() {
     h.click(through);
     assert!(!h.app.router.through);
     let frame = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&frame, tr!("router.depth"));
+    let depth_field = text_position(&frame, tr!("router.depth"));
+    h.frame(vec![egui::Event::PointerMoved(other)], egui::Modifiers::NONE);
+    h.frame(vec![egui::Event::PointerMoved(depth_field)], egui::Modifiers::NONE);
+    for depth in [0.005, 0.014] {
+        h.app.router.drill_depth = depth;
+        h.frame(vec![], egui::Modifiers::NONE);
+        let target = h.app.drill_placement().unwrap();
+        assert_eq!(target.offset(h.app.drill_settings()), Some(-DVec3::Z * depth));
+    }
     h.key(Key::Escape);
     assert_eq!(h.app.tool, Tool::Select);
 }
@@ -1588,6 +1597,10 @@ fn shaping_drill_select_edit_clean_and_undo() {
     h.click(menu_text_position(&frame, tr!("drill.through")));
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     text_position(&frame, tr!("router.depth"));
+    let (target, settings) = h.app.draft_preview().unwrap();
+    let offset = target.offset(settings).unwrap();
+    assert!((offset + DVec3::Z * h.app.router.drill_depth).length() < 1e-8);
+    assert_eq!(h.app.doc.history.position(), 0);
     h.click(text_position(&frame, tr!("common.apply")));
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     let id = h.app.selected_drill().unwrap();

@@ -106,6 +106,8 @@ fn apply_draft(model: &mut Model, draft: &BTreeMap<u64, Settings>) {
 #[derive(Default)]
 pub(super) struct Editor {
     pub(super) drill: Option<drill::Draft>,
+    pub(super) last_drill_target: Option<drill::Placement>,
+    pub(super) adjusting_drill: bool,
     pub(super) active: bool,
     pub(super) reveal: bool,
     pub(super) scroll_to: bool,
@@ -1246,6 +1248,8 @@ impl BenchUpApp {
             .collect();
         self.router_editor = Editor {
             drill: None,
+            last_drill_target: None,
+            adjusting_drill: false,
             active: self.router_editor.active,
             reveal: self.router_editor.reveal,
             scroll_to: self.router_editor.scroll_to,

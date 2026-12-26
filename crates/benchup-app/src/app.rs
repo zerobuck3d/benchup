@@ -8418,7 +8418,7 @@ impl BenchUpApp {
         // The scene key stays constant while the cursor travels across one
         // face. Keep the small, moving drill marker out of cached scene frames.
         if self.main_section == MainSection::Shaping && self.history_preview.is_none()
-            && (self.drilling() && self.snap.is_some() && self.hover.is_some()
+            && (self.drilling() && self.drill_placement().is_some()
                 || self.hover.is_some_and(|id| self.shaping_lists.drills.contains_key(&id))
                 || self.selected_drill().is_some())
         {
