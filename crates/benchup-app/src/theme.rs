@@ -418,6 +418,8 @@ pub(crate) fn checkbox_widget<'a>(
 }
 
 pub(crate) trait ControlUi {
+    fn control_slider(&mut self, slider: egui::Slider<'_>) -> egui::Response;
+
     fn control_checkbox<'a>(
         &mut self,
         value: &'a mut bool,
@@ -426,6 +428,24 @@ pub(crate) trait ControlUi {
 }
 
 impl ControlUi for egui::Ui {
+    fn control_slider(&mut self, slider: egui::Slider<'_>) -> egui::Response {
+        self.scope(|ui| {
+            // egui uses the inactive widget fill for both the rail and the idle
+            // handle. Keep this local and outline the handle in the theme's ink.
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.bg_fill = Color32::from_rgb(121, 133, 127);
+            for state in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+            ] {
+                state.fg_stroke.width = 2.;
+            }
+            ui.add(slider)
+        })
+        .inner
+    }
+
     fn control_checkbox<'a>(
         &mut self,
         value: &'a mut bool,
@@ -1246,6 +1266,47 @@ mod tests {
         };
         let (a, b) = (luminance(a), luminance(b));
         a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn slider_track_and_handle_contrast_in_both_themes() {
+        for (theme, dark) in [(egui::Theme::Light, false), (egui::Theme::Dark, true)] {
+            let ctx = egui::Context::default();
+            apply(&ctx);
+            ctx.set_theme(theme);
+            let colors = Palette::new(dark);
+            let mut rail_size = egui::Vec2::ZERO;
+            let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                rail_size = egui::vec2(ui.spacing().slider_width, ui.spacing().slider_rail_height);
+                let before = ui.visuals().widgets.inactive;
+                ui.control_slider(egui::Slider::new(&mut 0.5, 0.0..=1.0));
+                assert_eq!(ui.visuals().widgets.inactive, before);
+            });
+            let mut rects = Vec::new();
+            for shape in &output.shapes {
+                collect_rects(&shape.shape, &mut rects);
+            }
+            let rail = rects
+                .iter()
+                .find(|r| r.rect.size() == rail_size)
+                .expect("slider track");
+            for background in [colors.paper, colors.surface, colors.canvas] {
+                assert!(contrast(rail.fill, background) >= 3., "track on {theme:?}");
+            }
+            let handle = rects
+                .iter()
+                .find(|r| {
+                    r.rect.contains(rail.rect.center())
+                        && r.rect.height() > rail.rect.height()
+                        && r.rect.width() < rail.rect.width()
+                })
+                .expect("slider handle");
+            assert!(
+                contrast(handle.stroke.color, rail.fill) >= 3.,
+                "handle on {theme:?}"
+            );
+            assert!(handle.stroke.width >= 2.);
+        }
     }
 
     #[test]

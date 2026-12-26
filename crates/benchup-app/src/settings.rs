@@ -506,7 +506,7 @@ impl BenchUpApp {
                 .zip(self.general_settings.navigation_speeds_mut())
                 {
                     inspector_field(ui, key, label, |ui| {
-                        ui.add(egui::Slider::new(value, 0.1..=4.).suffix(tr!("settings.format")))
+                        ui.control_slider(egui::Slider::new(value, 0.1..=4.).suffix(tr!("settings.format")))
                     });
                 }
             });

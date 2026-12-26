@@ -549,7 +549,7 @@ impl BenchUpApp {
                     "field_of_view",
                     tr!("view_controls.field_of_view"),
                     |ui| {
-                        ui.add(
+                        ui.control_slider(
                             egui::Slider::new(&mut degrees, 15. ..=100.)
                                 .suffix(tr!("view_controls.degree_symbol")),
                         )
@@ -892,7 +892,7 @@ fn display_style(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         }
         ui.add_enabled_ui(display.profiles, |ui| {
             inspector_field(ui, "profile_width", tr!("sidebar.profile_width"), |ui| {
-                ui.add(egui::Slider::new(&mut display.profile_width, 1. ..=8.))
+                ui.control_slider(egui::Slider::new(&mut display.profile_width, 1. ..=8.))
             });
         });
     });
@@ -913,19 +913,19 @@ fn display_environment(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         ui.control_checkbox(&mut display.shadows, tr!("sidebar.display_shadows"));
         ui.add_enabled_ui(display.shadows, |ui| {
             inspector_field(ui, "sun_direction", tr!("sidebar.direction"), |ui| {
-                ui.add(
+                ui.control_slider(
                     egui::Slider::new(&mut display.sun_angle, 0. ..=360.)
                         .suffix(tr!("view_controls.degree_symbol")),
                 )
             });
             inspector_field(ui, "sun_elevation", tr!("sidebar.elevation"), |ui| {
-                ui.add(
+                ui.control_slider(
                     egui::Slider::new(&mut display.sun_elevation, 5. ..=85.)
                         .suffix(tr!("view_controls.degree_symbol")),
                 )
             });
             inspector_field(ui, "shadow_darkness", tr!("sidebar.darkness"), |ui| {
-                ui.add(egui::Slider::new(&mut display.shadow_darkness, 0. ..=1.))
+                ui.control_slider(egui::Slider::new(&mut display.shadow_darkness, 0. ..=1.))
             });
         });
     });
