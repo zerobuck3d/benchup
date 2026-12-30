@@ -1245,6 +1245,8 @@ impl BenchUpApp {
             || self.line_start.is_some()
             || self.grain_anchor.is_some()
             || self.paste_preview.is_some()
+            || self.kits.editor.is_some()
+            || self.kits.live.is_some()
             // A finished Move-copy only offers an array until the next edit;
             // it is an operation once the designer starts typing the count.
             || (self.last_move_copy.is_some() && !self.length_input.trim().is_empty())
@@ -1269,6 +1271,10 @@ impl BenchUpApp {
         self.solid_first = None;
         self.last_move_copy = None;
         self.paste_preview = None;
+        self.kits.placement = None;
+        self.kits.dragging = false;
+        self.kits.editor = None;
+        self.kits.live = None;
         self.text_editor = None;
         self.object_creation = None;
         self.object_rename = None;

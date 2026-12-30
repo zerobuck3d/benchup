@@ -23,6 +23,7 @@ pub mod inference;
 pub mod measurements;
 pub mod modeling;
 pub mod objects;
+pub mod parametric;
 mod reparent;
 pub mod selection;
 pub mod solids;

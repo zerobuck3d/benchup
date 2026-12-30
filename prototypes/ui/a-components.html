@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>BenchUp prototype A · Components</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script src="shared/theme.js"></script>
+<link rel="stylesheet" href="shared/workshop.css" />
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <a class="mark" href="a-start.html" title="All projects" style="text-decoration:none">B</a>
+      <div class="project"><b>Studio cabinet</b><span>Design · Local prototype</span></div>
+      <button class="iconbtn" title="Undo" id="undo"><i data-icon="undo"></i></button>
+      <button class="iconbtn" title="Redo" id="redo"><i data-icon="redo"></i></button>
+    </div>
+    <nav class="stages">
+      <a class="stage active" href="a-components.html"><span class="n">1</span>Design</a>
+      <a class="stage" href="a-joinery.html"><span class="n">2</span>Joinery</a>
+      <a class="stage" href="a-shaping.html"><span class="n">3</span>Shaping</a>
+      <a class="stage" href="a-workshop-flow.html#cutlist"><span class="n">4</span>Cut list</a>
+      <a class="stage" href="a-estimate.html"><span class="n">5</span>Estimate</a>
+      <a class="stage" href="a-planning.html"><span class="n">6</span>Planning</a>
+    </nav>
+    <script src="shared/stages.js"></script>
+    <div class="hdr-actions">
+      <button class="iconbtn" title="Search commands"><i data-icon="search"></i></button>
+      <button class="iconbtn" data-theme-toggle title="Dark mode"></button>
+      <button class="btn" title="Download view as SVG"><i data-icon="share" data-size="16"></i>Share</button>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="left">
+      <div class="aside-head"><h2>Parts</h2><button class="iconbtn" data-act="library" title="Add component"><i data-icon="plus"></i></button></div>
+      <div class="search"><i data-icon="search" data-size="15"></i><input type="search" id="find" placeholder="Find a component"></div>
+      <div class="parts" id="parts"></div>
+      <div class="stockbar"><div class="lbl">Project <button class="restart" data-act="reset" title="Restore the cabinet and keep saved models">Reset scene</button></div><div id="tree"></div></div>
+    </aside>
+    <main id="main">
+      <svg class="vp" id="vp"></svg>
+      <div class="overlay" style="left:16px;top:16px">
+        <div class="seg" title="Design mode"><button class="on">Shape</button><a class="mode-link" href="a-materials.html"><i data-icon="paint" data-size="15"></i>Materials</a></div>
+        <div class="seg" id="views">
+          <button class="on" data-v="persp"><i data-icon="cube" data-size="15"></i>3D</button>
+          <button data-v="front">Front</button>
+          <button data-v="side">Side</button>
+          <button data-v="top">Top</button>
+        </div>
+      </div>
+      <div class="overlay" style="right:16px;top:16px">
+        <div class="seg" id="display">
+          <button class="on">Wood</button>
+          <button>Grain</button>
+          <button>X-ray</button>
+        </div>
+      </div>
+      <div class="toolstrip" id="toolstrip">
+        <div class="hint" id="hint"></div>
+        <div class="tools" id="tools"></div>
+      </div>
+      <div id="targets"></div>
+    </main>
+
+    <aside class="right" id="right"></aside>
+  </div>
+</div>
+
+<script src="shared/icons.js"></script>
+<script src="shared/model.js"></script>
+<div class="stage-pop" id="menu"></div>
+<script src="components.js"></script>
+</body></html>

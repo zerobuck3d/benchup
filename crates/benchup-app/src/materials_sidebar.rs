@@ -485,6 +485,7 @@ impl BenchUpApp {
                         stock.length_mm
                     ),
                 )
+                .with_wood_swatch(stock.color())
             })
             .collect();
         let editable = !choices.is_empty()

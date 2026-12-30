@@ -23,6 +23,8 @@ pub struct StockMaterial {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Object {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parametric: Option<std::sync::Arc<crate::parametric::Part>>,
     pub id: u64,
     pub name: String,
     #[serde(default)]
@@ -788,6 +790,7 @@ impl Model {
                 outliner_order: None,
                 transform: Some(crate::InstanceTransform::default()),
                 grain_axis: None,
+                parametric: None,
                 name: if name.trim().is_empty() {
                     if component { tr!("core.objects.component") } else { tr!("core.objects.group") }.into()
                 } else {

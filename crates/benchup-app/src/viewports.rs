@@ -397,6 +397,7 @@ impl BenchUpApp {
             crate::frame_rate::reset(&ctx);
         }
         self.paint_tool_cursor(&ctx, &response);
+        self.sync_front_relations(&ctx);
         let selection_action = (self.gpu_ready
             && self.main_section == MainSection::Design
             && !touch_navigation)

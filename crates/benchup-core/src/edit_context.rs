@@ -347,7 +347,7 @@ impl Model {
         }
         self.objects.get_mut(&id).unwrap().definition_entities = mapping;
     }
-    fn transform_contents(&mut self, linear: DMat3, translation: DVec3) {
+    pub(crate) fn transform_contents(&mut self, linear: DMat3, translation: DVec3) {
         self.sync_dimensions();
         for d in self.dimensions.values_mut() {
             d.start.point = linear * d.start.point + translation;

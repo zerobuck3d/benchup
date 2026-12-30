@@ -427,6 +427,7 @@ impl BenchUpApp {
         if width < 216. || available.height() < HEIGHT {
             return None;
         }
+        if self.front_relations(ui, viewport, available) { return None; }
         let compass = self
             .compass_center()
             .map(|center| Rect::from_center_size(center, Vec2::splat(2. * (COMPASS_RADIUS + GAP))));

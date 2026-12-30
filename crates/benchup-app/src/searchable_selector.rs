@@ -4,11 +4,13 @@ use crate::natural_text::TextUi as _;
 use super::sidebar;
 use eframe::egui;
 
+#[derive(Clone)]
 pub(super) struct Choice<T> {
     pub value: T,
     pub label: String,
     pub search_text: String,
     pub tooltip: Option<String>,
+    wood_color: Option<egui::Color32>,
     /// Keep clearing/unassigning available even when the query has no matches.
     pub always_visible: bool,
 }
@@ -21,8 +23,14 @@ impl<T> Choice<T> {
             search_text: label.clone(),
             label,
             tooltip: None,
+            wood_color: None,
             always_visible: false,
         }
+    }
+
+    pub fn with_wood_swatch(mut self, color: egui::Color32) -> Self {
+        self.wood_color = Some(color);
+        self
     }
 }
 
@@ -133,8 +141,16 @@ impl SearchableSelector<'_> {
                 let output = results.show(ui, |ui| {
                     for (index, choice) in choices.iter().enumerate() {
                         ui.push_id(index, |ui| {
+                            let label = choice.label.as_str();
+                            let content = match choice.wood_color {
+                                Some(color) => egui::Atoms::new((
+                                    super::stock_settings::wood_swatch(color),
+                                    label,
+                                )),
+                                None => egui::Atoms::new(label),
+                            };
                             let mut response =
-                                ui.selectable_value(selected, choice.value.clone(), &choice.label);
+                                ui.selectable_value(selected, choice.value.clone(), content);
                             if let Some(tooltip) = &choice.tooltip {
                                 response = response.on_hover_text(tooltip);
                             }

@@ -88,6 +88,9 @@ impl BenchUpApp {
         } else {
             hits
         };
+        if !additive && count == 1 && self.main_section == MainSection::Design {
+            self.open_front_at(ctx, hit, position);
+        }
         self.router_selection_click(position, hit);
         self.selection_click = Some(Click {
             hit,

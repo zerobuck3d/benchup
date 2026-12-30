@@ -1,0 +1,31 @@
+  .seg .mode-link { height: 28px; padding: 0 10px; border-radius: 6px; color: var(--muted); display: flex; align-items: center; gap: 6px; font-size: 12px; text-decoration: none; }
+  .seg .mode-link:hover { color: var(--ink); }
+.row { width:100%; text-align:left }
+.library { grid-template-columns:62px minmax(0,1fr); padding:8px; cursor:grab }
+.library svg { width:62px; height:50px }
+.library small,.note { display:block; color:var(--muted); font-size:12px; line-height:1.5; margin-top:4px }
+.library b,.title-input { overflow-wrap:anywhere }
+.stockbar .row {padding-inline:0}
+.card .btn {margin-top:12px;justify-content:center;width:100%}
+.card .segs {margin-top:10px}
+.card .field .segs {margin:0}
+.card .select {width:100%;min-width:0;background:var(--panel)}
+.card input[type=range] {width:100%;accent-color:var(--accent)}
+.card input[type=checkbox] {accent-color:var(--accent);vertical-align:middle}
+.card .formula {font:13px monospace}
+.card .title-input:not(div) {border-bottom:1px solid var(--line-strong)}
+#menu {position:fixed;transform:none;width:235px}
+#menu.open {display:grid}
+#targets {position:absolute;inset:0;pointer-events:none}
+#targets button {position:absolute;transform:translate(-50%,-50%);pointer-events:auto;background:var(--primary);color:var(--primary-ink);box-shadow:var(--card-shadow)}
+#targets button:hover {background:var(--accent);color:var(--on-accent)}
+#vp [data-part] polygon {transition:fill .08s}
+#vp.xray [data-part] {opacity:.48}
+#vp.grain [data-part] polygon {stroke-width:1}
+#right .note.error, .dim:has(:invalid) label {color:var(--accent)}
+#right .actions {padding:12px 0 0}
+.actions .btn {margin:0}
+button:disabled {opacity:.4;cursor:default}
+@media(max-width:1220px){.overlay:nth-of-type(2){top:60px!important}.body{grid-template-columns:236px 1fr 286px}.tool{width:55px}}
+a.stage {text-decoration:none;color:inherit}
+.restart {float:right;color:var(--accent);font-size:12px}

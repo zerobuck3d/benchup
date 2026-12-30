@@ -205,6 +205,7 @@ impl Model {
                 outliner_order: None,
                 transform: Some(Default::default()),
                 grain_axis: None,
+                parametric: None,
                 definition_entities: Default::default(),
             },
         );
