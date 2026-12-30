@@ -152,18 +152,38 @@ function list(){
     el.textContent=letters[i]+' · '+(s.slots[i]?.name||'Empty opening');
   });
 }
-const btn=(act,label,primary=false)=>`<button class="btn ${primary?'primary':''}" data-act="${act}">${label}</button>`;
-const note=t=>`<div class="note">${t}</div>`;
-const card=(title,body)=>`<div class="card">${title?'<h3>'+title+'</h3>':''}${body}</div>`;
-const title=(badge,info)=>card('',`<div class="title-input"></div><div class="sub"><span class="tag">${badge}</span>${info}</div>`);
+// append treats strings as text nodes. Form values never enter the HTML parser.
+function el(tag,attrs,...children){
+  const node=document.createElement(tag);
+  for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);
+  node.append(...children);
+  return node;
+}
+const div=(cls,...children)=>el('div',{class:cls},...children);
+const btn=(act,label,primary=false)=>el('button',{class:primary?'btn primary':'btn','data-act':act},label);
+const note=t=>div('note',t);
+const card=(title,...body)=>div('card',...(title?[el('h3',{},title)]:[]),...body);
+const title=(name,badge,info)=>card('',div('title-input',name),div('sub',el('span',{class:'tag'},badge),info));
 const labels={gap:'Gap',count:'Repeat',depth:'Depth'};
 const ranges={gap:[1,18],count:[1,5],depth:[150,450]};
 function fields(x){
   const keys=x.type==='door'?['gap']:x.expose;
-  return card('Fit <span>mm</span>',`<div class="dims">${keys.map(k=>`<label class="dim"><label for="${k}">${labels[k]}</label><input id="${k}" aria-label="${labels[k]}" type="number" min="${ranges[k][0]}" max="${ranges[k][1]}" value="${x[k]}"></label>`).join('')}</div><div class="note" id="size"></div>`);
+  const dims=keys.map(id=>{
+    const [min,max]=ranges[id];
+    return div('dim',el('label',{for:id},labels[id]),
+      el('input',{id,'aria-label':labels[id],type:'number',min,max,value:x[id]}));
+  });
+  return div('card',el('h3',{},'Fit ',el('span',{},'mm')),div('dims',...dims),el('div',{class:'note',id:'size'}));
 }
 function finish(x){
-  return `<div class="field"><label>Material</label><div class="segs">${woods.map(m=>`<button class="${x.wood===m?'on':''}" data-wood="${m}">${m[0].toUpperCase()+m.slice(1)}</button>`).join('')}</div></div>`;
+  const choices=woods.map(m=>el('button',{class:x.wood===m?'on':'','data-wood':m},m[0].toUpperCase()+m.slice(1)));
+  return div('field',el('label',{},'Material'),div('segs',...choices));
+}
+const field=(label,control)=>div('field',el('label',{for:control.id},label),control);
+function selectField(label,id,options){
+  const control=el('select',{id,class:'select'},...options.map(([value,text])=>el('option',{value},text)));
+  control.value=draft[id]||options[0][0];
+  return field(label,control);
 }
 function commands(){
   if(draft)return [['cancel','Cancel','undo']];
@@ -176,30 +196,47 @@ function commands(){
 }
 function inserts(){return [['drawer','Insert drawer','cube'],['door','Insert door','panel'],['shelf','Insert shelves','board']]}
 function editor(){
-  return title(draft.shared?linked()+' linked':'From selection','Opening '+letters[s.sel])+
-    card('Model name',`<input class="title-input" id="name" maxlength="35">`+finish(draft))+
-    card('Instance controls',Object.keys(labels).map(k=>`<label style="display:block;margin:8px 0"><input data-expose="${k}" type="checkbox" ${draft.expose.includes(k)?'checked':''}> ${labels[k]} · ${draft[k]}${k==='count'?'':' mm'}</label>`).join('')+note('Unchecked values stay fixed across copies.'))+
-    card('Constraints',note('Width and height follow the opening.')+
-    `<div class="field"><label for="split">Fronts</label><select id="split" class="select"><option value="equal">Equal heights</option><option value="large" ${draft.split==='large'?'selected':''}>Bottom × 2</option></select></div>`+
-    `<div class="field"><label for="pull">Hardware</label><select class="select" id="pull"><option value="bar">Bar pull</option><option value="knob" ${draft.pull==='knob'?'selected':''}>Square knob</option></select></div>
-    <div id="rule"><div class="field"><label for="formula">Pull length</label><input class="select formula" id="formula"></div>
-    ${note('W = opening width in mm. Try W / 2 or 160.')}</div><div id="calc" class="note"></div>`)+
-    card('',(draft.shared?note('Finish, hardware and fixed values update all linked openings. Exposed values stay local.'):'')+`<div class="actions">${btn('save',draft.shared?'Update '+linked()+' linked':'Save model',true)}${btn('cancel','Cancel')}</div>`);
+  const controls=Object.keys(labels).map(k=>{
+    const check=el('input',{'data-expose':k,type:'checkbox'});
+    check.checked=draft.expose.includes(k);
+    return el('label',{style:'display:block;margin:8px 0'},check,' '+labels[k]+' · '+draft[k]+(k==='count'?'':' mm'));
+  });
+  return [
+    title(draft.shared?'Edit shared model':'Create component',draft.shared?linked()+' linked':'From selection','Opening '+letters[s.sel]),
+    card('Model name',el('input',{class:'title-input',id:'name',maxlength:35,value:draft.name}),finish(draft)),
+    card('Instance controls',...controls,note('Unchecked values stay fixed across copies.')),
+    card('Constraints',note('Width and height follow the opening.'),
+      selectField('Fronts','split',[['equal','Equal heights'],['large','Bottom × 2']]),
+      selectField('Hardware','pull',[['bar','Bar pull'],['knob','Square knob']]),
+      el('div',{id:'rule'},field('Pull length',el('input',{class:'select formula',id:'formula',value:draft.formula})),
+        note('W = opening width in mm. Try W / 2 or 160.')),
+      el('div',{id:'calc',class:'note'})),
+    card('',draft.shared?note('Finish, hardware and fixed values update all linked openings. Exposed values stay local.'):'',
+      div('actions',btn('save',draft.shared?'Update '+linked()+' linked':'Save model',true),btn('cancel','Cancel')))
+  ];
 }
 function inspector(){
   const x=chosen()||current(),i=s.sel,w=bays[i][1];
   if(draft)return editor();
-  if(!x)return title('Empty',w+' × 600 × 468 mm')+card('Add component',inserts().map(([id,name])=>btn(id,name)).join(''));
-  const header=title(s.add?'Preview':x.link?'This instance':x===s.slots[0]?'Assembly':'This opening',s.add?(s.models[s.add]?'My components':'BenchUp'):'Opening '+letters[i]+' · '+w+' mm');
-  if(s.add)return header+card(hardware()?'Attach to':'Fit to opening',
-    note(targets().length?(hardware()?'Replace hardware here only. Editing shared hardware later resets this choice.':'Drag from the library or choose an opening. Width and height adapt automatically.'):'No compatible opening. Remove a component or choose another item.')+
-    targets().map(j=>btn('place'+j,letters[j]+' · '+bays[j][1]+' × 600 mm',j===targets()[0])).join('')+btn('cancel','Cancel'))+
-    (!hardware()?card('Starting values',note(x.type==='door'?'Single front':x.count+' × '+x.type+' · '+x.depth+' mm deep')+note(x.gap+' mm gap · '+x.wood)):'')+
-    (!s.slots[0]?.link&&s.slots[0]?.type==='drawer'?card('My components',note('Reuse an assembly from this project.')+btn('source','')):'');
-  return header+fields(x)+card('Appearance',(!x.link?finish(x):note('Shared finish · '+x.wood))+
-    (x.type==='drawer'?`<div class="field"><label for="open">Open top</label><input id="open" type="range" min="0" max="100" value="${x.open}"></div>`:'')+
-    (x.type!=='shelf'?note('Hardware · '+built[x.pull].name):''))+
-    card(x.link?'Shared model · '+linked()+' linked':'Component',commands().filter(([a])=>a!=='toggle').map(([a,n])=>btn(a,n,a==='create'&&!x.link)).join(''));
+  if(!x)return [title('Opening '+letters[i],'Empty',w+' × 600 × 468 mm'),card('Add component',...inserts().map(([id,name])=>btn(id,name)))];
+  const header=title(x.name,s.add?'Preview':x.link?'This instance':x===s.slots[0]?'Assembly':'This opening',
+    s.add?(s.models[s.add]?'My components':'BenchUp'):'Opening '+letters[i]+' · '+w+' mm');
+  if(s.add){
+    const openings=targets();
+    const cards=[header,card(hardware()?'Attach to':'Fit to opening',
+      note(openings.length?(hardware()?'Replace hardware here only. Editing shared hardware later resets this choice.':'Drag from the library or choose an opening. Width and height adapt automatically.'):'No compatible opening. Remove a component or choose another item.'),
+      ...openings.map(j=>btn('place'+j,letters[j]+' · '+bays[j][1]+' × 600 mm',j===openings[0])),btn('cancel','Cancel'))];
+    if(!hardware())cards.push(card('Starting values',note(x.type==='door'?'Single front':x.count+' × '+x.type+' · '+x.depth+' mm deep'),note(x.gap+' mm gap · '+x.wood)));
+    const source=s.slots[0];
+    if(!source?.link&&source?.type==='drawer')cards.push(card('My components',note('Reuse an assembly from this project.'),btn('source','Select '+source.name)));
+    return cards;
+  }
+  return [header,fields(x),
+    card('Appearance',x.link?note('Shared finish · '+x.wood):finish(x),
+      x.type==='drawer'?field('Open top',el('input',{id:'open',type:'range',min:0,max:100,value:x.open})):'',
+      x.type!=='shelf'?note('Hardware · '+built[x.pull].name):''),
+    card(x.link?'Shared model · '+linked()+' linked':'Component',
+      ...commands().filter(([a])=>a!=='toggle').map(([a,n])=>btn(a,n,a==='create'&&!x.link)))];
 }
 function validate(){
   const lengths=bays.map(([,w])=>pullWidth(draft,w));
@@ -219,18 +256,7 @@ function size(){
 function render(){
   menu.classList.remove('open');
   find.value=s.filter;list();
-  right.innerHTML=inspector();
-  // Keep user-entered text out of the HTML templates, including on reload.
-  const heading=right.querySelector('div.title-input');
-  if(draft){
-    heading.textContent=draft.shared?'Edit shared model':'Create component';
-    $('#name').value=draft.name;
-    $('#formula').value=draft.formula;
-  }else{
-    heading.textContent=(chosen()||current())?.name??('Opening '+letters[s.sel]);
-    const source=right.querySelector('[data-act=source]');
-    if(source)source.textContent='Select '+s.slots[0].name;
-  }
+  right.replaceChildren(...inspector());
   $('#hint').innerHTML=draft?'Preview changes · <kbd>Esc</kbd> Cancel':s.add?'Choose a highlighted '+(hardware()?'front':'opening')+' · <kbd>Esc</kbd> Cancel':'Drag to orbit · Scroll to zoom · Right-click for actions';
   $('#tools').innerHTML=[['select','Select'],['cube','Library'],'|',['move','Open'],['array','Repeat'],['measure','Measure'],'|',['undo','Home']].map(t=>t==='|'?'<span class="tool-sep"></span>':`<button class="tool ${t[0]==='measure'&&s.measure||t[0]===(s.add?'cube':'select')?'on':''}" data-act="${t[0]}">${icon(t[0],20)}<span>${t[1]}</span></button>`).join('');
   all('#views button').forEach(b=>b.classList.toggle('on',s.view===b.dataset.v));
