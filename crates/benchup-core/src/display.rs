@@ -31,6 +31,7 @@ impl FaceStyle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DisplaySettings {
+    pub design_exploded: bool,
     pub joinery_exploded: bool,
     /// Legacy saved preference; Router profiles now apply only on activation.
     pub router_preview: bool,
@@ -107,6 +108,7 @@ pub struct DisplaySettings {
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
+            design_exploded: false,
             joinery_exploded: false,
             router_preview: true,
             wood_joinery: false,
@@ -134,7 +136,7 @@ impl Default for DisplaySettings {
             hidden_objects: false,
             group_emphasis: true,
             group_names: false,
-            grain_direction: true,
+            grain_direction: false,
             face_style: FaceStyle::default(),
             x_ray: false,
             move_wireframe: false,

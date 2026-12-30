@@ -24,7 +24,7 @@ pub struct StockMaterial {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parametric: Option<std::sync::Arc<crate::parametric::Part>>,
+    pub parametric: Option<std::sync::Arc<crate::component_recipes::Part>>,
     pub id: u64,
     pub name: String,
     #[serde(default)]
@@ -49,6 +49,9 @@ pub struct Object {
     /// Unoriented axis in the object's local frame, shared by linked instances.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) grain_axis: Option<DVec3>,
+    /// Local axes of existing cuts, captured when the board rotates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) joinery_axes: Option<glam::DMat3>,
     pub kind: ObjectKind,
     pub entities: BTreeSet<u64>,
     /// Stable definition entity -> this instance's entity, retained by copies.
@@ -403,6 +406,7 @@ impl Model {
     }
     pub(crate) fn clean_entity_state(&mut self) {
         self.drill_patterns.retain(|_, p| p.members.iter().all(|id| self.faces.contains_key(id)));
+        self.prune_constraints();
         self.routes.retain(|edge, _| self.edges.contains_key(edge));
         self.sync_dimensions();
         self.clean_wood_glue();
@@ -755,6 +759,10 @@ impl Model {
         self.edges
             .retain(|id, _| !ids.contains(id) || outside_edges.contains(id));
         self.objects.retain(|id, _| !ids.contains(id));
+        // The paste below allocates fresh primitive IDs. Preserve the
+        // attachments before cleaning state for the old primitives.
+        let constraints = self.constraints.clone();
+        let relations = self.relations.clone();
         self.clean_entity_state();
         let prepared = self.prepare_clipboard(&copy).ok()?;
         let (entities, remap) = self.paste_mapped(&prepared, DVec3::ZERO, true);
@@ -790,6 +798,7 @@ impl Model {
                 outliner_order: None,
                 transform: Some(crate::InstanceTransform::default()),
                 grain_axis: None,
+                joinery_axes: None,
                 parametric: None,
                 name: if name.trim().is_empty() {
                     if component { tr!("core.objects.component") } else { tr!("core.objects.group") }.into()
@@ -810,6 +819,19 @@ impl Model {
         let used: BTreeSet<_> = self.edges.values().flat_map(|e| [e.a, e.b]).collect();
         self.vertices.retain(|id, _| used.contains(id));
         self.sync_dimensions();
+        for (old, constraint) in constraints {
+            if let Some(&new) = remap.get(&old) {
+                self.constraints.remove(&old);
+                if matches!(constraint, crate::Constraint::Fixed(_)) {
+                    if let Some(fixed) = self.fixed_constraint(new) {
+                        self.constraints.insert(new, fixed);
+                    }
+                } else {
+                    self.constraints.insert(new, constraint);
+                }
+            }
+        }
+        self.remap_relations(relations, &remap);
         Some(id)
     }
     /// Release one level, preserving nested groups and component instances.

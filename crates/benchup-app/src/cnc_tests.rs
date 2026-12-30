@@ -7,6 +7,59 @@ fn job(model: &Model) -> Job {
 }
 
 #[test]
+fn birdhouse_dowel_cuts_stay_closed_after_rigid_transforms() {
+    let original = crate::project_files::decode(include_bytes!(
+        "../../../assets/start/birdhouse.bup"
+    )).unwrap().model;
+    let roots = original.root_entities();
+    let delta = DVec3::new(0.143, 0.342, -0.232);
+    let pivot = DVec3::new(1.75, 2., -3.52);
+    let scene = |model: &Model| Job::collect_scene(model, "Birdhouse".into(), None, &Default::default());
+    let (baseline, solid) = scene(&original);
+    assert_eq!(baseline.joints.len(), 8);
+    assert_eq!(baseline.parts.len(), 6);
+    assert!(baseline.errors.is_empty());
+    let mut largest_volume_error = 0.0_f64;
+    for (p, angle, t) in [
+        (pivot, 90., 4.), (pivot, 90., 0.), (DVec3::ZERO, 90., 0.), (DVec3::ZERO, 90., 4.),
+        (pivot, 0., 4.), (pivot, 89.99, 4.), (pivot, 90.01, 4.), (pivot, 180., 4.),
+        (pivot, 270., 4.), (pivot, 30., 4.), (pivot, 15., 4.), (pivot, 60., 4.),
+        (pivot, 90., 3.), (pivot, 90., 2.), (pivot, 90., 1.), (pivot, 90., 5.),
+        (pivot, 90., 10.), (pivot, 90., -4.),
+    ] {
+        let mut model = original.clone();
+        if angle != 0. {
+            model.rotate_selection(&roots, p, DVec3::X, angle).unwrap();
+        }
+        if t != 0. {
+            model.move_selection(&roots, delta * t).unwrap();
+        }
+        let (cnc, machined) = scene(&model);
+        assert!(cnc.errors.is_empty(), "{angle}° at {p:?}, offset {t}: {:?}", cnc.errors);
+        assert_eq!(cnc.parts.len(), baseline.parts.len());
+        assert_eq!(cnc.joints.len(), baseline.joints.len());
+        machined.validate().unwrap();
+        for part in &cnc.parts {
+            let id = part.object.unwrap();
+            let source = baseline.parts.iter().find(|s| s.object == Some(id)).unwrap();
+            assert_eq!(part.operations.len(), source.operations.len());
+            assert_eq!(part.ready(), source.ready());
+            let mut sizes = [part.size.to_array(), source.size.to_array()];
+            for dims in &mut sizes {
+                dims.sort_by(f64::total_cmp);
+            }
+            for (a, b) in sizes[0].iter().zip(sizes[1]) {
+                assert!((a - b).abs() < 0.001, "{id} at {angle}°: {sizes:?}");
+            }
+            let error = (solid.solid_volume(id).unwrap() - machined.solid_volume(id).unwrap()).abs();
+            largest_volume_error = largest_volume_error.max(error);
+            assert!(error < 1e-9, "{id} at {angle}°: {error}");
+        }
+    }
+    eprintln!("VOLUME_ERROR {largest_volume_error:e}");
+}
+
+#[test]
 fn cnc_examples() {
     for (bytes, n) in [
         (
@@ -90,6 +143,34 @@ fn bore(m: &mut Model, x: f64, depth: Option<f64>) {
         .id;
     m.drill(face, center, 0.005, depth).unwrap();
 }
+#[test]
+fn birdhouse_front_dowels_keep_small_faces_after_width_change() {
+    let mut m = crate::project_files::decode(include_bytes!("../../../assets/start/birdhouse.bup"))
+        .unwrap()
+        .model;
+    // Preserve the exact result of repeated width and diameter edits.
+    // Rounded coordinates change the triangulation of the dowel cuts.
+    let points: std::collections::BTreeMap<u64, DVec3> = serde_json::from_str(
+        include_str!("../tests/data/birdhouse-209mm-27mm.json")
+    ).unwrap();
+    for (id, position) in points {
+        m.vertices.get_mut(&id).unwrap().position = position;
+    }
+    m.validate().unwrap();
+    let j = job(&m);
+    assert!(j.errors.is_empty(), "{:?}", j.errors);
+    assert_eq!(j.joints.len(), 8);
+    assert_eq!(j.parts.len(), 6);
+    let front = j.parts.iter().find(|p| p.object == Some(1213)).unwrap();
+    assert!(
+        front
+            .operations
+            .iter()
+            .any(|op| op.role == Role::DrillThrough
+                && op.circle.is_some_and(|(_, d)| (d - 27.).abs() < 1e-6))
+    );
+}
+
 #[test]
 fn cnc_rotated_panel_and_roundtrip() {
     let mut m = blank();
@@ -277,6 +358,50 @@ fn cnc_pick_respects_holes_depth_and_connected_bodies() {
 }
 
 #[test]
+fn quarter_turn_keeps_assembly_cuts_in_the_board_frame() {
+    for file in [
+        include_bytes!("../../../assets/start/bookshelf.bup").as_slice(),
+        include_bytes!("../../../assets/start/workbench.bup").as_slice(),
+        include_bytes!("../../../assets/start/side-table.bup").as_slice(),
+    ] {
+        let mut doc = crate::project_files::decode(file).unwrap();
+        let roots = doc.model.root_entities();
+        let original = doc.model.clone();
+        let signature = |model: &Model| {
+            let cnc = job(model);
+            let mut pieces = vec![];
+            for part in &cnc.parts {
+                let mut size = part.size.to_array().map(|d| (d * 1000.).round() as i64);
+                size.sort();
+                pieces.push((part.object, size, part.operations.len(), part.ready()));
+            }
+            pieces.sort();
+            (pieces, cnc.errors)
+        };
+        let baseline = signature(&original);
+        assert!(baseline.1.is_empty());
+        for axis in [DVec3::Z, DVec3::Y, DVec3::X] {
+            doc.model = original.clone();
+            doc.model.rotate_selection(&roots, DVec3::ZERO, axis, 90.).unwrap();
+            doc.model.validate().unwrap();
+            let after = signature(&doc.model);
+            eprintln!("TURN {:?} {axis:?} {} -> {} errors={:?}", doc.name, baseline.0.len(), after.0.len(), after.1);
+            assert!(after.1.is_empty(), "quarter turn broke a joint");
+            assert_eq!(after.0, baseline.0, "quarter turn changed the cuts");
+            doc.history = Default::default();
+            doc.history.record("Rotate", original.clone(), &doc.model);
+            let bytes = crate::project_files::encode(&serde_json::to_string(&doc).unwrap()).unwrap();
+            let mut saved = crate::project_files::decode(&bytes).unwrap();
+            assert_eq!(signature(&saved.model), baseline);
+            assert!(saved.history.undo(&mut saved.model));
+            assert!(saved.model == original);
+            assert!(saved.history.redo(&mut saved.model));
+            assert!(saved.model == doc.model);
+        }
+    }
+}
+
+#[test]
 fn cnc_drill_pattern_exports_every_bore_after_rotation() {
     use benchup_core::{drill::DrillSettings, drill_grid::Grid};
     let mut m = blank();
@@ -296,4 +421,100 @@ fn cnc_drill_pattern_exports_every_bore_after_rotation() {
     let ids: Ids = p.operations.iter().filter_map(|op| op.drill).collect();
     assert_eq!(ids.len(), 4);
     assert_eq!(ids, m.drill_patterns[&key].members.iter().copied().collect());
+}
+
+#[test]
+fn birdhouse_front_stays_closed_after_resize() {
+    let mut m = crate::project_files::decode(include_bytes!("../../../assets/start/birdhouse.bup"))
+        .unwrap()
+        .model;
+    // Reproduce the 209 mm wide birdhouse with a 27 mm opening.
+    // The right edges move 5 mm. The opening stays on the midline.
+    let hole = m.drills().into_values().next().unwrap();
+    for (id, vertex) in &mut m.vertices {
+        let p = &mut vertex.position;
+        if hole.top.contains(id) || hole.bottom.contains(id) {
+            p.x = 0.0825 + (p.x - 0.08) * (27. / 32.);
+            p.z = 0.157 + (p.z - 0.157) * (27. / 32.);
+        } else if p.x > 0.1 {
+            p.x += 0.005;
+        }
+    }
+    // Isolate the side-to-front cut from the later roof dowels.
+    m.connections.retain(|&id, _| id < 1220);
+    m.validate().unwrap();
+    let j = job(&m);
+    assert!(j.errors.is_empty(), "{:?}", j.errors);
+    assert_eq!(j.joints.len(), 6);
+    assert_eq!(j.parts.len(), 6);
+    let front = j.parts.iter().find(|p| p.object == Some(1213)).unwrap();
+    assert!(
+        front
+            .operations
+            .iter()
+            .any(|op| op.role == Role::DrillThrough
+                && op.circle.is_some_and(|(_, d)| (d - 27.).abs() < 1e-6))
+    );
+}
+
+#[test]
+fn birdhouse_diameter_edit_preserves_parametric_rim_references() {
+    use benchup_core::{Constraint, drill::DrillSettings};
+    let mut doc =
+        crate::project_files::decode(include_bytes!("../../../assets/start/birdhouse.bup"))
+            .unwrap();
+    let m = &mut doc.model;
+    let (key, before) = m.drills().into_iter().next().unwrap();
+    assert!((before.settings.diameter - 0.032).abs() < 1e-7);
+    // The facade lies in XZ. A diameter change must preserve the normal
+    // coordinate constraint and all 64 references on the two rims.
+    let vertex = before.top[0];
+    m.constrain(
+        vertex,
+        Constraint::Coordinate {
+            axis: 1,
+            value: m.vertices[&vertex].position.y,
+        },
+    )
+    .unwrap();
+    let original = m.clone();
+    let settings = DrillSettings {
+        diameter: 0.036,
+        depth: None,
+    };
+    let replacement = m.change_drill(key, Some(settings)).unwrap().unwrap();
+    let after = m.drills()[&replacement].clone();
+    assert_eq!(
+        m.constraints, original.constraints,
+        "resize lost a rim constraint"
+    );
+    assert_eq!(before.top, after.top);
+    assert_eq!(before.bottom, after.bottom);
+    assert!((after.settings.diameter - 0.036).abs() < 1e-7);
+    assert!(after.center.distance(before.center) < 1e-7);
+    assert_eq!(m.connections.len(), 8);
+    assert!(m.evaluate_joinery().errors.is_empty());
+    doc.history.record("Bore", original.clone(), m);
+    let bytes = crate::project_files::encode(&serde_json::to_string(&doc).unwrap()).unwrap();
+    let mut saved = crate::project_files::decode(&bytes).unwrap();
+    assert!(saved.model == doc.model);
+    assert!(saved.history.undo(&mut saved.model));
+    assert!(saved.model == original);
+    assert!(saved.history.redo(&mut saved.model));
+    assert!(saved.model == doc.model);
+    let m = &mut saved.model;
+    m.constrain(vertex, m.fixed_constraint(vertex).unwrap())
+        .unwrap();
+    let fixed = m.clone();
+    assert!(
+        m.change_drill(
+            replacement,
+            Some(DrillSettings {
+                diameter: 0.04,
+                depth: None,
+            })
+        )
+        .is_err()
+    );
+    assert!(m == &fixed);
 }

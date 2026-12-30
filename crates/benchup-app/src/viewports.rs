@@ -3,6 +3,8 @@ use super::*;
 use benchup_core::tr;
 use std::collections::BTreeMap;
 
+#[path = "inspection.rs"]
+mod inspection;
 #[path = "quick_views.rs"]
 pub(super) mod quick_views;
 pub(super) use quick_views::ViewTransition;
@@ -273,6 +275,10 @@ impl BenchUpApp {
         if rect.width() <= 1. || rect.height() <= 1. {
             return;
         }
+        if self.design_exploded() {
+            self.inspection_viewport(ui, &response);
+            return;
+        }
         let views = self.quick_view_bar(ui, rect);
         let (view_bar, rail) = if self.main_section == MainSection::Joinery {
             let overlays = self.stage_view_controls(ui, rect, views);
@@ -286,6 +292,11 @@ impl BenchUpApp {
                 .map_or(views, |bar| views.union(bar));
             (view_bar, rail)
         };
+        if self.design_exploded() {
+            // The activation click belongs to the button, never to a modeling tool.
+            ui.ctx().request_discard("Switch to inspection controls");
+            return;
+        }
         if self.main_section == MainSection::Shaping {
             // On narrow panes the orbit and surface controls wrap below the views.
             self.shaping_section_card(ui, rect, view_bar);
@@ -298,9 +309,9 @@ impl BenchUpApp {
                 || self.router.grid.dynamic && !rect.contains(pos);
             i.pointer.hover_pos().is_some_and(controls) || i.pointer.press_origin().is_some_and(controls)
         });
-        let axis_lock_bar = shaping_bar
+        let tool_options = shaping_bar
             .is_none()
-            .then(|| self.axis_lock_bar(ui, rect, rail, view_bar))
+            .then(|| self.drawing_options_bar(ui, rect, rail, view_bar))
             .flatten();
         let touch_navigation = self.touch_viewport_zoom(&ctx, &response);
         if !touch_navigation {
@@ -349,17 +360,22 @@ impl BenchUpApp {
             match self.main_section {
                 MainSection::Joinery => crate::menu::context(&response, |ui| self.joinery_viewport_menu(ui)),
                 MainSection::Shaping => crate::menu::context(&response, |ui| self.shaping_viewport_menu(ui)),
+                MainSection::Design if self.pending_relation.is_some() => {
+                    if response.secondary_clicked() {
+                        self.cancel_relation(&ctx);
+                    }
+                }
                 _ => self.context_menu(&response),
             }
         }
 
         let bottom_overlays = rail
             .into_iter()
-            .chain(axis_lock_bar)
+            .chain(tool_options)
             .chain(shaping_bar)
             .reduce(Rect::union);
         if self.doc.display.tool_tooltips
-            && (axis_lock_bar.is_none() || self.modeling.is_none())
+            && (tool_options.is_none() || self.modeling.is_none())
             && let Some(overlay) = bottom_overlays
         {
             self.show_tool_hint(ui, rect, overlay);
@@ -369,7 +385,7 @@ impl BenchUpApp {
         // and the shared preferences keep the exact destination.
         let destination = motion.map(|camera| std::mem::replace(&mut self.doc.camera, camera));
         if self.gpu_ready {
-            self.paint_scene_with_background(ui, rect, true, show_live_snap, axis_lock_bar);
+            self.paint_scene_with_background(ui, rect, true, show_live_snap, tool_options);
         } else {
             ui.painter().with_clip_rect(rect).text(
                 rect.center(),
@@ -448,7 +464,7 @@ impl BenchUpApp {
         }
     }
 
-    fn axis_lock_bar(
+    fn drawing_options_bar(
         &mut self,
         ui: &egui::Ui,
         viewport: Rect,
@@ -458,11 +474,28 @@ impl BenchUpApp {
         let layer = axis_lock_layer_id();
         let visible = self.can_lock_axes() && self.history_preview.is_none();
         let progress = ui.ctx().animate_bool(layer.id.with("slide"), visible);
-        if progress <= 0. {
+        let stock = self.tool == Tool::Sketch && self.history_preview.is_none();
+        if progress <= 0. && !stock {
             return None;
         }
 
-        let width = tool_panel_width(viewport)?;
+        // Stock has its own panel and stays available while placing thickness.
+        let panel_width = tool_panel_width(viewport)?;
+        let gap = 8.;
+        let available = viewport.width() - 24.;
+        let inline = stock && available >= 600.;
+        let stock_width = panel_width.min(sketch_tool::STOCK_PANEL_WIDTH);
+        let stock_height = 2. * TOOL_PANEL_INSET + 20. + TOOL_PANEL_GAP + AXIS_LOCK_BUTTON_HEIGHT;
+        let stock_size = egui::vec2(stock_width, stock_height);
+        if progress <= 0. {
+            let rect = self.tool_panel_rect(viewport, rail, view_bar, stock_size)?;
+            return Some(self.sketch_stock_panel(ui, viewport, rect, 1.));
+        }
+        let width = if inline {
+            panel_width.min(available - stock_width - gap)
+        } else {
+            panel_width
+        };
         let inner_width = width - 2. * TOOL_PANEL_INSET;
         let colors = Palette::for_ui(ui);
         let title = ui.painter().layout_no_wrap(
@@ -508,9 +541,26 @@ impl BenchUpApp {
         let height = 2. * TOOL_PANEL_INSET
             + header_height
             + rows as f32 * (AXIS_LOCK_BUTTON_HEIGHT + TOOL_PANEL_GAP);
-        let rect = self.tool_panel_rect(viewport, rail, view_bar, egui::vec2(width, height))?;
+        let size = if inline {
+            egui::vec2(width + gap + stock_width, height.max(stock_size.y))
+        } else if stock {
+            egui::vec2(width, height + gap + stock_size.y)
+        } else {
+            egui::vec2(width, height)
+        };
+        let group = self.tool_panel_rect(viewport, rail, view_bar, size)?;
+        let rect = Rect::from_min_max(group.max - egui::vec2(width, height), group.max);
+        let stock_panel = stock.then(|| {
+            let rect = if inline {
+                Align2::LEFT_BOTTOM.align_size_within_rect(stock_size, group)
+            } else {
+                Align2::CENTER_TOP.align_size_within_rect(stock_size, group)
+            };
+            let slide = if visible { progress } else { 1. };
+            self.sketch_stock_panel(ui, viewport, rect, slide)
+        });
         let interactive = self.tool_panel_interactive(ui, visible);
-        Some(sliding_tool_panel(ui, layer, viewport, rect, progress, interactive, |ui, interior| {
+        let axes = sliding_tool_panel(ui, layer, viewport, rect, progress, interactive, |ui, interior| {
             let painter = ui.painter();
             let top = interior.min;
             icons::sized_line_icon(
@@ -540,7 +590,8 @@ impl BenchUpApp {
                 interior.max,
             );
             self.axis_lock_buttons(ui, controls, columns, interactive, colors);
-        }))
+        });
+        Some(stock_panel.map_or(axes, |stock| stock.union(axes)))
     }
 
     pub(super) fn tool_panel_interactive(&self, ui: &egui::Ui, visible: bool) -> bool {
@@ -705,10 +756,19 @@ impl BenchUpApp {
     }
 
     fn paint_viewport_notice(&self, ui: &egui::Ui, rect: Rect, view_bar: Rect) -> Option<Rect> {
-        let notice = self.notice.as_ref()?;
-        if ui.input(|input| input.time) >= notice.until {
+        let prompt;
+        let notice = if let Some(notice) = self.notice.as_ref().filter(|n|ui.input(|i| i.time) < n.until) {
+            notice
+        } else if let Some(text) = self.relation_prompt() {
+            prompt = ViewportNotice {
+                text,
+                until: f64::INFINITY,
+                placement: NoticePlacement::BelowControls,
+            };
+            &prompt
+        } else {
             return None;
-        }
+        };
         let colors = Palette::for_ui(ui);
         let painter = ui.painter().with_clip_rect(rect);
         let galley = painter.layout(
@@ -736,9 +796,8 @@ impl BenchUpApp {
         (notice.placement == NoticePlacement::BelowControls).then_some(bubble)
     }
 
-    fn viewport_navigation_options(&mut self, ui: &mut egui::Ui, stock_width: f32) {
+    fn viewport_navigation_options(&mut self, ui: &mut egui::Ui) {
         match self.tool {
-            Tool::Sketch => self.sketch_stock_selector(ui, stock_width),
             Tool::Polygon => {
                 ui.add(
                     egui::DragValue::new(&mut self.polygon_sides)

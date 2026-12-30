@@ -448,7 +448,7 @@ impl OutlinerCache {
     }
 }
 
-fn format_part_size(
+pub(in crate::app) fn format_part_size(
     lengths: [f64; 3],
     units: benchup_core::UnitSettings,
 ) -> String {
@@ -460,7 +460,15 @@ fn format_part_size(
 fn format_compact_length(length: f64, mut units: benchup_core::UnitSettings) -> String {
     // Keep each value compact and unambiguous without unit markers.
     units.length_format = benchup_core::LengthFormat::Decimal;
-    units.precision.length = Some(units.precision.length.unwrap_or(1).min(1));
+    let precision = units.precision.length.unwrap_or(1).min(1);
+    let magnitude = length.abs() / units.length.factor();
+    // Preserve compact rows unless rounding would turn actual stock into
+    // zero thickness. Use extra places only for the affected dimension.
+    units.precision.length = Some(if magnitude > 0. && magnitude <= 0.5 * 0.1_f64.powi(precision.into()) {
+        if magnitude < 0.0005 { 6 } else { 3 }
+    } else {
+        precision
+    });
     let formatted = units.format_length(length);
     let value = formatted
         .strip_suffix(units.length.symbol())
@@ -3028,13 +3036,13 @@ mod tests {
 
 enum LibraryChoice {
     Project(u64, bool),
-    Template(std::sync::Arc<benchup_core::parametric::Part>, bool),
+    Template(std::sync::Arc<benchup_core::component_recipes::Part>, bool),
 }
 
 // Tiny front elevations in the catalog only. Viewport previews use the
 // existing world-space paste renderer and the generated board geometry.
-fn catalog_icon(painter: &egui::Painter, center: Pos2, part: &benchup_core::parametric::Part, wood: Color32) {
-    use benchup_core::parametric::Kind;
+fn catalog_icon(painter: &egui::Painter, center: Pos2, part: &benchup_core::component_recipes::Part, wood: Color32) {
+    use benchup_core::component_recipes::Kind;
     let ink = Color32::from_rgb(70, 60, 53);
     let fill = |x, y, w, h, c| {
         painter.rect_filled(
@@ -3083,7 +3091,7 @@ fn component_library_row(
     definition: uuid::Uuid,
     name: &str,
     instances: String,
-    template: Option<(&benchup_core::parametric::Part, Color32)>,
+    template: Option<(&benchup_core::component_recipes::Part, Color32)>,
 ) -> egui::Response {
     let colors = crate::theme::ControlPalette::for_ui(ui);
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 48.));
@@ -3151,6 +3159,48 @@ fn component_library_row(
     } else {
         response
     }
+}
+
+// The outer option records a click. Clearing removes only direct assignments,
+// so a nested part resumes inheriting its parent's tag or stock.
+fn assignment_choices<T: Copy + Ord>(
+    ui: &mut egui::Ui,
+    key: &'static str,
+    mut choices: Vec<(T, String, Color32)>,
+    current: Option<T>,
+    can_clear: bool,
+) -> Option<Option<T>> {
+    ui.set_min_width(230.);
+    ui.set_max_width(360.);
+    let mut action = None;
+    if ui
+        .add_enabled(can_clear, egui::Button::new(tr!("common.clear")))
+        .menu_activated()
+    {
+        action = Some(None);
+        ui.close();
+    }
+    ui.separator();
+    choices.sort_unstable_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+    let height = (ui.ctx().content_rect().height() * 0.5).min(320.);
+    let list = restored_scroll_area(
+        ui,
+        key,
+        egui::ScrollArea::vertical().id_salt(key).max_height(height),
+    )
+    .show(ui, |ui| {
+        for (id, label, color) in choices {
+            let button = egui::Button::new((stock_settings::wood_swatch(color), label))
+                .selected(current == Some(id))
+                .wrap();
+            if ui.add(button).menu_activated() {
+                action = Some(Some(id));
+                ui.close();
+            }
+        }
+    });
+    remember_scroll(ui.ctx(), key, list.state.clamped_offset());
+    action
 }
 
 impl BenchUpApp {
@@ -3629,8 +3679,16 @@ impl BenchUpApp {
             }
             self.context_menu_with(&response, |app, ui| {
                 let cut_list = app.main_section == MainSection::CutList;
-                if !cut_list && let OutlinerMenuTarget::Entity(id) = target {
-                    app.outliner_joint_delete_items(ui, id);
+                if let OutlinerMenuTarget::Entity(id) = target {
+                    if matches!(app.main_section, MainSection::Design | MainSection::CutList)
+                        && app.doc.model.objects.contains_key(&id)
+                        && app.selected.contains(&id)
+                    {
+                        app.part_assignment_menus(ui);
+                    }
+                    if !cut_list {
+                        app.outliner_joint_delete_items(ui, id);
+                    }
                 }
                 let geometry = matches!(target, OutlinerMenuTarget::RootGeometry);
                 let has_children = geometry
@@ -3657,6 +3715,111 @@ impl BenchUpApp {
                     }
                 }
             });
+        }
+    }
+
+    fn assignment_submenu(
+        ui: &mut egui::Ui,
+        label: &str,
+        icon: &'static str,
+        editable: bool,
+        empty_hint: Option<&str>,
+        contents: impl FnOnce(&mut egui::Ui),
+    ) {
+        if editable && empty_hint.is_none() {
+            Self::menu_submenu(ui, label, Some(icon), contents);
+        } else {
+            let button = Self::menu_item_button(ui, label, Some(icon))
+                .right_text(crate::menu::submenu_arrow());
+            let response = ui.add_enabled(false, button);
+            if let Some(hint) = empty_hint {
+                response.on_disabled_hover_text(hint);
+            }
+        }
+    }
+
+    pub(in crate::app) fn part_assignment_menus(&mut self, ui: &mut egui::Ui) {
+        let model = &self.doc.model;
+        let editable = self.selected_part_edit_allowed(ui.ctx())
+            && self.selected.iter().all(|&id| {
+                model.objects.contains_key(&id) && model.entity_in_context(id) == Some(id)
+            });
+        ui.separator();
+        let mut tag = None;
+        let mut material = None;
+        let catalog = &self.general_settings.stock;
+        Self::assignment_submenu(
+            ui,
+            tr!("sidebar.tags"),
+            "tags",
+            editable,
+            model.tags.is_empty().then(|| tr!("tag_menu.no_tags_yet")),
+            |ui| {
+                let current = materials_sidebar::common(
+                    self.selected
+                        .iter()
+                        .map(|&id| model.inherited_tag(id).map(|tag| tag.id)),
+                )
+                .flatten();
+                let clear = self
+                    .selected
+                    .iter()
+                    .any(|id| model.entity_tags.contains_key(id));
+                let choices = model
+                    .tags
+                    .values()
+                    .map(|tag| {
+                        let [r, g, b] = tag.color;
+                        (tag.id, tag.name.clone(), Color32::from_rgb(r, g, b))
+                    })
+                    .collect();
+                tag = assignment_choices(ui, "outliner/assign_tag", choices, current, clear);
+            },
+        );
+        let available = !model.stock_materials.is_empty() || !catalog.wood.is_empty();
+        Self::assignment_submenu(
+            ui,
+            tr!("sidebar.materials"),
+            "materials",
+            editable,
+            (!available).then(|| tr!("design.no_project_materials")),
+            |ui| {
+                let current = materials_sidebar::common(
+                    self.selected
+                        .iter()
+                        .map(|&id| materials_sidebar::inherited_material(model, id).0),
+                )
+                .flatten();
+                let clear = self.selected.iter().any(|id| {
+                    let object = &model.objects[id];
+                    object.stock_material_id.is_some() || object.stock_material.is_some()
+                });
+                let choices = self
+                    .available_stock_materials()
+                    .into_iter()
+                    .map(|(id, stock)| {
+                        (
+                            id,
+                            selection_toolbar::material_label(&stock, self.doc.display.units),
+                            catalog.wood_color(Some(id), &stock),
+                        )
+                    })
+                    .collect();
+                material =
+                    assignment_choices(ui, "outliner/assign_material", choices, current, clear);
+            },
+        );
+        if let Some(tag) = tag {
+            self.apply_outliner_drop(
+                OutlinerDrop {
+                    ids: self.selected.clone(),
+                    target: OutlinerDropTarget::Tag(tag),
+                },
+                ui.ctx(),
+            );
+        } else if let Some(material) = material {
+            let parts: Vec<_> = self.selected.iter().copied().collect();
+            self.assign_design_material(&parts, material, ui.ctx());
         }
     }
 
@@ -3882,4 +4045,20 @@ impl BenchUpApp {
         ctx.request_repaint();
         true
     }
+}
+
+#[cfg(test)]
+#[test]
+fn compact_units_keep_thin_parts_distinct_from_zero() {
+    use benchup_core::{LengthUnit, UnitSettings};
+    let mut units = UnitSettings::default();
+    units.length = LengthUnit::Meters;
+    assert_eq!(format_row_size([0.5, 0.36, 0.018], units), "0.5 × 0.4 × 0.018");
+    assert_eq!(format_compact_length(0., units), "0");
+    units.length = LengthUnit::Feet;
+    assert_eq!(format_compact_length(0.01 * units.length.factor(), units), "0.01");
+    units.length = LengthUnit::Inches;
+    assert_eq!(format_compact_length(units.length.factor() / 32., units), "0.031");
+    units.length = LengthUnit::Millimeters;
+    assert_eq!(format_compact_length(0.018, units), "18");
 }

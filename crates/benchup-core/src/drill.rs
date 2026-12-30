@@ -19,6 +19,23 @@ pub struct Pattern {
 }
 
 impl Pattern {
+    /// Pointer coordinates and offsets are lengths in the entry face frame.
+    /// Scale from the source each time, including when reusing a preview.
+    pub(crate) fn scaled(&self, factor: f64) -> Result<Self, &'static str> {
+        let mut scaled = self.clone();
+        scaled.pointer *= factor;
+        for line in [&mut scaled.grid.columns, &mut scaled.grid.rows] {
+            line.pitch *= factor;
+            line.inset *= factor;
+        }
+        let mut checked = scaled.grid;
+        checked.sanitize();
+        if checked != scaled.grid || !scaled.pointer.is_finite() {
+            return Err(tr!("drill.grid_invalid"));
+        }
+        Ok(scaled)
+    }
+
     pub fn anchor(&self, plane: Plane) -> DVec3 {
         plane.origin + plane.u * self.pointer.x + plane.v * self.pointer.y
     }
@@ -240,12 +257,26 @@ impl Model {
             });
             self.faces.get_mut(&id).unwrap().holes.push(top.to_vec());
             let color = self.face_colors.get(&id).copied();
+            // Both rings consist entirely of fresh vertices. Only neighbouring
+            // walls of this bore can share edges. Keep the original allocation
+            // order because the first wall identifies the editable operation.
+            let mut edges = HashMap::with_capacity(3 * SIDES);
+            let mut edge = |model: &mut Model, a: u64, b: u64| {
+                *edges.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    let id = model.id();
+                    model.edges.insert(id, crate::Edge { id, a, b });
+                    id
+                })
+            };
             for i in 0..top.len() {
                 // Keep the wall seams in the solid without stroking every facet.
-                let seam = self.insert_edge(top[i], bottom[i]);
+                let seam = edge(self, top[i], bottom[i]);
                 self.hidden.insert(seam);
                 let j = (i + 1) % top.len();
-                let wall = self.raw_face(vec![top[i], top[j], bottom[j], bottom[i]], vec![], color);
+                edge(self, top[i], top[j]);
+                edge(self, top[j], bottom[j]);
+                edge(self, bottom[j], bottom[i]);
+                let wall = self.insert_new_face(vec![top[i], top[j], bottom[j], bottom[i]], vec![], color);
                 if i == 0 {
                     members.push(wall);
                 }
@@ -257,7 +288,7 @@ impl Model {
                     .holes
                     .push(bottom.to_vec());
             } else {
-                self.raw_face(bottom.to_vec(), vec![], color);
+                self.insert_new_face(bottom.to_vec(), vec![], color);
             }
         }
         self.solid_volume(id)?;
@@ -545,6 +576,14 @@ impl Model {
                 );
                 return Ok(Some(key));
             }
+            // A size-only change preserves topology. Validate the replacement
+            // against healed stock as usual, then transfer only the positions.
+            // Constraints and dimensions can refer to any vertex of either rim.
+            let original = match edit {
+                DrillEdit::Resize(settings)
+                    if settings.depth.is_some() == first.settings.depth.is_some() => Some(m.clone()),
+                _ => None,
+            };
             m.drill_patterns.remove(&leader);
             if let DrillEdit::Unlink = edit {
                 return pattern.is_some().then_some(Some(leader)).ok_or(invalid);
@@ -582,6 +621,24 @@ impl Model {
                 DrillEdit::Resize(settings) => {
                     let centers: Vec<_> = members.iter().map(|key| holes[key].center).collect();
                     let replacement = m.bore(face, &centers, settings.diameter, settings.depth)?;
+                    if let Some(mut original) = original {
+                        let recut = m.drills();
+                        for (old, new) in members.iter().zip(&replacement) {
+                            let source = &holes[old];
+                            let target = recut.get(new).ok_or(invalid)?;
+                            if source.entry != target.entry || source.exit != target.exit {
+                                return Err(invalid);
+                            }
+                            let from = source.top.iter().chain(&source.bottom);
+                            let to = target.top.iter().chain(&target.bottom);
+                            for (id, replacement) in from.zip(to) {
+                                original.vertices.get_mut(id).ok_or(invalid)?.position =
+                                    m.vertices[replacement].position;
+                            }
+                        }
+                        *m = original;
+                        return Ok(Some(leader));
+                    }
                     let key = replacement[0];
                     if let Some(mut p) = pattern {
                         p.members = replacement;

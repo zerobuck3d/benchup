@@ -1,7 +1,7 @@
 //! Design component catalog and transactional editing of linked recipes.
 use super::*;
 use crate::inspector_table::inspector_field;
-use benchup_core::parametric::{Kind, Opening, Part};
+use benchup_core::component_recipes::{Kind, Opening, Part};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -517,7 +517,7 @@ impl BenchUpApp {
         let mut options: Vec<_> = materials
             .iter()
             .map(|(&id, stock)| {
-                Choice::new(Some(id), selection_toolbar::material_label(stock))
+                Choice::new(Some(id), selection_toolbar::material_label(stock, self.doc.display.units))
                     .with_wood_swatch(catalog.wood_color(Some(id), stock))
             })
             .collect();
@@ -562,6 +562,7 @@ impl BenchUpApp {
             if let Some((id, stock)) = current.as_ref() {
                 response.on_hover_text(selection_toolbar::material_label(
                     materials.get(id).unwrap_or(stock),
+                    self.doc.display.units,
                 ));
             }
         }

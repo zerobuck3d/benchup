@@ -12,7 +12,7 @@ pub(super) use view_controls::DisplayMenuTab;
 
 #[path = "outliner.rs"]
 mod outliner;
-pub(super) use outliner::{OutlinerCache, PartSize, PartsGrouping, part_shape_label};
+pub(super) use outliner::{OutlinerCache, PartSize, PartsGrouping, format_part_size, part_shape_label};
 
 #[path = "sidebar_list.rs"]
 mod list_section;
@@ -66,7 +66,7 @@ pub(super) struct InspectorPreferences {
     joinery_sidebar: SidebarDocking<joinery_stage::JoinerySection>,
     shaping_sidebar: SidebarDocking<shaping_stage::ShapingSection>,
     component_filter: String,
-    component_templates: Vec<std::sync::Arc<benchup_core::parametric::Part>>,
+    component_templates: Vec<std::sync::Arc<benchup_core::component_recipes::Part>>,
     outliner_filter: String,
     shaping_filter: String,
     sharp_edges_filter: String,
@@ -115,6 +115,7 @@ pub(super) struct InspectorPreferences {
     display_menu_tab: DisplayMenuTab,
     units_menu_open: bool,
     grid_menu_open: bool,
+    variables_menu_open: bool,
     tags_menu_open: bool,
     component_library_open: bool,
     camera: Option<CameraPreferences>,
@@ -163,6 +164,7 @@ impl Default for InspectorPreferences {
             display_menu_tab: DisplayMenuTab::default(),
             units_menu_open: false,
             grid_menu_open: false,
+            variables_menu_open: false,
             tags_menu_open: false,
             component_library_open: false,
             general: Default::default(),
@@ -1088,6 +1090,9 @@ mod guide_preference_tests {
         for (light, dark) in [
             (ColorTheme::Workshop, ColorTheme::BenchUp),
             (ColorTheme::BenchUp, ColorTheme::Workshop),
+            (ColorTheme::Blueprint, ColorTheme::Plum),
+            (ColorTheme::Forest, ColorTheme::Blueprint),
+            (ColorTheme::Plum, ColorTheme::Forest),
         ] {
             app.general_settings.light_theme = light;
             app.general_settings.dark_theme = dark;
@@ -1554,6 +1559,7 @@ fn section_memory_id() -> egui::Id {
 // All inspector disclosures (including future ones) use these helpers, with a
 // stable key independent of their position, title, and docked/floating layout.
 // Editable items keep opaque disclosure keys when their label or position changes.
+#[cfg(test)]
 pub(super) fn item_section_key(ctx: &egui::Context, alias: &str) -> String {
     ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<SectionMemory>(section_memory_id())
@@ -1564,6 +1570,7 @@ pub(super) fn item_section_key(ctx: &egui::Context, alias: &str) -> String {
     })
 }
 
+#[cfg(test)]
 pub(super) fn rename_item_section(ctx: &egui::Context, from: &str, to: &str) {
     ctx.data_mut(|data| {
         let memory = data.get_temp_mut_or_default::<SectionMemory>(section_memory_id());
@@ -1660,6 +1667,7 @@ impl BenchUpApp {
                 .and_then(|storage| crate::identity::preference_string(storage, PREFERENCE_KEY))
                 .is_none();
         self.restore_inspector_preferences(ctx, storage);
+        self.general_settings.stock.initialize_wood_stock();
         if first_launch {
             self.project.start_open = true;
             // The installed version is the baseline for future update notices.
@@ -1726,6 +1734,7 @@ impl BenchUpApp {
         self.display_menu_tab = preferences.display_menu_tab;
         self.units_menu_open = preferences.units_menu_open;
         self.grid_menu_open = preferences.grid_menu_open;
+        self.variables_menu_open = preferences.variables_menu_open;
         self.tags_menu_open = preferences.tags_menu_open;
         self.component_library_open = preferences.component_library_open;
         self.general_settings = preferences.general.clone();
@@ -1981,6 +1990,7 @@ impl BenchUpApp {
             display_menu_tab: self.display_menu_tab,
             units_menu_open: self.units_menu_open,
             grid_menu_open: self.grid_menu_open,
+            variables_menu_open: self.variables_menu_open,
             tags_menu_open: self.tags_menu_open,
             component_library_open: self.component_library_open,
             general: self.general_settings.clone(),
@@ -2157,6 +2167,7 @@ pub(super) enum InspectorSection {
     Router,
     Joints,
     MaterialEstimate,
+    ParametricEdges,
     // Legacy serialized sections retained only to migrate saved layouts.
     Components,
     Units,
@@ -2462,6 +2473,26 @@ mod preference_tests {
     }
 
     #[test]
+    fn wood_stock_defaults_persist_once_even_when_cleared() {
+        let mut storage = SavedPreferences::default();
+        let load = |storage: &SavedPreferences| {
+            let ctx = egui::Context::default();
+            let mut app = BenchUpApp::with_document(Document::default(), None, true);
+            app.restore_startup_preferences(&ctx, Some(storage), true);
+            (ctx, app)
+        };
+        let (ctx, mut app) = load(&storage);
+        assert_eq!(app.general_settings.stock.wood.len(), 10);
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(!app.project.modified);
+        let (ctx, mut restored) = load(&storage);
+        assert_eq!(restored.general_settings.stock.wood, app.general_settings.stock.wood);
+        restored.general_settings.stock.wood.clear();
+        restored.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(load(&storage).1.general_settings.stock.wood.is_empty());
+    }
+
+    #[test]
     fn first_launch_shows_welcome_and_remembers_when_it_is_closed() {
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
@@ -2651,7 +2682,7 @@ mod preference_tests {
         let previous: Vec<_> = InspectorSection::ALL
             .into_iter()
             .filter(|section| {
-                !matches!(section, InspectorSection::History | InspectorSection::MaterialEstimate)
+                !matches!(section, InspectorSection::History | InspectorSection::MaterialEstimate | InspectorSection::ParametricEdges)
             })
             .collect();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &previous);
@@ -2662,6 +2693,7 @@ mod preference_tests {
         expected.extend([
             InspectorSection::History,
             InspectorSection::MaterialEstimate,
+            InspectorSection::ParametricEdges,
             InspectorSection::Outliner,
         ]);
         assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
@@ -3872,7 +3904,7 @@ mod preference_tests {
     #[test]
     fn grain_direction_visibility_and_tool_restore_without_model_edits() {
         let old: DisplaySettings = serde_json::from_str("{}").unwrap();
-        assert!(old.grain_direction);
+        assert!(!old.grain_direction);
         let ctx = egui::Context::default();
         let mut storage = SavedPreferences::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -4720,6 +4752,11 @@ mod preference_tests {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.general_settings.section = settings::Section::StockPricing;
+        app.general_settings.walking_tab = true;
+        app.general_settings.finishing_tab = true;
+        app.general_settings.catalog.products_tab = true;
+        app.general_settings.catalog.search = ["Oak".into(), "Stain".into()];
+        app.general_settings.catalog.selected = [Some(benchup_core::MaterialId::new_v4()), None];
         app.general_settings.orbit_speed = 2.;
         app.general_settings.pan_speed = 0.5;
         app.general_settings.zoom_speed = 3.;
@@ -5902,38 +5939,43 @@ mod preference_tests {
         ] {
             set_section_open(&ctx, key, true);
         }
-        for frame in 0..3 {
-            let output = ctx.run_test_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 4000.))),
-                    time: Some(frame as f64 / 60.),
-                    ..Default::default()
-                },
-                |ui| {
-                    ui.set_max_width(320.);
-                    time_estimates::treatment_controls(
-                        ui,
-                        &mut app.time_estimates,
-                        &app.general_settings.stock.finishes,
-                        &mut app.finish_product_filters,
-                    );
-                },
-            );
-            let mut labels = Vec::new();
-            for clipped in &output.shapes {
-                collect_text(&clipped.shape, &mut labels);
+        for mut finishing in [false, true] {
+            for frame in 0..3 {
+                let output = ctx.run_test_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600., 4000.))),
+                        time: Some(frame as f64 / 60.),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.set_max_width(600.);
+                        time_estimates::treatment_controls(
+                            ui,
+                            &mut app.time_estimates,
+                            &app.general_settings.stock.finishes,
+                            &mut app.finish_product_filters,
+                            &mut finishing,
+                        );
+                    },
+                );
+                let mut labels = Vec::new();
+                for clipped in &output.shapes {
+                    collect_text(&clipped.shape, &mut labels);
+                }
+                assert_eq!(
+                    labels
+                        .iter()
+                        .filter(|text| text.as_str() == "Minutes / m²")
+                        .count(),
+                    if finishing { 3 } else { 1 }
+                );
+                assert!(
+                    !labels.iter().any(|text| {
+                        text.contains("Grid ID") || text.contains("use of widget ID")
+                    }),
+                    "{labels:?}"
+                );
             }
-            assert_eq!(
-                labels
-                    .iter()
-                    .filter(|text| text.as_str() == "Minutes / m²")
-                    .count(),
-                app.time_estimates.sanding_grits.len() + 3
-            );
-            assert!(
-                !labels.iter().any(|text| text.contains("Grid ID")),
-                "{labels:?}"
-            );
         }
     }
 
@@ -5960,6 +6002,7 @@ mod preference_tests {
             InspectorSection::Router,
             InspectorSection::Joints,
             InspectorSection::MaterialEstimate,
+            InspectorSection::ParametricEdges,
         ]);
     }
 
@@ -5981,6 +6024,7 @@ mod preference_tests {
             InspectorSection::Router,
             InspectorSection::Joints,
             InspectorSection::MaterialEstimate,
+            InspectorSection::ParametricEdges,
         ];
         let mut storage = SavedPreferences::default();
         eframe::set_value(&mut storage, ORDER_PREFERENCE_KEY, &original);
@@ -6094,6 +6138,7 @@ mod preference_tests {
             InspectorSection::EntityInfo,
             InspectorSection::Joints,
             InspectorSection::MaterialEstimate,
+            InspectorSection::ParametricEdges,
         ]);
 
         let previous = vec![
@@ -6118,6 +6163,7 @@ mod preference_tests {
             InspectorSection::Router,
             InspectorSection::Joints,
             InspectorSection::MaterialEstimate,
+            InspectorSection::ParametricEdges,
         ]);
     }
 
@@ -6398,6 +6444,7 @@ mod preference_tests {
                 InspectorSection::Router,
                 InspectorSection::Joints,
                 InspectorSection::MaterialEstimate,
+                InspectorSection::ParametricEdges,
             ]
         );
     }
@@ -6427,6 +6474,7 @@ mod preference_tests {
             InspectorSection::Router,
             InspectorSection::Joints,
             InspectorSection::MaterialEstimate,
+            InspectorSection::ParametricEdges,
             InspectorSection::Outliner,
         ]);
         assert_eq!(app.inspector_order.as_slice(), expected.as_slice());
@@ -6632,7 +6680,7 @@ mod preference_tests {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.component_library_open = true;
         app.component_filter = "Leg".into();
-        use benchup_core::parametric::{Kind, Part};
+        use benchup_core::component_recipes::{Kind, Part};
         let cell = Part::new(Kind::Shelf).build(Default::default()).unwrap();
         let (mut part, _) = Part::capture(&cell, &cell.root_entities()).unwrap();
         part.link = Some(uuid::Uuid::new_v4());
@@ -6654,6 +6702,26 @@ mod preference_tests {
             restored.inspector_preferences.scroll_positions["parts/component_library"],
             [0., 48.],
         );
+    }
+
+    #[test]
+    fn parametric_menu_and_section_restore_without_model_edits() {
+        let legacy: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.variables_menu_open);
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.variables_menu_open = true;
+        set_section_open(&ctx, "parametric_edges", true);
+        remember_scroll(&ctx, "toolbar_variables/results", egui::vec2(0., 40.));
+        let mut storage = SavedPreferences::default();
+        app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+        assert!(storage.flushed && !app.project.modified);
+        let ctx = egui::Context::default();
+        let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+        restored.restore_inspector_preferences(&ctx, Some(&storage));
+        assert!(restored.variables_menu_open);
+        assert_eq!(remembered_section_open(&ctx, "parametric_edges"), Some(true));
+        assert_eq!(restored.current_inspector_preferences(&ctx).scroll_positions["toolbar_variables/results"], [0., 40.]);
     }
 
     #[test]
@@ -6793,7 +6861,7 @@ mod preference_tests {
         app.doc.camera.target = DVec3::splat(100.);
         app.doc.camera.distance = 200.;
         let expected_camera = Camera {
-            projection: app.doc.camera.projection,
+            projection: Projection::Perspective,
             fov: app.doc.camera.fov,
             distance: 1.5 / 30_f64.to_radians().tan(),
             ..Camera::default()
@@ -6804,15 +6872,18 @@ mod preference_tests {
         assert_eq!(app.component_filter, "Cabinet");
         assert_eq!(app.doc.camera, expected_camera);
         assert!(!app.project.modified);
-        app.replace_project(Document::default(), Some("opened.bup".into()), &ctx);
+        let mut saved = Document::default();
+        saved.camera.projection = Projection::Parallel;
+        let saved_camera = saved.camera.clone();
+        app.replace_project(saved, Some("opened.bup".into()), &ctx);
         assert_eq!(app.doc.display, DisplaySettings::default());
-        assert_eq!(app.doc.camera, Camera::default());
+        assert_eq!(app.doc.camera, saved_camera);
         assert_eq!(app.component_filter, "Cabinet");
     }
 }
 
 impl InspectorSection {
-    pub(super) const COUNT: usize = 8;
+    pub(super) const COUNT: usize = 9;
     const LEGACY: [Self; 7] = [
         Self::Components,
         Self::Units,
@@ -6832,6 +6903,7 @@ impl InspectorSection {
         Self::Router,
         Self::Joints,
         Self::MaterialEstimate,
+        Self::ParametricEdges,
     ];
 
     fn default_open(self) -> bool {
@@ -6867,6 +6939,7 @@ impl InspectorSection {
             Self::TimeCostEstimates => tr!("sidebar.time_cost_estimates"),
             Self::Materials => tr!("design.project_materials"),
             Self::MaterialEstimate => tr!("design.material_estimate"),
+            Self::ParametricEdges => tr!("pv.constraints"),
             Self::Appearance => tr!("app.appearance"),
             Self::Router => tr!("router.router"),
             Self::Joints => tr!("sidebar.joints"),
@@ -6887,6 +6960,7 @@ impl InspectorSection {
             Self::TimeCostEstimates => "time_cost_estimates",
             Self::Materials => "materials",
             Self::MaterialEstimate => "material_estimate",
+            Self::ParametricEdges => "parametric_edges",
             Self::History => "history",
             Self::Appearance => "entity_appearance",
             Self::Router => "router",
@@ -7161,6 +7235,7 @@ fn inspector_header(
     header
 }
 
+#[cfg(test)]
 pub(super) fn inspector_section_with_remove(
     ui: &mut egui::Ui,
     title: &str,

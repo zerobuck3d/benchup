@@ -471,12 +471,12 @@ fn grain_tool_previews_and_edits_multiple_selected_parts_in_one_step() {
 #[test]
 fn view_menu_stays_open_while_toggling_display_preferences() {
     let mut h = Harness::new();
-    assert!(h.app.doc.display.grain_direction);
+    assert!(!h.app.doc.display.grain_direction);
     assert!(h.app.doc.display.tool_tooltips);
     let selected_dimensions = h.app.doc.display.selected_dimensions;
     let output = h.open_main_menu_section("View");
     h.click(menu_text_position(&output, "Show Grain Direction"));
-    assert!(!h.app.doc.display.grain_direction);
+    assert!(h.app.doc.display.grain_direction);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(menu_text_position(&output, tr!("sidebar.selected_dimensions")));
     assert_ne!(h.app.doc.display.selected_dimensions, selected_dimensions);
@@ -628,6 +628,7 @@ impl Harness {
             Router,
             Joints,
             MaterialEstimate,
+            ParametricEdges,
         ];
         harness.app.inspector_order = order;
         harness.app.inspector_layout = sidebar::InspectorLayout::right_only(&order);
@@ -952,6 +953,28 @@ fn theme_toggle_applies_before_the_next_frame() {
 }
 
 #[test]
+fn settings_switch_and_navigation_tabs_respond_to_clicks() {
+    let mut h = Harness::new();
+    h.app.settings_open = true;
+    let autosave = h.app.general_settings.autosave;
+    let mut select = |label: &str| {
+        h.frame(vec![], egui::Modifiers::NONE);
+        let output = h.frame(vec![], egui::Modifiers::NONE);
+        h.click(text_position(&output, label));
+    };
+    select(tr!("settings.autosave_project_locally"));
+    select(tr!("settings.navigation"));
+    select(tr!("settings.3d_mouse"));
+    select(tr!("settings.walking_person"));
+    assert_ne!(h.app.general_settings.autosave, autosave);
+    assert!(h.app.general_settings.walking_tab);
+    assert_eq!(
+        h.app.general_settings.navigation_type,
+        settings::NavigationType::SpaceMouse
+    );
+}
+
+#[test]
 fn choosing_a_theme_in_settings_recolors_only_its_mode_from_the_next_frame() {
     use ColorTheme::{BenchUp, Workshop};
     let mut h = Harness::new();
@@ -965,14 +988,18 @@ fn choosing_a_theme_in_settings_recolors_only_its_mode_from_the_next_frame() {
         h.app.settings_open = true;
         h.frame(vec![], egui::Modifiers::NONE);
         let output = h.frame(vec![], egui::Modifiers::NONE);
-        // The label and its picker share a row of two equal columns.
         let row = text_position(&output, label);
-        let picker = text_position_in(&output, BenchUp.label(), Rect::everything_right_of(row.x)
-            .intersect(Rect::from_x_y_ranges(egui::Rangef::EVERYTHING, row.y - 12. ..=row.y + 12.)));
-        h.click(picker);
-        let output = h.frame(vec![], egui::Modifiers::NONE);
-        h.click(text_position(&output, Workshop.label()));
+        let area = Rect::from_x_y_ranges(egui::Rangef::EVERYTHING, row.y..=row.y + 105.);
+        for choice in ColorTheme::ALL {
+            text_position_in(&output, choice.label(), area);
+        }
+        // The preview and its caption share a single click target.
+        let caption = text_position_in(&output, Workshop.label(), area);
+        h.click(caption - egui::vec2(0., 30.));
         assert_eq!(h.app.general_settings.color_themes(), ColorThemes { light, dark });
+        // Close the gallery before checking for stale colors, since it intentionally
+        // displays the other palettes too.
+        h.app.settings_open = false;
 
         for (mode, dark, theme) in
             [(egui::Theme::Light, false, light), (egui::Theme::Dark, true, dark)]
@@ -1299,6 +1326,20 @@ fn drawings_annotation_tools_are_directly_available_without_sheet_edits() {
     for removed in [tr!("drawings.drag_grid"), tr!("drawings.part_indicators"), tr!("sidebar.dimensions")] {
         assert!(find_text_position(&frame, removed).is_none());
     }
+    // A line group has no face for a part indicator. A solid adds a
+    // real Dimensions column to the parts table on the drawing itself.
+    let unavailable = accessible_control_position(&mut h, tr!("drawings.part_indicator"));
+    h.click(unavailable);
+    assert_eq!(serde_json::to_value(&h.app.drawings.preferences).unwrap()["drawing_tool"], "select");
+    assert_eq!(original, h.app.doc.drawings);
+    assert!(!h.app.project.modified);
+
+    let mut h = Harness::new();
+    ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(0.3, 0.2, 0.02));
+    h.app.main_section = MainSection::Drawings;
+    let original = h.app.doc.drawings.clone();
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.frame(vec![], egui::Modifiers::NONE);
     let select = accessible_control_position(&mut h, tr!("tools.select"));
     let indicator = accessible_control_position(&mut h, tr!("drawings.part_indicator"));
     assert!(select.x < indicator.x);
@@ -1638,6 +1679,7 @@ fn choose_rail_profile(h: &mut Harness, button: Pos2, profile: benchup_core::rou
 fn shaping_rail_applies_the_chosen_profile_to_successive_edges_without_selecting() {
     for profile in router::SHAPING_PROFILES {
         let mut h = Harness::new();
+        h.app.doc.display.units.length = benchup_core::LengthUnit::Millimeters;
         h.app.main_section = MainSection::Shaping;
         ui_solid_box(&mut h.app.doc.model, DVec3::ZERO, DVec3::new(1., 1., 0.2));
         ui_solid_box(
@@ -1795,6 +1837,57 @@ fn shaping_drill_grid_matches_preview_and_commits_atomically() {
         h.app.undo(&h.ctx, false);
         assert_eq!(h.app.doc.model, before);
     }
+}
+
+#[test]
+fn shaping_respaces_scaled_pointer_grid_around_original_center() {
+    use benchup_core::drill::DrillSettings;
+    use drill_grid::{Align, Grid};
+    let mut h = Harness::new();
+    h.size = egui::vec2(1600., 1280.);
+    h.app.main_section = MainSection::Shaping;
+    let m = &mut h.app.doc.model;
+    let board = ui_solid_box(m, DVec3::ZERO, DVec3::new(0.3, 0.2, 0.02));
+    let center = DVec3::new(0.15, 0.1, 0.02);
+    let face = m.faces.values().find(|f| m.face_contains(f, center, false)).unwrap().id;
+    let mut grid = Grid { dynamic: true, ..Default::default() };
+    grid.columns.align = Align::Pointer;
+    grid.rows.align = Align::Pointer;
+    let settings = DrillSettings { diameter: 0.006, depth: None };
+    let leader = m.drill_grid(face, center, grid, settings).unwrap();
+    m.scale_selection(&[board].into(), DVec3::ZERO, 2.).unwrap();
+    let last = m.drill_patterns[&leader].members[3];
+    let member_center = m.drills()[&last].center;
+    let center = center * 2.;
+    h.app.doc.camera.target = center;
+    h.app.doc.camera.distance = 1.3;
+    for _ in 0..4 { h.frame(vec![], egui::Modifiers::NONE); }
+    h.click(h.at(member_center));
+    assert_eq!(h.app.selected_drill(), Some(leader));
+    h.frame(vec![], egui::Modifiers::NONE);
+    // Selecting a member opens the board for editing. Undo restores this scope.
+    let original = h.app.doc.model.clone();
+    assert_eq!(original.edit_context, Some(board));
+    let draft = h.app.router_editor.drill.as_mut().unwrap();
+    draft.grid.columns.count = 3;
+    draft.grid.rows.pitch = 0.05;
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let points = h.app.drill_preview_key.as_ref().unwrap().layout_centers();
+    assert_eq!(points.len(), 6);
+    assert!((points.iter().copied().sum::<DVec3>() / 6.).distance(center) < 1e-7);
+    assert!((points[0].distance(points[1]) - 0.064).abs() < 1e-7);
+    h.click(text_position(&frame, tr!("common.apply")));
+    h.frame(vec![], egui::Modifiers::NONE);
+    let holes = h.app.doc.model.drills();
+    assert_eq!(holes.len(), 6);
+    for point in points {
+        assert!(holes.values().any(|hole| hole.center.distance(point) < 1e-7));
+    }
+    let edited = h.app.doc.model.clone();
+    h.app.undo(&h.ctx, false);
+    assert!(h.app.doc.model == original);
+    h.app.undo(&h.ctx, true);
+    assert!(h.app.doc.model == edited);
 }
 
 #[test]
@@ -3596,9 +3689,12 @@ fn settings_fits_a_small_viewport_and_scrolls_to_the_last_section() {
     h.frame(vec![], egui::Modifiers::NONE);
     let output = h.frame(vec![], egui::Modifiers::NONE);
     let modal = egui::AreaState::load(&h.ctx, id).unwrap().rect();
-    assert!(Rect::from_min_size(Pos2::ZERO, h.size).contains_rect(modal));
+    assert!(
+        Rect::from_min_size(Pos2::ZERO, h.size).contains_rect(modal),
+        "{modal:?}"
+    );
     let header = text_position(&output, "Language");
-    let sidebar = text_position(&output, "Workspace");
+    let sidebar = text_position(&output, "WORKSPACE");
     let footer = text_position(&output, "Close");
     assert!(header.y < sidebar.y && sidebar.y < footer.y);
     assert!(modal.contains(header) && modal.contains(footer));
@@ -3693,6 +3789,52 @@ fn middle_mouse_pan_switches_to_orbit_during_a_drag_and_updates_status() {
     assert_eq!(h.app.tool, Tool::Line);
     assert_eq!(h.app.line_start, Some(DVec3::ZERO));
     assert!(h.app.doc.model.edges.is_empty());
+}
+
+#[test]
+fn leaving_hover_replays_static_scene_and_invalidates_on_camera_change() {
+    use std::time::Instant;
+    let mut h = Harness::new();
+    h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/examples/Example.bup")).unwrap();
+    let copy = h.app.doc.model.copy_entities(&h.app.doc.model.root_entities());
+    for i in 1..4 {
+        h.app.doc.model.paste_entities(&copy, DVec3::X * (20. * i as f64));
+    }
+    h.app.doc.display.endpoints = true;
+    h.app.fit(&h.ctx);
+    h.app.set_tool(Tool::Select);
+    for _ in 0..5 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    let vacant = h.app.viewport.min + h.app.viewport.size() * egui::vec2(0.25, 0.27);
+    let candidates: Vec<_> = h.app.doc.model.vertices.values().map(|v| v.position).collect();
+    let over = candidates.into_iter().find_map(|point| {
+        let pos = h.at(point);
+        h.app.update_pointer(pos);
+        h.app.hover.map(|_| pos)
+    }).expect("visible part in the example");
+    let frame = |h: &mut Harness, p| {
+        h.frame(vec![egui::Event::PointerMoved(p)], egui::Modifiers::NONE);
+    };
+    frame(&mut h, vacant);
+    assert!(h.app.hover.is_none());
+    let mut rebuilds = 0;
+    for _ in 0..3 {
+        frame(&mut h, over);
+        assert!(h.app.hover.is_some());
+        let builds = h.app.scene_cache.mesh_builds;
+        let now = Instant::now();
+        let (_, timings) = viewport_benchmark::profile_worker(true, || frame(&mut h, vacant));
+        eprintln!("UNHOVER {:?} {timings:?}", now.elapsed());
+        assert!(h.app.hover.is_none());
+        rebuilds += h.app.scene_cache.mesh_builds - builds;
+    }
+    frame(&mut h, over);
+    let builds = h.app.scene_cache.mesh_builds;
+    h.app.doc.camera.distance *= 1.15;
+    frame(&mut h, vacant);
+    assert!(h.app.scene_cache.mesh_builds > builds);
+    assert_eq!(rebuilds, 0, "unmodified scene already has a retained callback");
 }
 
 #[test]
@@ -5701,7 +5843,7 @@ fn render_snapshots(state: eframe::egui_wgpu::RenderState, audit: bool, only: Op
                 if frame == 2 {
                     replacement_submenu = Some(menu_text_position(&output, tr!("design.replace_material_with")));
                 } else if frame == frame_count - 1 {
-                    menu_text_position(&output, "Black walnut (19 × 89 × 2440 mm)");
+                    menu_text_position(&output, "Black walnut (0.019 × 0.089 × 2.440 m)");
                 }
             }
             if audit && frame == 3 {
@@ -9939,6 +10081,7 @@ fn sidebar_headers_dock_and_rejoin_in_memory_and_keep_their_disclosure_state() {
             InspectorSection::Router,
             InspectorSection::Joints,
             InspectorSection::MaterialEstimate,
+            InspectorSection::ParametricEdges,
         ]
     );
     let order = h.app.inspector_order;
@@ -10531,7 +10674,7 @@ fn project_materials_replacement_from_context_menu_is_atomic_and_saved() {
         h.frame(vec![egui::Event::PointerMoved(item)], egui::Modifiers::NONE);
         h.frame(vec![], egui::Modifiers::NONE)
     };
-    let walnut_label = selection_toolbar::material_label(&walnut.definition());
+    let walnut_label = selection_toolbar::material_label(&walnut.definition(), h.app.doc.display.units);
     h.app.doc.model.locked.insert(inherited);
     let locked = h.app.doc.model.clone();
     let output = open_menu(&mut h);
@@ -10544,7 +10687,7 @@ fn project_materials_replacement_from_context_menu_is_atomic_and_saved() {
     let history = h.app.doc.history.position();
     let selected = h.app.selected.clone();
     let output = open_menu(&mut h);
-    let ash_label = selection_toolbar::material_label(&ash.definition());
+    let ash_label = selection_toolbar::material_label(&ash.definition(), h.app.doc.display.units);
     menu_text_position(&output, &ash_label);
     assert_eq!(
         output
@@ -10558,14 +10701,14 @@ fn project_materials_replacement_from_context_menu_is_atomic_and_saved() {
     );
     menu_text_position(
         &output,
-        &selection_toolbar::material_label(&maple.definition()),
+        &selection_toolbar::material_label(&maple.definition(), h.app.doc.display.units),
     );
     menu_text_position(&output, &walnut_label);
     for stock in [&oak, &thick_oak] {
         assert!(
             find_text_position(
                 &output,
-                &selection_toolbar::material_label(&stock.definition())
+                &selection_toolbar::material_label(&stock.definition(), h.app.doc.display.units)
             )
             .is_none()
         );
@@ -10679,7 +10822,7 @@ fn project_materials_add_opens_settings_and_catalog_stock_can_be_used_as_a_brush
         egui::Modifiers::NONE,
     );
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    text_position(&output, "Test oak (19 × 89 × 2440 mm)");
+    text_position(&output, "Test oak (0.019 × 0.089 × 2.440 m)");
     assert_eq!(h.app.doc.model, before);
     assert_eq!(h.app.stock_material_filter, "TeSt oak");
     h.key(Key::Enter);
@@ -10735,9 +10878,9 @@ fn settings_finishing_editor_selects_products_for_defaults() {
     h.frame(vec![], egui::Modifiers::NONE);
     let before = h.app.doc.model.clone();
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, &tr!("time_estimates.finishing").to_uppercase()));
+    h.click(text_position(&output, tr!("time_estimates.finishing")));
     let output = h.frame(vec![], egui::Modifiers::NONE);
-    h.click(text_position(&output, "STAIN"));
+    h.click(text_position(&output, tr!("time_estimates.stain")));
     let output = h.frame(vec![], egui::Modifiers::NONE);
     h.click(text_position(&output, "No product"));
     h.frame(vec![], egui::Modifiers::NONE);
@@ -13325,6 +13468,7 @@ fn cnc_from_cut_list_preserves_selection_and_refreshes_the_report() {
 fn cnc_depth_values_align_in_the_operations_panel() {
     let mut h = Harness::new();
     h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/start/bookshelf.bup")).unwrap();
+    h.app.doc.display.units.length = benchup_core::LengthUnit::Inches;
     h.app.switch_main_section(MainSection::Cnc, &h.ctx);
     for width in [1024., 1280., 1600.] {
         h.size = egui::vec2(width, 960.);
@@ -13336,7 +13480,7 @@ fn cnc_depth_values_align_in_the_operations_panel() {
         let header = text_position(&frame, tr!("router.depth"));
         let ends: Vec<_> = frame.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Text(t) if t.pos.x > header.x - 80. && t.pos.y > header.y
-                && t.galley.text().ends_with(" mm") => Some(t.visual_bounding_rect().right()),
+                && t.galley.text().ends_with(" in") => Some(t.visual_bounding_rect().right()),
             _ => None,
         }).collect();
         assert!(ends.len() >= 2, "{width} {ends:?}");
@@ -13409,7 +13553,7 @@ fn cnc_view_orbits_without_editing_the_document_or_design_camera() {
 
 #[test]
 fn component_library_drag_fits_cabinet_and_rejects_an_occupied_opening() {
-    use benchup_core::parametric::{Kind, Part};
+    use benchup_core::component_recipes::{Kind, Part};
     let mut h = Harness::new();
     let cabinet = Part::new(Kind::Cabinet);
     h.app
@@ -13451,7 +13595,7 @@ fn component_library_drag_fits_cabinet_and_rejects_an_occupied_opening() {
 
 #[test]
 fn component_library_places_shelves_with_drawers_still_selected() {
-    use benchup_core::parametric::{Kind, Part};
+    use benchup_core::component_recipes::{Kind, Part};
     let mut h = Harness::new();
     let cabinet = Part::new(Kind::Cabinet);
     h.app.start_library_placement(&h.ctx, cabinet.clone().into(), false);
@@ -13501,7 +13645,7 @@ fn component_library_places_shelves_with_drawers_still_selected() {
 
 #[test]
 fn component_library_cancelling_shelves_keeps_the_existing_selection() {
-    use benchup_core::parametric::{Kind, Part};
+    use benchup_core::component_recipes::{Kind, Part};
     let mut h = Harness::new();
     h.app.start_library_placement(&h.ctx, Part::new(Kind::Drawer).into(), false);
     h.click(h.at(DVec3::ZERO));
@@ -13535,7 +13679,7 @@ fn component_library_cancelling_shelves_keeps_the_existing_selection() {
 
 #[test]
 fn component_library_saved_template_reused_and_detached_through_properties() {
-    use benchup_core::parametric::{Kind, Part};
+    use benchup_core::component_recipes::{Kind, Part};
     let mut h = Harness::new();
     // Keep the full form in view independently of the number of outliner rows.
     h.app.inspector_layout =
@@ -13577,7 +13721,7 @@ fn component_library_saved_template_reused_and_detached_through_properties() {
 
 #[test]
 fn component_library_stock_follows_fronts_into_the_cut_list() {
-    use benchup_core::parametric::{Kind, Part};
+    use benchup_core::component_recipes::{Kind, Part};
     use crate::cutting_plan::CuttingPlan;
     let mut part = Part::new(Kind::Drawer);
     let original = part.build(Default::default()).unwrap();
@@ -13606,7 +13750,7 @@ fn component_library_stock_follows_fronts_into_the_cut_list() {
 
 #[test]
 fn front_relations_click_edits_only_the_picked_front_and_undo_restores_it() {
-    use benchup_core::parametric::{Kind, Part};
+    use benchup_core::component_recipes::{Kind, Part};
     let mut h = Harness::new();
     h.app.inspector = false;
     let part = Part::new(Kind::Drawer);
@@ -13641,4 +13785,74 @@ fn front_relations_click_edits_only_the_picked_front_and_undo_restores_it() {
     assert_eq!(p.front(0), part.front(0));
     h.app.undo(&h.ctx, false);
     assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
+fn exploded_design_keeps_main_menu_and_navigation_shortcuts_available() {
+    let mut h = Harness::new();
+    h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/start/birdhouse.bup"))
+        .unwrap();
+    h.app.doc.display.design_exploded = true;
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.key(Key::O);
+    assert_eq!(h.app.tool, Tool::Orbit);
+    h.key(Key::R);
+    assert_eq!(h.app.tool, Tool::Orbit);
+    h.key(Key::Space);
+    assert_eq!(h.app.tool, Tool::Select);
+    let menu = h.open_main_menu();
+    menu_text_position(&menu, tr!("app.file"));
+    assert!(h.app.design_exploded());
+}
+
+#[test]
+fn birdhouse_diameter_edit_through_shaping_keeps_selected_rim_and_history() {
+    let mut h = Harness::new();
+    h.size = egui::vec2(1600., 1280.);
+    h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/start/birdhouse.bup"))
+        .unwrap();
+    h.app.doc.display.units.length = benchup_core::LengthUnit::Centimeters;
+    h.app.main_section = MainSection::Shaping;
+    let (id, hole) = h.app.doc.model.drills().into_iter().next().unwrap();
+    let vertex = hole.top[0];
+    let value = h.app.doc.model.vertices[&vertex].position.y;
+    h.app
+        .doc
+        .model
+        .constrain(
+            vertex,
+            benchup_core::Constraint::Coordinate { axis: 1, value },
+        )
+        .unwrap();
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.app.inspect_drill(id, &h.ctx);
+    for _ in 0..3 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    let start = h.app.doc.history.position();
+    let before = h.app.doc.model.clone();
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let label = menu_text_position(&frame, tr!("joinery.diameter"));
+    h.click(label + egui::vec2(140., 0.));
+    h.frame(vec![], egui::Modifiers::NONE);
+    modeling_number(&mut h, "3.6");
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let (target, settings) = h.app.draft_preview().unwrap();
+    assert!((settings.diameter - 0.036).abs() < 1e-7);
+    assert!(target.offset(settings).is_none());
+    assert!(before == h.app.doc.model);
+    h.click(text_position(&frame, tr!("common.apply")));
+    h.frame(vec![], egui::Modifiers::NONE);
+    assert_eq!(h.app.doc.history.position(), start + 1);
+    assert_eq!(h.app.selected_drill(), Some(id));
+    let edited = h.app.doc.model.clone();
+    assert_eq!(edited.constraints, before.constraints);
+    let holes = edited.drills();
+    assert_eq!(holes[&id].top, hole.top);
+    assert!(holes[&id].center.distance(hole.center) < 1e-7);
+    assert!((holes[&id].settings.diameter - settings.diameter).abs() < 1e-7);
+    h.app.undo(&h.ctx, false);
+    assert!(h.app.doc.model == before);
+    h.app.undo(&h.ctx, true);
+    assert!(h.app.doc.model == edited);
 }

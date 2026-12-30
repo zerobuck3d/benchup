@@ -4,7 +4,7 @@
 use super::*;
 use benchup_core::{
     InstanceTransform,
-    parametric::{Front, Opening},
+    component_recipes::{Front, Opening},
 };
 use relationship_popover::{Action, Draft, Panel, Relationships, Row};
 
@@ -283,7 +283,7 @@ impl BenchUpApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use benchup_core::parametric::{Kind, Part};
+    use benchup_core::component_recipes::{Kind, Part};
     #[test]
     fn front_relations_preview_is_local_and_cancelable() {
         let mut part = Part::new(Kind::Drawer);

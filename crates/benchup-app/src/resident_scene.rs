@@ -94,6 +94,7 @@ struct Uniform {
     volume_low: [f32; 4],
     volume_high: [f32; 4],
     joint_colors: [[f32; 4]; 2],
+    explosion: [f32; 4],
 }
 #[derive(Default)]
 pub(super) struct Cache {
@@ -110,6 +111,7 @@ pub(super) struct Cache {
     bounds: Option<(DVec3, DVec3)>,
     states: Arc<OnceLock<appearance::StateTexture>>,
     state_capacity: usize,
+    explosion_states: Option<appearance::ExplosionStates>,
     overlay_builds: usize,
     shadows: Option<Arc<shadows::Map>>,
     shadow_builds: usize,
@@ -357,6 +359,11 @@ pub(crate) fn edited_geometry(
         );
     }
     let mut edges = changed(&source.edges, &model.edges);
+    edges.extend(changed(&source.constraints, &model.constraints).into_iter()
+        .filter(|id| source.edges.contains_key(id) || model.edges.contains_key(id)));
+    if source.relations != model.relations {
+        edges.extend(source.related_edges().symmetric_difference(&model.related_edges()));
+    }
     let before = &source.routing_appearance;
     let after = &model.routing_appearance;
     edges.extend(before.edges.symmetric_difference(&after.edges));
@@ -689,6 +696,22 @@ impl SceneCache {
             &self.resident.removed,
             &self.agent_effects.starts,
         );
+        // The state texture already maps primitives to their owning part. Append
+        // translations once per pose, changing only a uniform during animation.
+        let mut explosion = [0.; 4];
+        let appearance = if let Some((offsets, amount)) = &self.explosion {
+            explosion[0] = *amount;
+            explosion[1] = appearance.len() as f32;
+            let hierarchy = self.resident.hierarchy.as_ref().unwrap();
+            let states = &mut self.resident.explosion_states;
+            if states.as_ref().is_none_or(|s| !s.matches(&appearance, offsets)) {
+                *states = Some(appearance::ExplosionStates::new(hierarchy, appearance, offsets));
+            }
+            states.as_ref().unwrap().packed.clone()
+        } else {
+            self.resident.explosion_states = None;
+            appearance
+        };
         if self.resident.state_capacity != appearance.len() {
             self.resident.states = Arc::new(OnceLock::new());
             self.resident.state_capacity = appearance.len();
@@ -765,6 +788,7 @@ impl SceneCache {
                 scale_pivot: self.scale_transform.map_or([0.; 4], |scale|
                     (scale.pivot - geometry.origin).extend(1.).as_vec4().to_array()),
                 scale_factors: self.scale_transform.map_or([1.; 3], |scale| scale.factors.as_vec3().to_array()),
+                explosion,
                 joint_first,
                 joint_offset: self.joint_pose.map_or([0.; 3], |pose| pose.first_offset.as_vec3().to_array()),
                 joint_second,
@@ -962,6 +986,7 @@ impl Geometry {
         let mut edges = Vec::new();
         let mut hidden_edges: BTreeMap<u64, Vec<EdgeInstance>> = BTreeMap::new();
         let mut endpoints: std::collections::BTreeMap<u64, Vec<u32>> = Default::default();
+        let related = model.related_edges();
         for edge in stroke_edges(model).filter(|e| dirty.is_none_or(|dirty| dirty.contains(&e.id))) {
             let state = entities.get(edge.id);
             let silhouette_only = model.routing_appearance.smooth_edges.contains(&edge.id);
@@ -1002,7 +1027,7 @@ impl Geometry {
             let (n2, i2, f2) = surface(2);
             let (n3, i3, f3) = surface(3);
             let (a, b) = model.points(edge);
-            let width = 1.8;
+            let width = if model.constraints.contains_key(&edge.id) || related.contains(&edge.id) { 5. } else { 1.8 };
             edges.push(EdgeInstance {
                 a: point(a),
                 b: point(b),
@@ -1832,6 +1857,45 @@ mod tests {
         assert_eq!(board_vertices.len(), 3);
         assert!(board_vertices.iter().all(|vertex| vertex.color == finished_color));
         assert!(geometry.materials.is_empty());
+    }
+
+    #[test]
+    fn parametric_binding_updates_one_retained_edge_without_resizing() {
+        let ctx = egui::Context::default();
+        let mut model = model(1024);
+        let mut snapshot = ModelSnapshot::default();
+        let mut faces = FaceCache::default();
+        let mut entities = EntityCache::default();
+        let mut cache = SceneCache::default();
+        let mut key = key();
+        let mut render = |model: &Model, key: &mut SceneKey, cache: &mut SceneCache| {
+            key.model_revision = snapshot.update_scene(model);
+            faces.update_for_revision(model, key.model_revision);
+            entities.update_for_revision(model, key.model_revision);
+            assert!(supported(key, model, &faces));
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                cache.prepare_resident(key, model, &faces, &entities, ui);
+            });
+        };
+        render(&model, &mut key, &mut cache);
+        let geometry = cache.resident.geometry.as_ref().unwrap().clone();
+        model.define_length(None, "Width", 1.).unwrap();
+        model.constrain(4, benchup_core::Constraint::Variable("Width".into())).unwrap();
+        key.selected.insert(4);
+        render(&model, &mut key, &mut cache);
+        assert!(Arc::ptr_eq(&geometry, cache.resident.geometry.as_ref().unwrap()));
+        let overlay = cache.resident.overlay.as_ref().unwrap();
+        assert_eq!(overlay.edges.len(), 1);
+        assert!(overlay.edges[0].width > 3.);
+
+        // Rigid preserves positions. Both edges must still get the dotted
+        // shader style, without uploading the other 3,069 edge instances.
+        model.relate_edges(11, 18, benchup_core::RelationKind::Rigid).unwrap();
+        render(&model, &mut key, &mut cache);
+        assert!(Arc::ptr_eq(&geometry, cache.resident.geometry.as_ref().unwrap()));
+        let overlay = cache.resident.overlay.as_ref().unwrap();
+        assert_eq!(overlay.edges.len(), 3);
+        assert!(overlay.edges.iter().all(|edge| edge.width == 5.));
     }
 
     #[test]

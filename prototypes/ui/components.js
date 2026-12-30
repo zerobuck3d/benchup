@@ -3,7 +3,6 @@
 "use strict";
 const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)];
 const vp = $('#vp'), right = $('#right'), find = $('#find'), menu = $('#menu');
-const esc = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const clone = x=>structuredClone(x), key = 'benchup.components.demo.1';
 const bays = [[18,420],[456,480],[954,360]], letters = 'ABC';
 const defaults = {gap:3,count:2,depth:400,wood:'oak',open:0,pull:'bar'};
@@ -33,6 +32,7 @@ const linked=()=>current()?.link ? s.slots.filter(x=>x?.link===current().link).l
 const hardware=()=>chosen()?.type==='hardware';
 const fits=i=>hardware()?['drawer','door'].includes(s.slots[i]?.type):!s.slots[i];
 const targets=()=>bays.map((_,i)=>i).filter(fits);
+const woods=['oak','walnut','birch'];
 const colors={oak:'#e2b780',walnut:'#a36b48',birch:'#f2d6a8',frame:'#d5a773',back:'#b58b62',iron:'#434348',base:'#6c503e'};
 const views={persp:[64,20],front:[90,.5],side:[.5,.5],top:[90,89.5]};
 const point=(...xyz)=>xyz.map(x=>x/14);
@@ -141,14 +141,21 @@ function list(){
   $('#parts').innerHTML=['My components','BenchUp','Hardware'].map((name,k)=>{
     const rows=results().filter(([id,a])=>(s.models[id]?0:a.type==='hardware'?2:1)===k);
     if(!rows.length)return '';
-    return `<div class="group-h">${name}<span class="count">${rows.length}</span></div>`+rows.map(([id,a])=>`<button draggable="true" class="row library ${id===s.add?'sel':''}" data-add="${id}">${thumb(a)}<span><b>${esc(a.name)}</b><small>${k===2?'Fits drawer or door':a.type==='shelf'?'Fits opening depth':a.count+' × '+a.type+' · '+a.gap+' mm gap'}</small></span></button>`).join('');
+    return `<div class="group-h">${name}<span class="count">${rows.length}</span></div>`+rows.map(([id,a])=>`<button draggable="true" class="row library ${id===s.add?'sel':''}" data-add="${id}">${thumb(a)}<span><b></b><small>${k===2?'Fits drawer or door':a.type==='shelf'?'Fits opening depth':a.count+' × '+a.type+' · '+a.gap+' mm gap'}</small></span></button>`).join('');
   }).join('')||'<div class="empty">No matching components</div>';
-  $('#tree').innerHTML=bays.map(([,w],i)=>`<button class="row ${!s.add&&i===s.sel?'sel':''}" data-select="${i}"><span class="sw" style="background:${colors[s.slots[i]?.wood]||'var(--line)'}"></span><span class="nm">${letters[i]} · ${esc(s.slots[i]?.name||'Empty opening')}</span><span class="dm">${w} mm</span></button>`).join('');
+  const items=library();
+  for(const row of all('#parts [data-add]')){
+    row.querySelector('b').textContent=items[row.dataset.add].name;
+  }
+  $('#tree').innerHTML=bays.map(([,w],i)=>`<button class="row ${!s.add&&i===s.sel?'sel':''}" data-select="${i}"><span class="sw" style="background:${colors[s.slots[i]?.wood]||'var(--line)'}"></span><span class="nm"></span><span class="dm">${w} mm</span></button>`).join('');
+  all('#tree .nm').forEach((el,i)=>{
+    el.textContent=letters[i]+' · '+(s.slots[i]?.name||'Empty opening');
+  });
 }
 const btn=(act,label,primary=false)=>`<button class="btn ${primary?'primary':''}" data-act="${act}">${label}</button>`;
 const note=t=>`<div class="note">${t}</div>`;
 const card=(title,body)=>`<div class="card">${title?'<h3>'+title+'</h3>':''}${body}</div>`;
-const title=(name,badge,info)=>card('',`<div class="title-input">${esc(name)}</div><div class="sub"><span class="tag">${badge}</span>${info}</div>`);
+const title=(badge,info)=>card('',`<div class="title-input"></div><div class="sub"><span class="tag">${badge}</span>${info}</div>`);
 const labels={gap:'Gap',count:'Repeat',depth:'Depth'};
 const ranges={gap:[1,18],count:[1,5],depth:[150,450]};
 function fields(x){
@@ -156,7 +163,7 @@ function fields(x){
   return card('Fit <span>mm</span>',`<div class="dims">${keys.map(k=>`<label class="dim"><label for="${k}">${labels[k]}</label><input id="${k}" aria-label="${labels[k]}" type="number" min="${ranges[k][0]}" max="${ranges[k][1]}" value="${x[k]}"></label>`).join('')}</div><div class="note" id="size"></div>`);
 }
 function finish(x){
-  return `<div class="field"><label>Material</label><div class="segs">${['oak','walnut','birch'].map(m=>`<button class="${x.wood===m?'on':''}" data-wood="${m}">${m[0].toUpperCase()+m.slice(1)}</button>`).join('')}</div></div>`;
+  return `<div class="field"><label>Material</label><div class="segs">${woods.map(m=>`<button class="${x.wood===m?'on':''}" data-wood="${m}">${m[0].toUpperCase()+m.slice(1)}</button>`).join('')}</div></div>`;
 }
 function commands(){
   if(draft)return [['cancel','Cancel','undo']];
@@ -169,26 +176,26 @@ function commands(){
 }
 function inserts(){return [['drawer','Insert drawer','cube'],['door','Insert door','panel'],['shelf','Insert shelves','board']]}
 function editor(){
-  return title(draft.shared?'Edit shared model':'Create component',draft.shared?linked()+' linked':'From selection','Opening '+letters[s.sel])+
-    card('Model name',`<input class="title-input" id="name" maxlength="35" value="${esc(draft.name)}">`+finish(draft))+
+  return title(draft.shared?linked()+' linked':'From selection','Opening '+letters[s.sel])+
+    card('Model name',`<input class="title-input" id="name" maxlength="35">`+finish(draft))+
     card('Instance controls',Object.keys(labels).map(k=>`<label style="display:block;margin:8px 0"><input data-expose="${k}" type="checkbox" ${draft.expose.includes(k)?'checked':''}> ${labels[k]} · ${draft[k]}${k==='count'?'':' mm'}</label>`).join('')+note('Unchecked values stay fixed across copies.'))+
     card('Constraints',note('Width and height follow the opening.')+
     `<div class="field"><label for="split">Fronts</label><select id="split" class="select"><option value="equal">Equal heights</option><option value="large" ${draft.split==='large'?'selected':''}>Bottom × 2</option></select></div>`+
     `<div class="field"><label for="pull">Hardware</label><select class="select" id="pull"><option value="bar">Bar pull</option><option value="knob" ${draft.pull==='knob'?'selected':''}>Square knob</option></select></div>
-    <div id="rule"><div class="field"><label for="formula">Pull length</label><input class="select formula" id="formula" value="${esc(draft.formula)}"></div>
+    <div id="rule"><div class="field"><label for="formula">Pull length</label><input class="select formula" id="formula"></div>
     ${note('W = opening width in mm. Try W / 2 or 160.')}</div><div id="calc" class="note"></div>`)+
     card('',(draft.shared?note('Finish, hardware and fixed values update all linked openings. Exposed values stay local.'):'')+`<div class="actions">${btn('save',draft.shared?'Update '+linked()+' linked':'Save model',true)}${btn('cancel','Cancel')}</div>`);
 }
 function inspector(){
   const x=chosen()||current(),i=s.sel,w=bays[i][1];
   if(draft)return editor();
-  if(!x)return title('Opening '+letters[i],'Empty',w+' × 600 × 468 mm')+card('Add component',inserts().map(([id,name])=>btn(id,name)).join(''));
-  const header=title(x.name,s.add?'Preview':x.link?'This instance':x===s.slots[0]?'Assembly':'This opening',s.add?(s.models[s.add]?'My components':'BenchUp'):'Opening '+letters[i]+' · '+w+' mm');
+  if(!x)return title('Empty',w+' × 600 × 468 mm')+card('Add component',inserts().map(([id,name])=>btn(id,name)).join(''));
+  const header=title(s.add?'Preview':x.link?'This instance':x===s.slots[0]?'Assembly':'This opening',s.add?(s.models[s.add]?'My components':'BenchUp'):'Opening '+letters[i]+' · '+w+' mm');
   if(s.add)return header+card(hardware()?'Attach to':'Fit to opening',
     note(targets().length?(hardware()?'Replace hardware here only. Editing shared hardware later resets this choice.':'Drag from the library or choose an opening. Width and height adapt automatically.'):'No compatible opening. Remove a component or choose another item.')+
     targets().map(j=>btn('place'+j,letters[j]+' · '+bays[j][1]+' × 600 mm',j===targets()[0])).join('')+btn('cancel','Cancel'))+
     (!hardware()?card('Starting values',note(x.type==='door'?'Single front':x.count+' × '+x.type+' · '+x.depth+' mm deep')+note(x.gap+' mm gap · '+x.wood)):'')+
-    (!s.slots[0]?.link&&s.slots[0]?.type==='drawer'?card('My components',note('Reuse an assembly from this project.')+btn('source','Select '+esc(s.slots[0].name))):'');
+    (!s.slots[0]?.link&&s.slots[0]?.type==='drawer'?card('My components',note('Reuse an assembly from this project.')+btn('source','')):'');
   return header+fields(x)+card('Appearance',(!x.link?finish(x):note('Shared finish · '+x.wood))+
     (x.type==='drawer'?`<div class="field"><label for="open">Open top</label><input id="open" type="range" min="0" max="100" value="${x.open}"></div>`:'')+
     (x.type!=='shelf'?note('Hardware · '+built[x.pull].name):''))+
@@ -213,6 +220,17 @@ function render(){
   menu.classList.remove('open');
   find.value=s.filter;list();
   right.innerHTML=inspector();
+  // Keep user-entered text out of the HTML templates, including on reload.
+  const heading=right.querySelector('div.title-input');
+  if(draft){
+    heading.textContent=draft.shared?'Edit shared model':'Create component';
+    $('#name').value=draft.name;
+    $('#formula').value=draft.formula;
+  }else{
+    heading.textContent=(chosen()||current())?.name??('Opening '+letters[s.sel]);
+    const source=right.querySelector('[data-act=source]');
+    if(source)source.textContent='Select '+s.slots[0].name;
+  }
   $('#hint').innerHTML=draft?'Preview changes · <kbd>Esc</kbd> Cancel':s.add?'Choose a highlighted '+(hardware()?'front':'opening')+' · <kbd>Esc</kbd> Cancel':'Drag to orbit · Scroll to zoom · Right-click for actions';
   $('#tools').innerHTML=[['select','Select'],['cube','Library'],'|',['move','Open'],['array','Repeat'],['measure','Measure'],'|',['undo','Home']].map(t=>t==='|'?'<span class="tool-sep"></span>':`<button class="tool ${t[0]==='measure'&&s.measure||t[0]===(s.add?'cube':'select')?'on':''}" data-act="${t[0]}">${icon(t[0],20)}<span>${t[1]}</span></button>`).join('');
   all('#views button').forEach(b=>b.classList.toggle('on',s.view===b.dataset.v));
@@ -300,9 +318,10 @@ document.addEventListener('click',e=>{
   if(d.select!==undefined)select(+d.select);
   if(d.v)camera(d.v);
   if(b.closest('#display')){s.display=all('#display button').indexOf(b);render()}
-  if(d.wood){
+  const wood=woods.find(m=>m===d.wood);
+  if(wood){
     if(!draft)checkpoint();
-    (draft||current()).wood=d.wood;render();
+    (draft||current()).wood=wood;render();
   }
 });
 $('#undo').onclick=()=>travel(undo,redo);
@@ -314,11 +333,14 @@ right.onfocusin=()=>activeInput=null;
 right.oninput=e=>{
   const b=e.target,k=b.id;
   if(draft){
-    if(b.dataset.expose)draft.expose=all('[data-expose]:checked').map(el=>el.dataset.expose);
-    else if(k)draft[k]=b.value;
+    if(b.dataset.expose)draft.expose=Object.keys(labels).filter(key=>right.querySelector('[data-expose='+key+']').checked);
+    else if(k==='name')draft.name=b.value;
+    else if(k==='formula')draft.formula=b.value;
+    else if(k==='pull')draft.pull=b.value==='knob'?'knob':'bar';
+    else if(k==='split')draft.split=b.value==='large'?'large':'equal';
     validate();return;
   }
-  if(!k)return;
+  if(k!=='open'&&!Object.hasOwn(labels,k))return;
   if(!b.validity.valid||!b.value){$('#size').textContent='Enter '+b.min+'–'+b.max;return}
   if(activeInput!==b){checkpoint();activeInput=b}
   current()[k]=+b.value;geometry();size();persist();

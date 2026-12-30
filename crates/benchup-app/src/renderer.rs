@@ -330,6 +330,7 @@ impl JointPose {
 
 #[derive(Default)]
 pub struct SceneCache {
+    pub(crate) explosion: Option<(Arc<BTreeMap<u64, DVec3>>, f32)>,
     pub(crate) joint_pose: Option<JointPose>,
     pub(crate) detail_pose: Option<(benchup_core::joinery::JoineryOptions, JointPose)>,
     pub(crate) scale_transform: Option<ScaleTransform>,
@@ -416,9 +417,18 @@ impl SceneCache {
             })
         };
         if self.key.as_ref() != Some(key) || !annotations_match(&self.annotations) {
-            // Transient previews can return to the same key in the same scope.
-            // The extra frames are for navigation between scopes only.
-            if self.last_edit_context == key.edit_context || !self.agent_effects.starts.is_empty() {
+            // Reuse the retained GPU callback when the pointer leaves stock.
+            // Unlike a transient preview, the preceding frame must be keyed
+            // and differ only by its hover ID. Check the saved key and atlas
+            // below as for navigation between editing scopes.
+            let left_hover = key.hover.is_none() && self.key.as_ref().is_some_and(|last| {
+                last.hover.is_some() && key.selected.is_empty() && last.selected.is_empty()
+                    && last.outliner_hover.is_empty() && last.erasing.is_empty()
+                    && (SceneKey { hover: None, ..last.clone() }) == *key
+            });
+            if (self.last_edit_context == key.edit_context && !left_hover)
+                || !self.agent_effects.starts.is_empty()
+            {
                 return false;
             }
             let Some(index) = self.scope_frames.iter().position(|frame| {
@@ -459,7 +469,9 @@ impl SceneCache {
         self.scope_frames.retain(|frame| frame.key.model_revision == key.model_revision);
         // Opening a part with the mouse first hovers and selects it. Keep the
         // unhighlighted view, since closing the part clears that selection.
-        if key.tool != benchup_core::Tool::Select || key.hover.is_some() || !key.selected.is_empty()
+        use benchup_core::Tool;
+        if !matches!(key.tool, Tool::Select | Tool::Paint | Tool::Line | Tool::Move)
+            || key.hover.is_some() || !key.selected.is_empty()
             || !key.outliner_hover.is_empty() || !key.erasing.is_empty()
             || !self.agent_effects.starts.is_empty()
         {
@@ -554,6 +566,7 @@ pub struct Mesh {
 }
 
 pub(crate) struct EdgeDraw {
+    pub constrained: bool,
     pub id: u64,
     pub key: (u64, u64),
     pub points: [DVec3; 2],
@@ -1367,6 +1380,7 @@ impl Mesh {
                 mesh.overlay_line(a, b, 1., edge.color.gamma_multiply(0.4), true);
             }
             if edge.visible {
+                let ink = mesh.vertices.len();
                 if edge.overlay {
                     mesh.overlay_line(a, b, edge.width, edge.color, false);
                 } else {
@@ -1382,6 +1396,19 @@ impl Mesh {
                             .map(Vec::as_slice)
                             .unwrap_or_default(),
                     );
+                }
+                // The projected path already clips the stroke into visible
+                // polygons. Store a continuous phase on these vertices so the
+                // fragment shader paints dots without extra primitives.
+                if edge.constrained
+                    && let Some((a,b)) = mesh.section_line(a,b).and_then(|(a,b)|mesh.view.segment(a,b))
+                {
+                    let axis = (b-a).normalize_or_zero();
+                    let offset = 16. - (a.distance(b) * 0.5) % 16.;
+                    for v in &mut mesh.vertices[ink..] {
+                        let p = DVec2::new(1. + v.position[0] as f64, 1. - v.position[1] as f64) * mesh.size * 0.5;
+                        v.dash_phase = -2. - (((p-a).dot(axis) + offset) / 16.) as f32;
+                    }
                 }
             }
             let stamp = mesh.agent_effects.stamp(edge.id);
@@ -4733,6 +4760,7 @@ mod tests {
         let inverse = camera.matrix(size).inverse();
         let world = |x, y| inverse.project_point3(DVec3::new(x / 256. - 1., 1. - y / 256., 0.4));
         let edges: Vec<_> = (0..256).map(|i| EdgeDraw {
+            constrained: false,
             id: i, key: (0, 1), points: [world(10., i as f64 * 1.8), world(500., i as f64 * 1.8)],
             color: Color32::BLACK, width: 1.8, visible: true, back: false, overlay: false, decorate: true,
         }).collect();
@@ -4928,7 +4956,7 @@ mod tests {
                     if selected { mesh.begin_selected_edges(); }
                     let edges: Vec<_> = (0..288).map(|i| {
                         let y = 20. + f64::from(i) * 1.5;
-                        EdgeDraw { id: i as u64 + u64::from(selected) * 1000,
+                        EdgeDraw { constrained: false, id: i as u64 + u64::from(selected) * 1000,
                             key: (0, 1), points: [world(10., y, 0.4), world(490., 500. - y, 0.4)],
                             color: if selected { Color32::RED } else { Color32::BLACK },
                             width: if selected { 3. } else { 1.8 },

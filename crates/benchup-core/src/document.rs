@@ -79,6 +79,13 @@ pub enum PlanStep {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "deserialize_map_or_empty_sequence")]
+    pub length_variables: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "deserialize_map_or_empty_sequence")]
+    #[serde(alias = "edge_variables")]
+    pub constraints: BTreeMap<u64, crate::Constraint>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "deserialize_map_or_empty_sequence")]
+    pub relations: BTreeMap<u64, crate::EdgeRelation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "deserialize_map_or_empty_sequence")]
     pub plan_progress: BTreeMap<PlanStep, bool>,
     #[serde(default, deserialize_with = "deserialize_map_or_empty_sequence")]
     pub guides: BTreeMap<u64, crate::ConstructionGuide>,
@@ -143,7 +150,9 @@ impl Model {
     /// rendering reads current settings directly from the document, while
     /// geometry/measurement snapshots may retain earlier settings.
     pub fn same_scene_geometry(&self, other: &Self) -> bool {
-        self.guides == other.guides
+        self.constraints == other.constraints
+            && self.relations == other.relations
+            && self.guides == other.guides
             && self.connections == other.connections
             && self.routes == other.routes
             && self.drill_patterns == other.drill_patterns
@@ -238,6 +247,8 @@ impl Model {
                 }
             }
             self.edges.remove(&edge.id);
+            self.constraints.remove(&edge.id);
+            self.relations.retain(|id, link| *id != edge.id && link.reference != edge.id);
             drawing_edges.remove(&edge.id);
             let first = self.insert_edge(edge.a, vertex);
             let second = self.insert_edge(vertex, edge.b);
@@ -292,6 +303,26 @@ impl Model {
         }
         if start.distance(end) < EPS {
             return Err(tr!("core.document.give_your_line_a_little_length"));
+        }
+        // An endpoint outside the bounds of all existing vertices cannot
+        // coincide with a drawing vertex or split a segment. If both are
+        // outside, this isolated edge cannot close a face either. Early out
+        // of the bounds scan for connected drawings.
+        let mut lo = DVec3::splat(f64::INFINITY);
+        let mut hi = DVec3::splat(f64::NEG_INFINITY);
+        let margin = DVec3::splat(EPS * 2.);
+        let isolated = self.vertices.values().all(|v| {
+            lo = lo.min(v.position);
+            hi = hi.max(v.position);
+            let outside = |p: DVec3| p.cmplt(lo - margin).any() || p.cmpgt(hi + margin).any();
+            outside(start) && outside(end)
+        });
+        if isolated {
+            let a = self.raw_vertex(start);
+            let b = self.raw_vertex(end);
+            let id = self.id();
+            self.edges.insert(id, Edge { id, a, b });
+            return Ok(id);
         }
         let mut drawing_edges = self.drawing_edges();
         if let Some(edge) = self
@@ -452,6 +483,7 @@ impl Model {
         for id in vertices.difference(&used) {
             self.vertices.remove(id);
         }
+        self.prune_constraints();
         self.sync_dimensions();
         self.objects.retain(|id, _| !ids.contains(id));
         let removed: BTreeSet<_> = ids.union(&removed_faces).copied().collect();
@@ -573,6 +605,7 @@ impl Model {
                 return Err(tr!("core.document.invalid_edge"));
             }
         }
+        self.validate_constraints()?;
         let mut boundaries = BTreeSet::new();
         for (id, face) in &self.faces {
             if *id != face.id

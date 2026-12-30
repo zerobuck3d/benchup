@@ -1086,6 +1086,11 @@ impl BenchUpApp {
             let (changes, stale, render) =
                 (queued.changes, queued.epoch != self.doc_epoch, queued.name == "render_view");
             let edits = changes && changes_model(&queued.name, &queued.arguments);
+            if changes && self.design_exploded() && !stale {
+                waiting = Some(tr!("agent_link.queued_status"));
+                index += 1;
+                continue;
+            }
             if stale {
                 if let Some(queued) = self.agent_link.queue.remove(index) {
                     self.agent_link.refuse(
@@ -1513,6 +1518,7 @@ impl BenchUpApp {
                         let model = synced.as_ref().unwrap_or(&self.doc.model);
                         plan_stage::AgentPlan::compute(
                             model, catalog, layout, &self.time_estimates, joinery_rates, router_rates,
+                            self.doc.display.units,
                         )
                     };
                     match name.as_str() {

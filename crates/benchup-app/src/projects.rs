@@ -265,6 +265,7 @@ impl BenchUpApp {
         doc.display.group_emphasis = self.doc.display.group_emphasis;
         doc.display.grain_direction = self.design_view_defaults()
             .map_or(self.doc.display.grain_direction, |view| view.grain_direction);
+        doc.display.design_exploded = self.doc.display.design_exploded;
         doc.display.router_preview = self.doc.display.router_preview;
         doc.display.environment_horizon = self.doc.display.environment_horizon;
         doc.display.ground_shadow = self.doc.display.ground_shadow;
@@ -284,6 +285,9 @@ impl BenchUpApp {
         egui::DragAndDrop::clear_payload(ctx);
         storage::invalidate_selection_source();
         self.drawings.reset_document();
+        self.constraint_point = None;
+        self.pending_relation = None;
+        self.picked_part_edge = None;
         self.doc = doc;
         self.doc_epoch += 1;
         self.view_transition = None;
@@ -503,7 +507,7 @@ impl BenchUpApp {
                 self.document_revision(ctx);
                 pdf_export::Request::CutReport {
                     report, name: self.doc.name.clone(), model: self.document_model.shared(),
-                    selected, layout: self.project.cutting_plan_layout,
+                    selected, layout: self.project.cutting_plan_layout, units: self.doc.display.units,
                 }
             }
         };
