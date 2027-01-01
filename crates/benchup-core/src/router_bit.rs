@@ -69,6 +69,15 @@ impl Bit {
         matches!(self.pattern, Pattern::Matched { joint: true, .. })
     }
 
+    pub fn pass_label(&self, cope: bool) -> &'static str {
+        match (self.joint(), cope) {
+            (true, false) => tr!("router.groove"),
+            (true, true) => tr!("bits.tongue"),
+            (false, false) => tr!("bits.stick"),
+            (false, true) => tr!("bits.cope"),
+        }
+    }
+
     pub fn title(&self) -> &str {
         if !self.name.is_empty() {
             return &self.name;
@@ -109,11 +118,7 @@ impl Settings {
             return self.profile.label().into();
         };
         if bit.paired() {
-            let pass = if bit.cope {
-                tr!("bits.cope")
-            } else {
-                tr!("bits.stick")
-            };
+            let pass = bit.pass_label(bit.cope);
             format!("{} · {pass}", bit.title())
         } else {
             bit.title().into()

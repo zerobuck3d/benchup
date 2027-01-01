@@ -28,6 +28,14 @@ impl SetShape {
         }
     }
 
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Straight => "profile_line",
+            Self::Shaker => "profile_shaker",
+            Self::Ogee => "profile_ogee",
+        }
+    }
+
     fn nodes(self, d: f64, offset: f64) -> Vec<Node> {
         match self {
             Self::Straight => vec![Node::new(0., 0.), Node::new(0., offset * 0.5)],
@@ -159,18 +167,16 @@ impl Sketch {
     }
 
     fn set_options(&mut self, ui: &mut egui::Ui, lib: &mut Library, unit: UnitSettings) {
-        ui.text_strong(tr!("bits.set_name"));
-        ui.add(
-            egui::TextEdit::singleline(&mut bit_mut(&mut self.draft).name)
-                .char_limit(55)
-                .desired_width(f32::INFINITY),
-        );
+        self.name_field(ui, tr!("bits.set_name"));
         let was_joint = joint(&self.draft);
         let mut use_joint = usize::from(was_joint);
         choose(
             ui,
             &mut use_joint,
-            &[tr!("bits.panel_door"), tr!("bits.joint")],
+            [
+                (tr!("bits.panel_door"), "profile_panel"),
+                (tr!("bits.joint"), "connections/wood_joinery"),
+            ],
         );
         let is_joint = use_joint == 1;
         let d = self.draft.depth;
@@ -199,7 +205,17 @@ impl Sketch {
             .width(ui.available_width())
             .show_ui(ui, |ui| {
                 for sh in options {
-                    if ui.selectable_label(shape == Some(sh), sh.label()).clicked() {
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 30.],
+                            egui::Button::selectable(
+                                shape == Some(sh),
+                                (glyph(sh.icon()), sh.label()),
+                            )
+                            .gap(6.),
+                        )
+                        .clicked()
+                    {
                         picked = Some(sh);
                     }
                 }
@@ -243,40 +259,49 @@ impl Sketch {
             ui.vertical(|ui| {
                 ui.set_width(center);
                 ui.horizontal(|ui| {
-                    quick_views::view_strip(ui, |ui| {
-                        for (view, label, icon) in [
-                            (SetView::Draw, tr!("bits.trace"), None),
-                            (
-                                SetView::Detail,
-                                tr!("bits.detail"),
-                                Some(quick_views::cube_icon as fn(Color32) -> egui::Atom<'static>),
-                            ),
-                            (SetView::Section, tr!("bits.section"), None),
-                        ] {
-                            if quick_views::view_button(ui, label, lib.set_view == view, icon)
-                                .clicked()
-                            {
-                                lib.set_view = view;
-                            }
+                    let width = ui.available_width() - 2. * (36. + ui.spacing().item_spacing.x);
+                    ui.allocate_ui_with_layout(
+                        vec2(width, 36.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let views = [SetView::Draw, SetView::Detail, SetView::Section];
+                            let mut i = views.iter().position(|v| *v == lib.set_view).unwrap();
+                            choose(
+                                ui,
+                                &mut i,
+                                [
+                                    (tr!("bits.trace"), "rename"),
+                                    (tr!("bits.detail"), "settings_cube"),
+                                    (tr!("bits.section"), "sections"),
+                                ],
+                            );
+                            lib.set_view = views[i];
+                        },
+                    );
+                    for (redo, kind, label, enabled) in [
+                        (false, "undo", tr!("common.undo"), !self.undo.is_empty()),
+                        (true, "redo", tr!("common.redo"), !self.redo.is_empty()),
+                    ] {
+                        if ui
+                            .add_enabled(
+                                enabled,
+                                egui::Button::new(glyph(kind)).min_size(Vec2::splat(36.)),
+                            )
+                            .accessible_name(label)
+                            .on_hover_text(label)
+                            .on_disabled_hover_text(label)
+                            .clicked()
+                        {
+                            history = Some(redo);
                         }
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        for (redo, label, enabled) in [
-                            (true, tr!("common.redo"), !self.redo.is_empty()),
-                            (false, tr!("common.undo"), !self.undo.is_empty()),
-                        ] {
-                            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                                history = Some(redo);
-                            }
-                        }
-                    });
+                    }
                 });
                 let draw = lib.set_view == SetView::Draw;
                 if draw {
                     self.draw_tools(ui, lib);
                 }
-                let reserve = if draw { 62. } else { 84. };
-                let size = vec2(center, (ui.available_height() - reserve).max(260.));
+                let reserve = if draw { 62. } else { 86. };
+                let size = vec2(center, (ui.available_height() - reserve).max(200.));
                 let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
                 ui.painter()
                     .rect_filled(rect, 10, Palette::for_ui(ui).canvas);
@@ -298,7 +323,16 @@ impl Sketch {
                 if draw {
                     ui.horizontal_wrapped(|ui| {
                         ui.control_checkbox(&mut lib.snap, tr!("app.snap_to_grid"));
-                        ui.text_weak(tr!("bits.handles"));
+                        ui.separator();
+                        symbol(ui, "profile_dot", art::RED);
+                        ui.label(tr!("bits.stick"));
+                        symbol(ui, "profile_square", art::RED);
+                        ui.label(tr!("router.groove"));
+                    });
+                    ui.text_weak(if lib.tool == 0 {
+                        tr!("bits.handles")
+                    } else {
+                        tr!("bits.insert_hint")
                     });
                 } else {
                     gap_controls(ui, lib, center);

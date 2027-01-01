@@ -78,6 +78,18 @@ pub(crate) fn tool(tool: Tool) -> Option<&'static str> {
 /// carries a meaning, such as a warning or an open sidebar.
 pub(crate) fn line(kind: &str) -> Option<&'static str> {
     Some(match kind {
+        "profile_move" => return tool(Tool::Move),
+        "profile_arc" => return tool(Tool::Arc),
+        "profile_panel" => "M4 3h16v18H4zM8 7h8v10H8z",
+        "profile_groove" => "M3 4h16v5h-8v6h8v5H3z",
+        "profile_tongue" => "M11 4h10v16H11v-5H3V9h8z",
+        "profile_close" => "M2 12h7m-3-3 3 3-3 3M22 12h-7l3-3m-3 3 3 3M12 4v16",
+        "profile_open" => "M9 12H2l3-3m-3 3 3 3M15 12h7l-3-3m3 3-3 3M12 4v16",
+        "profile_line" => "M3 18V6h17v12H3z",
+        "profile_shaker" => "M3 18V6h8l9 4v8H3z",
+        "profile_ogee" => "M3 18V5h7c0 8 10 1 10 10v3H3z",
+        "profile_dot" => "M6 12a6 6 0 1 0 12 0a6 6 0 1 0 -12 0",
+        "profile_square" => "M6 6h12v12H6z",
         "cnc_trim" => "M6 3v15h15M3 6h15v15",
         "cnc_minus" => "M5 12h14",
         "cnc_plus" => "M5 12h14M12 5v14",

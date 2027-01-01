@@ -1871,7 +1871,12 @@ impl BenchUpApp {
         if settings.bit.is_some() {
             library::pass(ui, &mut settings);
             ui.control_checkbox(&mut settings.reverse, tr!("router.reverse"));
-            if shaping && ui.button(tr!("bits.save")).clicked() {
+            if shaping
+                && ui.add_sized(
+                    [ui.available_width(), 32.],
+                    library::action("save", tr!("bits.save")),
+                ).clicked()
+            {
                 self.copy_cut_to_library(&settings);
             }
         } else if shaping
@@ -1958,14 +1963,17 @@ impl BenchUpApp {
                         .add_enabled_ui(can_duplicate, |ui| {
                             ui.add_sized(
                                 [width, 30.],
-                                egui::Button::new(tr!("context_menu.duplicate")),
+                                library::action("duplicate", tr!("context_menu.duplicate")),
                             )
                         })
                         .inner
                         .clicked();
                     let remove = ui
                         .add_enabled_ui(can_remove, |ui| {
-                            ui.add_sized([width, 30.], egui::Button::new(tr!("common.remove")))
+                            ui.add_sized(
+                                [width, 30.],
+                                library::action("cnc_minus", tr!("common.remove")),
+                            )
                         })
                         .inner
                         .clicked();
