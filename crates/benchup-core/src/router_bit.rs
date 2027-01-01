@@ -19,6 +19,12 @@ pub enum Pattern {
     Shaker,
     Ogee,
     Drawn(Vec<Node>),
+    /// User-defined decoration above a shared groove. The mating cutter is
+    /// derived, never stored as a second independently editable contour.
+    Matched {
+        joint: bool,
+        nodes: Vec<Node>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -59,6 +65,19 @@ impl Bit {
         !matches!(self.pattern, Pattern::Drawn(_))
     }
 
+    pub fn joint(&self) -> bool {
+        matches!(self.pattern, Pattern::Matched { joint: true, .. })
+    }
+
+    pub fn pass_label(&self, cope: bool) -> &'static str {
+        match (self.joint(), cope) {
+            (true, false) => tr!("router.groove"),
+            (true, true) => tr!("bits.tongue"),
+            (false, false) => tr!("bits.stick"),
+            (false, true) => tr!("bits.cope"),
+        }
+    }
+
     pub fn title(&self) -> &str {
         if !self.name.is_empty() {
             return &self.name;
@@ -67,6 +86,8 @@ impl Bit {
             Pattern::Shaker => tr!("bits.shaker"),
             Pattern::Ogee => tr!("bits.ogee"),
             Pattern::Drawn(_) => tr!("bits.custom"),
+            Pattern::Matched { joint: true, .. } => tr!("bits.joint_set"),
+            Pattern::Matched { .. } => tr!("bits.matched"),
         }
     }
 }
@@ -97,11 +118,7 @@ impl Settings {
             return self.profile.label().into();
         };
         if bit.paired() {
-            let pass = if bit.cope {
-                tr!("bits.cope")
-            } else {
-                tr!("bits.stick")
-            };
+            let pass = bit.pass_label(bit.cope);
             format!("{} · {pass}", bit.title())
         } else {
             bit.title().into()
@@ -149,7 +166,7 @@ impl Settings {
                 }
                 points.push(p(0., stock));
             }
-            Pattern::Shaker | Pattern::Ogee => {
+            Pattern::Shaker | Pattern::Ogee | Pattern::Matched { .. } => {
                 let (w, o, c) = (self.width, self.offset, bit.clearance);
                 if !Self::SIZE.contains(&d)
                     || !Self::SIZE.contains(&w)
@@ -162,7 +179,44 @@ impl Settings {
                 if c < 0. || w - c < 0.0001 {
                     return Err(tr!("bits.clearance_error"));
                 }
-                if bit.pattern == Pattern::Shaker {
+                if let Pattern::Matched { nodes, .. } = &bit.pattern {
+                    if !(2..=64).contains(&nodes.len())
+                        || nodes[0].height != 0.
+                        || nodes[0].bend != 0.
+                        || nodes.last().unwrap().depth != 0.
+                        || nodes.last().unwrap().height + 0.0001 > o
+                    {
+                        return Err(tr!("bits.fit"));
+                    }
+                    let within = |x: f64| (0. ..=d).contains(&x);
+                    if !within(nodes[0].depth) {
+                        return Err(tr!("bits.order"));
+                    }
+                    points.push(p(nodes[0].depth, 0.));
+                    for pair in nodes.windows(2) {
+                        let (a, b) = (pair[0], pair[1]);
+                        if !within(b.depth)
+                            || !b.height.is_finite()
+                            || b.height < a.height
+                            || !b.bend.is_finite()
+                            || (b.bend != 0. && b.height == a.height)
+                        {
+                            return Err(tr!("bits.order"));
+                        }
+                        // Check the actual extremum, even between tessellation samples.
+                        if b.bend != 0. {
+                            let t = 0.5 + (b.depth - a.depth) / (8. * b.bend);
+                            if (0. ..1.).contains(&t)
+                                && !within(
+                                    a.depth + t * (b.depth - a.depth) + 4. * t * (1. - t) * b.bend,
+                                )
+                            {
+                                return Err(tr!("bits.order"));
+                            }
+                        }
+                        points.extend(a.segment_to(b));
+                    }
+                } else if bit.pattern == Pattern::Shaker {
                     let bevel = d * 15_f64.to_radians().tan();
                     if bevel + 0.0001 > o {
                         return Err(tr!("bits.fit"));

@@ -955,7 +955,19 @@ pub(crate) const ALL_TOOLS: [Tool; 32] = [
     Tool::Clean,
 ];
 #[cfg(test)]
-pub(crate) const LINE_ICONS: [&str; 102] = [
+pub(crate) const LINE_ICONS: [&str; 114] = [
+    "profile_move",
+    "profile_arc",
+    "profile_panel",
+    "profile_groove",
+    "profile_tongue",
+    "profile_close",
+    "profile_open",
+    "profile_line",
+    "profile_shaker",
+    "profile_ogee",
+    "profile_dot",
+    "profile_square",
     "cut_list",
     "receipt",
     "plan_list",
