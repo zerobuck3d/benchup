@@ -47,7 +47,7 @@ impl BenchUpApp {
         self.joinery_dialog.matching = peers;
     }
 
-    fn joint_draft_dirty(&self) -> bool {
+    pub(in crate::app) fn joint_draft_dirty(&self) -> bool {
         if let Some(edit) = &self.joinery_dialog.saved_edit {
             return edit.members != edit.original.members
                 || !matches!(&edit.original.operation, ConnectionOperation::Joinery(s) if *s == edit.settings);
@@ -82,6 +82,10 @@ impl BenchUpApp {
     }
 
     pub(in crate::app) fn wood_joinery_panel(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
+        if self.joinery_edit_members().is_none() {
+            self.library_button(ui);
+            palette::group_separator(ui);
+        }
         if self.joinery_board_header(ui) {
             return;
         }
@@ -132,6 +136,7 @@ impl BenchUpApp {
             )
             .show(&mut scroll_ui, |ui| {
                 self.wood_joinery_contents(ui);
+                self.library_button(ui);
                 ui.add_space(6.);
             });
             ui.advance_cursor_after_rect(Rect::from_min_max(
@@ -141,6 +146,9 @@ impl BenchUpApp {
             sidebar::remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
         } else {
             self.wood_joinery_contents(ui);
+            if self.joinery_edit_members().is_some() {
+                self.library_button(ui);
+            }
         }
         let show_scope = self.joint_pair_ready(ui.ctx())
             && (self.joinery_dialog.saved_edit.is_some()

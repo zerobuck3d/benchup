@@ -23,10 +23,23 @@ fn spans(p: &Painter, path: &[Pos2], far: impl Fn(Pos2) -> Pos2, fill: Color32) 
 }
 
 pub(super) fn joint(ui: &egui::Ui, rect: Rect, s: &Settings, gap: f32, unit: Option<UnitSettings>) {
+    paint_section(ui, rect, s, gap, unit);
+}
+
+pub(super) struct EditMap {
+    pub origin: Pos2,
+    pub scale: Vec2,
+}
+
+pub(super) fn paint_section(
+    ui: &egui::Ui,
+    rect: Rect,
+    s: &Settings,
+    gap: f32,
+    unit: Option<UnitSettings>,
+) -> Option<EditMap> {
     let pair = paired(s);
-    let Ok(left) = contour(s, false) else {
-        return;
-    };
+    let left = contour(s, false).ok()?;
     let p = ui.painter_at(rect);
     let colors = Palette::for_ui(ui);
     let mini = unit.is_none();
@@ -67,10 +80,7 @@ pub(super) fn joint(ui: &egui::Ui, rect: Rect, s: &Settings, gap: f32, unit: Opt
             break;
         }
         let path = if right {
-            let Ok(path) = contour(s, true) else {
-                return;
-            };
-            path
+            contour(s, true).ok()?
         } else {
             left.clone()
         };
@@ -114,7 +124,13 @@ pub(super) fn joint(ui: &egui::Ui, rect: Rect, s: &Settings, gap: f32, unit: Opt
             p.circle_filled(start, 2.5, colors.muted);
             label(
                 end - vec2(0., 12.),
-                if right {
+                if super::joint(s) {
+                    if right {
+                        tr!("core.joinery.second_board")
+                    } else {
+                        tr!("core.joinery.first_board")
+                    }
+                } else if right {
                     tr!("bits.rail")
                 } else {
                     tr!("bits.stile")
@@ -200,6 +216,10 @@ pub(super) fn joint(ui: &egui::Ui, rect: Rect, s: &Settings, gap: f32, unit: Opt
             label(b + vec2(20., 16.), &thickness);
         }
     }
+    Some(EditMap {
+        origin: at(left_x, if s.reverse { h } else { 0. }),
+        scale: vec2(scale, if s.reverse { -scale } else { scale }),
+    })
 }
 
 pub(super) fn draw(

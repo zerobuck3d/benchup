@@ -134,7 +134,7 @@ impl SectionContents<JoinerySection> for BenchUpApp {
                             .all(|id| !self.doc.model.is_hidden(*id))
                 })
                 .count();
-            sidebar::SidebarList::new(section, total, |app: &mut Self| sidebar::ListSearch::new(
+            sidebar::SidebarList::new(section, total + self.shaping_lists.matched_count(), |app: &mut Self| sidebar::ListSearch::new(
                 "joinery_stage/search", tr!("joinery.find_joint"), &mut app.joinery.search,
             ))
         })
@@ -167,6 +167,12 @@ impl SectionContents<JoinerySection> for BenchUpApp {
 impl BenchUpApp {
     pub(super) fn joinery_stage_sidebars(&mut self, ui: &mut egui::Ui) {
         self.connection_sidebar_selection(ui.ctx());
+        let revision = self.document_revision(ui.ctx());
+        self.outliner_cache
+            .entities
+            .update_for_revision(&self.doc.model, revision);
+        self.shaping_lists
+            .update_routes(&self.doc.model, &self.outliner_cache.entities, revision);
         let mut layout = std::mem::take(&mut self.joinery_sidebar);
         let mut widths = [self.left_inspector_width, self.inspector_width];
         layout.show_stage_sidebars(ui, &mut widths, 300., self);

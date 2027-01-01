@@ -1077,9 +1077,11 @@ impl BenchUpApp {
     }
 
     pub(super) fn stage_joint_list(&mut self, ui: &mut egui::Ui) {
+        let query = self.joinery.search.trim().to_lowercase();
+        let has_sets = self.matched_route_list(ui, &query);
+        if self.main_section != MainSection::Joinery { return; }
         let locations = self.joint_locations(ui.ctx());
         let model = &self.doc.model;
-        let query = self.joinery.search.trim().to_lowercase();
         let mut groups = BTreeMap::<JointKind, Vec<_>>::new();
         for (&id, joint) in &model.connections {
             let ConnectionOperation::Joinery(settings) = &joint.operation else { continue; };
@@ -1092,6 +1094,7 @@ impl BenchUpApp {
             }
         }
         if groups.is_empty() {
+            if has_sets { return; }
             if !query.is_empty() {
                 ui.text_weak(tr!("outliner.no_matching_objects"));
             } else if !self.model_has_list_geometry() {

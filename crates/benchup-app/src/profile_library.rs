@@ -12,6 +12,9 @@ use std::sync::Arc;
 mod art;
 #[path = "profile_detail.rs"]
 mod detail;
+#[path = "profile_matched.rs"]
+mod matched;
+use matched::{SetShape, SetView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Choice {
@@ -24,7 +27,10 @@ enum Choice {
 #[serde(default)]
 pub(in crate::app) struct Library {
     pub(in crate::app) saved: Vec<Settings>,
-    sets: [Settings; 2],
+    sets: Vec<Settings>,
+    set_view: SetView,
+    new_joint: bool,
+    new_shape: SetShape,
     current: Choice,
     view: usize,
     gap: f32,
@@ -37,9 +43,13 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             saved: vec![],
-            sets: [
+            set_view: SetView::Draw,
+            new_joint: false,
+            new_shape: SetShape::Shaker,
+            sets: vec![
                 Settings::matched_bit(Pattern::Shaker),
                 Settings::matched_bit(Pattern::Ogee),
+                matched::new_joint(),
             ],
             current: Choice::Set(0),
             view: 0,
@@ -54,7 +64,11 @@ impl Default for Library {
 impl Library {
     pub(super) fn sanitize(&mut self) {
         self.saved.retain(|s| s.bit.is_some() && s.valid());
-        for (set, original) in self.sets.iter_mut().zip(Self::default().sets) {
+        // Append new factory sets without dropping the user's existing dimensions.
+        let defaults = Self::default().sets;
+        self.sets.truncate(defaults.len());
+        self.sets.extend_from_slice(&defaults[self.sets.len()..]);
+        for (set, original) in self.sets.iter_mut().zip(defaults) {
             if !set.valid()
                 || set.bit.as_ref().map(|b| &b.pattern) != original.bit.as_ref().map(|b| &b.pattern)
             {
@@ -62,7 +76,7 @@ impl Library {
             }
         }
         if !match self.current {
-            Choice::Set(i) => i < 2,
+            Choice::Set(i) => i < self.sets.len(),
             Choice::Personal(i) => i < self.saved.len(),
             Choice::Standard(p) => SHAPING_PROFILES.contains(&p),
         } {
@@ -123,6 +137,11 @@ struct Sketch {
     index: Option<usize>,
     point: usize,
     dragging: bool,
+    copy_of: Option<String>,
+    handle: Option<matched::Handle>,
+    undo: Vec<(Settings, usize)>,
+    redo: Vec<(Settings, usize)>,
+    confirm_discard: bool,
 }
 
 fn bit_mut(settings: &mut Settings) -> &mut Bit {
@@ -136,6 +155,18 @@ fn stock(settings: &Settings) -> f64 {
 fn paired(s: &Settings) -> bool {
     s.bit.as_ref().is_some_and(|b| b.paired())
 }
+fn joint(s: &Settings) -> bool {
+    s.bit.as_ref().is_some_and(|b| b.joint())
+}
+
+fn pair_label(s: &Settings) -> &'static str {
+    if joint(s) {
+        tr!("bits.joint_set")
+    } else {
+        tr!("bits.pair")
+    }
+}
+
 fn cope(s: &Settings) -> bool {
     s.bit.as_ref().is_some_and(|b| b.cope)
 }
@@ -204,13 +235,31 @@ impl Sketch {
                 cope: false,
             }));
         }
+        if paired(&draft) {
+            matched::make_editable(&mut draft);
+        }
         bit_mut(&mut draft).name = title.chars().take(55).collect();
+        Self::from_draft(
+            draft,
+            index,
+            source
+                .filter(|_| index.is_none())
+                .map(|s| name(s).to_owned()),
+        )
+    }
+
+    fn from_draft(draft: Settings, index: Option<usize>, copy_of: Option<String>) -> Self {
         Self {
             original: draft.clone(),
             draft,
             index,
             point: 1,
             dragging: false,
+            copy_of,
+            handle: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            confirm_discard: false,
         }
     }
 }
@@ -237,7 +286,13 @@ pub(super) fn pass(ui: &mut egui::Ui, s: &mut Settings) {
     if cope(s) != (side == 1) {
         bit_mut(s).cope = side == 1;
     }
-    ui.text_weak(if side == 0 {
+    ui.text_weak(if joint(s) {
+        if side == 0 {
+            tr!("bits.groove_hint")
+        } else {
+            tr!("bits.tongue_hint")
+        }
+    } else if side == 0 {
         tr!("bits.stick_hint")
     } else {
         tr!("bits.cope_hint")
@@ -255,19 +310,28 @@ fn field(ui: &mut egui::Ui, key: &str, label: &str, value: &mut f64, unit: UnitS
     });
 }
 
-fn dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings) {
+fn dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings, editable: bool) {
     ui.text_strong(tr!("bits.shared"));
-    field(ui, "stock", tr!("bits.stock"), &mut bit_mut(s).stock, unit);
-    field(ui, "width", tr!("bits.width"), &mut s.width, unit);
-    field(ui, "depth", tr!("bits.depth"), &mut s.depth, unit);
-    field(ui, "offset", tr!("bits.offset"), &mut s.offset, unit);
-    field(
-        ui,
-        "clearance",
-        tr!("bits.clearance"),
-        &mut bit_mut(s).clearance,
-        unit,
-    );
+    let depth = s.depth;
+    let bit = Arc::make_mut(s.bit.as_mut().expect("matched set"));
+    for (key, label, value) in [
+        ("stock", tr!("bits.stock"), &mut bit.stock),
+        ("width", tr!("bits.width"), &mut s.width),
+        ("depth", tr!("bits.depth"), &mut s.depth),
+        ("offset", tr!("bits.offset"), &mut s.offset),
+        ("clearance", tr!("bits.clearance"), &mut bit.clearance),
+    ] {
+        if editable {
+            field(ui, key, label, value, unit);
+        } else {
+            crate::inspector_table::inspector_field(ui, key, label, |ui| {
+                ui.label(length(*value, unit))
+            });
+        }
+    }
+    if s.depth != depth {
+        matched::rescale(s, depth);
+    }
 }
 
 fn length(value: f64, unit: UnitSettings) -> String {
@@ -347,23 +411,31 @@ fn preview(
         return;
     }
     if lib.view == 0 {
-        let response = ui.interact(rect, ui.scope_id().with("profile_orbit"), Sense::click_and_drag());
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with("profile_orbit"),
+            Sense::click_and_drag(),
+        );
         detail.show(ui, response, s, lib, speed);
     } else {
         art::joint(ui, rect, s, lib.gap, Some(unit));
     }
     if paired(s) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(tr!("bits.assembled")).clicked() {
-                lib.gap = 0.;
-            }
-            ui.spacing_mut().slider_width = (rect.width() - 205.).clamp(60., 180.);
-            ui.add(egui::Slider::new(&mut lib.gap, 0. ..=1.).show_value(false));
-            if ui.button(tr!("bits.exploded")).clicked() {
-                lib.gap = 1.;
-            }
-        });
+        gap_controls(ui, lib, rect.width());
     }
+}
+
+fn gap_controls(ui: &mut egui::Ui, lib: &mut Library, width: f32) {
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(tr!("bits.assembled")).clicked() {
+            lib.gap = 0.;
+        }
+        ui.spacing_mut().slider_width = (width - 205.).clamp(60., 180.);
+        ui.add(egui::Slider::new(&mut lib.gap, 0. ..=1.).show_value(false));
+        if ui.button(tr!("bits.exploded")).clicked() {
+            lib.gap = 1.;
+        }
+    });
 }
 
 pub(in crate::app) fn section(ui: &egui::Ui, rect: Rect, s: &Settings) {
@@ -526,7 +598,7 @@ impl Preferences {
         ui.colored_label(
             Palette::for_ui(ui).accent,
             if paired(s) {
-                tr!("bits.pair")
+                pair_label(s)
             } else {
                 tr!("router.profile")
             },
@@ -542,16 +614,7 @@ impl Preferences {
             lib.view = 1;
         }
         if paired(s) {
-            if matches!(lib.current, Choice::Set(_)) {
-                dimensions(ui, s, unit);
-            } else {
-                ui.label(format!(
-                    "{} × {} · {}",
-                    length(s.width, unit),
-                    length(s.depth, unit),
-                    length(s.offset, unit)
-                ));
-            }
+            dimensions(ui, s, unit, matches!(lib.current, Choice::Set(_)));
         } else if s.bit.is_none() {
             profile_dimensions(ui, unit, s, false);
         } else {
@@ -630,7 +693,7 @@ impl Preferences {
                         Choice::Set(i)
                     };
                     let subtitle = if paired(item) {
-                        tr!("bits.pair")
+                        pair_label(item)
                     } else {
                         tr!("bits.custom")
                     };
@@ -698,15 +761,26 @@ impl Preferences {
                 ui.text_weak(tr!("bits.empty"));
             }
         });
-        if ui
-            .add_sized(
-                [ui.available_width(), ACTION_HEIGHT],
-                point_button(tr!("bits.new"), true),
-            )
-            .clicked()
-        {
-            dialog.edit = Some(Sketch::new(None, None));
-        }
+        ui.horizontal(|ui| {
+            let labels = [tr!("bits.new"), tr!("bits.new_set")];
+            let widths = button_widths(ui, labels);
+            for (i, label) in labels.into_iter().enumerate() {
+                if ui
+                    .add_sized(
+                        [widths[i], ACTION_HEIGHT],
+                        point_button(label, true).truncate(),
+                    )
+                    .on_hover_text(label)
+                    .clicked()
+                {
+                    dialog.edit = Some(if i == 0 {
+                        Sketch::new(None, None)
+                    } else {
+                        Sketch::new_set(lib)
+                    });
+                }
+            }
+        });
         if let Some(key) = picked {
             lib.current = key;
             dialog.working = self.lookup(key);
@@ -727,7 +801,7 @@ impl BenchUpApp {
         self.profile_dialog.as_mut().unwrap().edit = Some(Sketch::new(Some(s), None));
     }
 
-    pub(super) fn library_button(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn library_button(&mut self, ui: &mut egui::Ui) {
         let icon = egui::Atom::paint(Vec2::splat(17.), |ui, a| {
             crate::stroke_icons::paint(
                 ui.painter(),
@@ -757,42 +831,82 @@ impl BenchUpApp {
         if let Some(mut sketch) = dialog.edit.take() {
             let mut cancel = false;
             let mut save = false;
-            let response = Modal::new("bit_sketch", 940.).show(ctx, |modal| {
-                modal.header(|ui| {
-                    ui.text_heading(if sketch.index.is_some() {
-                        tr!("bits.edit")
-                    } else {
-                        tr!("bits.new")
+            let pair = paired(&sketch.draft);
+            if sketch.confirm_discard {
+                let response = Modal::new("discard_set", 410.).show(ctx, |modal| {
+                    modal.header(|ui| {
+                        ui.text_heading(tr!("bits.save_changes"));
                     });
-                    ui.text_weak(if paired(&sketch.draft) {
-                        tr!("bits.pair")
-                    } else {
-                        tr!("bits.draw")
+                    modal.body(|ui| {
+                        ui.label(name_input(&sketch.draft));
+                    });
+                    modal.footer(|ui| {
+                        if ui.button(tr!("common.cancel")).clicked() {
+                            sketch.confirm_discard = false;
+                        }
+                        save = primary_button(ui, tr!("common.save"), sketch.can_save()).clicked();
+                        cancel = ui.button(tr!("projects.discard_changes")).clicked();
                     });
                 });
-                modal.body(|ui| {
-                    sketch.show(
-                        ui,
-                        &mut self.router.library,
-                        unit,
-                        &mut dialog.detail,
-                        speed,
-                    );
+                if response.should_close() {
+                    sketch.confirm_discard = false;
+                }
+            } else {
+                let response = Modal::new(
+                    if pair { "matched_sketch" } else { "bit_sketch" },
+                    if pair { 1100. } else { 940. },
+                )
+                .resizable(pair)
+                .show(ctx, |modal| {
+                    modal.header(|ui| {
+                        ui.text_heading(if pair {
+                            if sketch.index.is_some() {
+                                tr!("bits.edit_set")
+                            } else if sketch.copy_of.is_some() {
+                                tr!("bits.customize")
+                            } else {
+                                tr!("bits.new_set")
+                            }
+                        } else if sketch.index.is_some() {
+                            tr!("bits.edit")
+                        } else {
+                            tr!("bits.new")
+                        });
+                        if pair {
+                            if let Some(source) = &sketch.copy_of {
+                                ui.text_weak(tr!("bits.original", name = source));
+                            } else {
+                                ui.text_weak(tr!("bits.linked"));
+                            }
+                        } else {
+                            ui.text_weak(tr!("bits.draw"));
+                        }
+                    });
+                    modal.body_with_scroll(egui::ScrollArea::both().id_salt("sketch_body"), |ui| {
+                        sketch.show(
+                            ui,
+                            &mut self.router.library,
+                            unit,
+                            &mut dialog.detail,
+                            speed,
+                        );
+                    });
+                    modal.footer(|ui| {
+                        cancel = ui.button(tr!("common.cancel")).clicked();
+                        save = primary_button(ui, tr!("bits.save"), sketch.can_save()).clicked();
+                        if ui.button(tr!("bits.reset")).clicked() {
+                            sketch.remember((sketch.draft.clone(), sketch.point));
+                            sketch.draft = sketch.original.clone();
+                            sketch.point = 1;
+                        }
+                    });
                 });
-                modal.footer(|ui| {
-                    cancel = ui.button(tr!("common.cancel")).clicked();
-                    save = primary_button(
-                        ui,
-                        tr!("bits.save"),
-                        sketch.draft.valid() && !name_input(&sketch.draft).trim().is_empty(),
-                    )
-                    .clicked();
-                    if ui.button(tr!("bits.reset")).clicked() {
-                        sketch.draft = sketch.original.clone();
-                        sketch.point = 1;
-                    }
-                });
-            });
+                cancel |= response.should_close();
+                if cancel && pair && sketch.draft != sketch.original {
+                    sketch.confirm_discard = true;
+                    cancel = false;
+                }
+            }
             if save {
                 let bit = bit_mut(&mut sketch.draft);
                 bit.name = bit.name.trim().into();
@@ -800,7 +914,7 @@ impl BenchUpApp {
                 dialog.filter = 0;
                 dialog.working = sketch.draft.clone();
                 self.router.library.save(sketch.index, sketch.draft);
-            } else if !cancel && !response.should_close() {
+            } else if !cancel {
                 dialog.edit = Some(sketch);
             }
         } else if dialog.delete {
@@ -846,11 +960,25 @@ impl BenchUpApp {
                         );
                         modal.footer(|ui| {
                             close = ui.button(tr!("common.close")).clicked();
-                            select = primary_button(ui, tr!("tools.select"), valid).clicked();
+                            let from_joinery = self.main_section == MainSection::Joinery;
+                            let label = if from_joinery {
+                                tr!("bits.use_shaping")
+                            } else {
+                                tr!("tools.select")
+                            };
+                            let blocked = from_joinery && self.joint_draft_dirty();
+                            let use_button = primary_button(ui, label, valid && !blocked);
+                            select = use_button.clicked();
+                            if blocked {
+                                use_button.on_disabled_hover_text(tr!("bits.finish_joint"));
+                            }
                         });
                     });
             close |= response.should_close();
             if select {
+                if self.main_section == MainSection::Joinery {
+                    self.switch_main_section(MainSection::Shaping, ctx);
+                }
                 self.arm_shaping_settings(dialog.working.clone());
                 close = true;
             }
@@ -896,67 +1024,35 @@ impl Sketch {
         detail: &mut detail::Detail,
         speed: f64,
     ) {
+        if paired(&self.draft) {
+            self.show_set(ui, lib, unit, detail, speed);
+            return;
+        }
         let width = ui.available_width();
-        let pair = paired(&self.draft);
         ui.horizontal_top(|ui| {
             ui.set_max_height(462.);
             ui.vertical(|ui| {
                 ui.set_width((width - 300.).max(160.));
-                if pair {
-                    preview(ui, &self.draft, lib, unit, 332., detail, speed);
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        choose(
-                            ui,
-                            &mut lib.tool,
-                            &[tr!("tools.move"), tr!("tools.line"), tr!("tools.arc")],
-                        );
-                        ui.separator();
-                        let bit = bit_mut(&mut self.draft);
-                        if let Pattern::Drawn(nodes) = &mut bit.pattern {
-                            if ui
-                                .add_enabled(nodes.len() < 64, point_button(tr!("bits.add"), true))
-                                .clicked()
-                            {
-                                self.point = split_segment(nodes, self.point);
-                            }
-                            let interior = self.point > 0 && self.point + 1 < nodes.len();
-                            let remove = ui
-                                .add_enabled(interior, point_button(tr!("bits.remove"), false))
-                                .on_disabled_hover_text(tr!("bits.anchors"));
-                            let delete = interior
-                                && !ui.ctx().egui_wants_keyboard_input()
-                                && ui.input_mut(|i| {
-                                    i.consume_key(egui::Modifiers::NONE, Key::Delete)
-                                        || i.consume_key(egui::Modifiers::NONE, Key::Backspace)
-                                });
-                            if remove.clicked() || delete {
-                                nodes.remove(self.point);
-                                self.point -= 1;
-                                self.dragging = false;
-                            }
-                        }
-                    });
-                    let bit = bit_mut(&mut self.draft);
-                    if let Pattern::Drawn(nodes) = &mut bit.pattern {
-                        art::draw(
-                            ui,
-                            nodes,
-                            bit.stock,
-                            &mut self.point,
-                            &mut self.dragging,
-                            lib,
-                            unit,
-                        );
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(art::WOOD, "■");
-                        ui.label(tr!("bits.wood"));
-                        ui.colored_label(art::RED, "■");
-                        ui.label(tr!("bits.waste"));
-                        ui.control_checkbox(&mut lib.snap, tr!("app.snap_to_grid"));
-                    });
+                self.draw_tools(ui, lib);
+                let bit = bit_mut(&mut self.draft);
+                if let Pattern::Drawn(nodes) = &mut bit.pattern {
+                    art::draw(
+                        ui,
+                        nodes,
+                        bit.stock,
+                        &mut self.point,
+                        &mut self.dragging,
+                        lib,
+                        unit,
+                    );
                 }
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(art::WOOD, "■");
+                    ui.label(tr!("bits.wood"));
+                    ui.colored_label(art::RED, "■");
+                    ui.label(tr!("bits.waste"));
+                    ui.control_checkbox(&mut lib.snap, tr!("app.snap_to_grid"));
+                });
             });
             ui.separator();
             ui.vertical(|ui| {
@@ -968,14 +1064,10 @@ impl Sketch {
                         .desired_width(f32::INFINITY),
                 );
                 ui.separator();
-                if pair {
-                    dimensions(ui, &mut self.draft, unit);
-                } else {
-                    self.properties(ui, unit);
-                    if let Ok(path) = contour(&self.draft, false) {
-                        self.draft.depth = path.iter().map(|p| p.x).fold(0., f64::max);
-                        self.draft.width = stock(&self.draft);
-                    }
+                self.properties(ui, unit);
+                if let Ok(path) = contour(&self.draft, false) {
+                    self.draft.depth = path.iter().map(|p| p.x).fold(0., f64::max);
+                    self.draft.width = stock(&self.draft);
                 }
                 ui.control_checkbox(&mut self.draft.reverse, tr!("router.reverse"));
                 status(ui, &self.draft, unit);
@@ -983,9 +1075,50 @@ impl Sketch {
         });
     }
 
+    fn can_save(&self) -> bool {
+        self.draft.valid() && !name_input(&self.draft).trim().is_empty()
+    }
+
+    fn draw_tools(&mut self, ui: &mut egui::Ui, lib: &mut Library) {
+        ui.horizontal_wrapped(|ui| {
+            choose(
+                ui,
+                &mut lib.tool,
+                &[tr!("tools.move"), tr!("tools.line"), tr!("tools.arc")],
+            );
+            ui.separator();
+            let bit = bit_mut(&mut self.draft);
+            if let Pattern::Drawn(nodes) | Pattern::Matched { nodes, .. } = &mut bit.pattern {
+                if ui
+                    .add_enabled(nodes.len() < 64, point_button(tr!("bits.add"), true))
+                    .clicked()
+                {
+                    self.point = split_segment(nodes, self.point);
+                }
+                let interior = self.point > 0 && self.point + 1 < nodes.len();
+                let remove = ui
+                    .add_enabled(interior, point_button(tr!("bits.remove"), false))
+                    .on_disabled_hover_text(tr!("bits.anchors"));
+                let delete = interior
+                    && !ui.ctx().egui_wants_keyboard_input()
+                    && ui.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::NONE, Key::Delete)
+                            || i.consume_key(egui::Modifiers::NONE, Key::Backspace)
+                    });
+                if remove.clicked() || delete {
+                    nodes.remove(self.point);
+                    self.point -= 1;
+                    self.dragging = false;
+                }
+            }
+        });
+    }
+
     fn properties(&mut self, ui: &mut egui::Ui, unit: UnitSettings) {
+        let pair = paired(&self.draft);
+        let depth = self.draft.depth;
         let bit = bit_mut(&mut self.draft);
-        let Pattern::Drawn(nodes) = &mut bit.pattern else {
+        let (Pattern::Drawn(nodes) | Pattern::Matched { nodes, .. }) = &mut bit.pattern else {
             return;
         };
         let n = nodes.len();
@@ -1006,11 +1139,12 @@ impl Sketch {
                 self.point = (self.point + 1) % n;
             }
         });
+        let previous = nodes[self.point.saturating_sub(1)];
         let node = &mut nodes[self.point];
         ui.add_enabled_ui(self.point + 1 < n, |ui| {
             field(ui, "x", tr!("bits.cut"), &mut node.depth, unit);
         });
-        let movable = self.point > 0 && self.point + 1 < n;
+        let movable = self.point > 0 && (pair || self.point + 1 < n);
         ui.add_enabled_ui(movable, |ui| {
             field(ui, "y", tr!("bits.top"), &mut node.height, unit);
         });
@@ -1021,10 +1155,17 @@ impl Sketch {
                 node.bend = 0.;
             } else {
                 if node.bend == 0. {
-                    node.bend = 0.001;
+                    node.bend = if pair {
+                        matched::initial_bend(previous, *node, depth)
+                    } else {
+                        0.001
+                    };
                 }
                 field(ui, "bend", tr!("bits.bend"), &mut node.bend, unit);
             }
+        }
+        if pair {
+            return;
         }
         ui.separator();
         field(ui, "stock", tr!("bits.stock"), &mut bit.stock, unit);

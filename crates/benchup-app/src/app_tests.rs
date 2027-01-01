@@ -2463,6 +2463,53 @@ fn shaping_viewport_context_menu_only_offers_shaping_actions() {
 }
 
 #[test]
+fn shaping_library_creates_edits_and_arms_a_set_from_joinery() {
+    use benchup_core::router::{Pattern, Profile};
+    let mut h = Harness::new();
+    h.app.doc =
+        crate::project_files::decode(include_bytes!("../../../assets/start/side-table.bup"))
+            .unwrap();
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    let click = |h: &mut Harness, label: &str| {
+        for _ in 0..3 {
+            h.frame(vec![], egui::Modifiers::NONE);
+        }
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        h.click(text_position(&frame, label));
+    };
+    click(&mut h, tr!("bits.library"));
+    click(&mut h, tr!("bits.new_set"));
+    click(&mut h, tr!("bits.joint"));
+    click(&mut h, tr!("bits.add"));
+    click(&mut h, tr!("bits.save"));
+    let first = h.app.router.library.saved[0].clone();
+    let Pattern::Matched { joint, nodes } = &first.bit.as_ref().unwrap().pattern else {
+        panic!()
+    };
+    assert!(*joint);
+    assert_eq!(nodes.len(), 3);
+    click(&mut h, tr!("context_menu.duplicate"));
+    click(&mut h, tr!("bits.add"));
+    click(&mut h, tr!("bits.save"));
+    assert_eq!(h.app.router.library.saved[1], first);
+    assert_ne!(h.app.router.library.saved[0].bit, first.bit);
+    click(&mut h, tr!("bits.use_shaping"));
+    assert_eq!(h.app.main_section, MainSection::Shaping);
+    assert_eq!(h.app.shaping_brush_profile(), Some(Profile::Library));
+    assert_eq!(h.app.router.settings, h.app.router.library.saved[0]);
+    assert!(h.app.doc.model.routes.is_empty());
+    assert!(h.app.doc.history.is_empty());
+
+    // A real project cut appears in both stages, and opens the same inspector.
+    h.app.doc.model.routes.insert(549, first.clone());
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    click(&mut h, &first.title());
+    assert_eq!(h.app.main_section, MainSection::Shaping);
+    assert_eq!(h.app.doc.model.routes[&549], first);
+    assert!(h.app.doc.history.is_empty());
+}
+
+#[test]
 fn shaping_library_resizes_with_aligned_actions_and_selects_the_brush() {
     let mut h = Harness::new();
     h.app.main_section = MainSection::Shaping;
