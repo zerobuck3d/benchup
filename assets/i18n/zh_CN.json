@@ -329,7 +329,7 @@
   "bits.previous": "上一个点",
   "bits.next": "下一个点",
   "bits.add": "添加点",
-  "bits.anchors": "两个端点决定板材厚度。",
+  "bits.anchors": "轮廓至少需要两个点。",
   "bits.orbit": "拖动旋转 · 双击复位",
   "rel.coincident": "重合",
   "rel.parallel": "平行",

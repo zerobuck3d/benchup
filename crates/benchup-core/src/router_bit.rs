@@ -130,16 +130,15 @@ impl Settings {
                     || bit.cope
                     || nodes[0].height != 0.
                     || nodes[0].bend != 0.
-                    || nodes.last() != Some(&Node::new(0., bit.stock))
+                    || nodes.last().unwrap().height != bit.stock
                 {
                     return Err(invalid);
                 }
                 points.push(p(nodes[0].depth, 0.));
                 for (i, pair) in nodes.windows(2).enumerate() {
                     let [a, mut b] = [pair[0], pair[1]];
-                    // Only an uncut land can shorten on thinner stock. Keep
-                    // a sloped terminal cut at its drawn height on thicker stock.
-                    if i + 2 == nodes.len() && a.depth == 0. {
+                    // Only a straight, uncut land can follow the actual stock.
+                    if i + 2 == nodes.len() && a.depth == 0. && b.depth == 0. && b.bend == 0. {
                         b.height = stock;
                     }
                     if b.bend != 0. && b.height == a.height {
@@ -147,7 +146,11 @@ impl Settings {
                     }
                     points.extend(a.segment_to(b));
                 }
-                points.push(p(0., stock));
+                // A cut may end inside the bottom face. Return to the rim
+                // only if there is more stock below the drawn contour.
+                if points.last().unwrap().y < stock {
+                    points.extend([p(0., bit.stock), p(0., stock)]);
+                }
             }
             Pattern::Shaker | Pattern::Ogee => {
                 let (w, o, c) = (self.width, self.offset, bit.clearance);

@@ -329,7 +329,7 @@
   "bits.previous": "Previous point",
   "bits.next": "Next point",
   "bits.add": "Add point",
-  "bits.anchors": "The two endpoints define the stock thickness.",
+  "bits.anchors": "A profile needs at least two points.",
   "bits.orbit": "Drag to orbit · Double-click to reset",
   "rel.coincident": "Coincident",
   "rel.parallel": "Parallel",

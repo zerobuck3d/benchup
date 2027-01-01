@@ -329,7 +329,7 @@
   "bits.previous": "Ponto anterior",
   "bits.next": "Próximo ponto",
   "bits.add": "Adicionar ponto",
-  "bits.anchors": "As duas extremidades definem a espessura da peça.",
+  "bits.anchors": "Um perfil precisa de pelo menos dois pontos.",
   "bits.orbit": "Arraste para girar · Clique duas vezes para redefinir",
   "rel.coincident": "Coincidente",
   "rel.parallel": "Paralela",

@@ -1095,6 +1095,36 @@ fn drawn_bits_are_portable_and_keep_the_exact_curve_and_reference_face() {
 }
 
 #[test]
+fn drawn_bit_can_end_inside_the_bottom_face_without_a_return_segment() {
+    let mut s = Settings::matched_bit(Pattern::Drawn(vec![
+        Node::new(0., 0.),
+        Node::new(0., 0.02),
+        Node::new(0.005, 0.02),
+        Node::new(0.005, 0.04),
+    ]));
+    std::sync::Arc::make_mut(s.bit.as_mut().unwrap()).stock = 0.04;
+    assert!(s.valid());
+    let path = s.bit_contour(0.04).unwrap();
+    assert_eq!(path.len(), 4);
+    assert_eq!(path[3], DVec2::new(0.005, 0.04));
+    assert!(s.bit_contour(0.03).is_err());
+    let thicker = s.bit_contour(0.05).unwrap();
+    assert_eq!(&thicker[4..], &[DVec2::new(0., 0.04), DVec2::new(0., 0.05)]);
+
+    let (mut model, piece, [edge, _]) = board();
+    let volume = model.solid_volume(piece).unwrap();
+    for reverse in [false, true] {
+        s.reverse = reverse;
+        model.routes.insert(edge, s.clone());
+        let cut = model.evaluate_joinery();
+        assert!(cut.errors.is_empty(), "{:?}", cut.errors);
+        cut.model.validate().unwrap();
+        let removed = volume - cut.model.solid_volume(piece).unwrap();
+        assert!((removed - 0.3 * 0.02 * 0.005).abs() < 1e-10);
+    }
+}
+
+#[test]
 fn invalid_library_profiles_fail_without_changing_the_stock() {
     let (mut model, _, [edge, _]) = board();
     let before = model.clone();

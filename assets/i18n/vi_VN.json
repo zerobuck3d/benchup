@@ -329,7 +329,7 @@
   "bits.previous": "Điểm trước",
   "bits.next": "Điểm tiếp theo",
   "bits.add": "Thêm điểm",
-  "bits.anchors": "Hai điểm đầu và cuối xác định độ dày phôi.",
+  "bits.anchors": "Biên dạng cần ít nhất hai điểm.",
   "bits.orbit": "Kéo để xoay · Nhấp đúp để đặt lại",
   "rel.coincident": "Trùng nhau",
   "rel.parallel": "Song song",

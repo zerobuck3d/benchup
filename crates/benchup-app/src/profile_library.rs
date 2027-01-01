@@ -883,6 +883,23 @@ fn split_segment(nodes: &mut Vec<Node>, point: usize) -> usize {
     end
 }
 
+fn remove_point(nodes: &mut Vec<Node>, index: &mut usize) {
+    if nodes.len() <= 2 {
+        return;
+    }
+    let removed = nodes.remove(*index);
+    // Keep the endpoints on the stock faces. Only the first point loses
+    // its incoming arc when promoted; the last still owns its segment.
+    if *index == 0 {
+        nodes[0] = Node::new(nodes[0].depth, 0.);
+    } else {
+        *index -= 1;
+        if *index + 1 == nodes.len() {
+            nodes[*index].height = removed.height;
+        }
+    }
+}
+
 fn name_input(s: &Settings) -> &str {
     &s.bit.as_ref().unwrap().name
 }
@@ -920,19 +937,18 @@ impl Sketch {
                             {
                                 self.point = split_segment(nodes, self.point);
                             }
-                            let interior = self.point > 0 && self.point + 1 < nodes.len();
+                            let can_remove = nodes.len() > 2;
                             let remove = ui
-                                .add_enabled(interior, point_button(tr!("bits.remove"), false))
+                                .add_enabled(can_remove, point_button(tr!("bits.remove"), false))
                                 .on_disabled_hover_text(tr!("bits.anchors"));
-                            let delete = interior
+                            let delete = can_remove
                                 && !ui.ctx().egui_wants_keyboard_input()
                                 && ui.input_mut(|i| {
                                     i.consume_key(egui::Modifiers::NONE, Key::Delete)
                                         || i.consume_key(egui::Modifiers::NONE, Key::Backspace)
                                 });
                             if remove.clicked() || delete {
-                                nodes.remove(self.point);
-                                self.point -= 1;
+                                remove_point(nodes, &mut self.point);
                                 self.dragging = false;
                             }
                         }
@@ -1007,14 +1023,12 @@ impl Sketch {
             }
         });
         let node = &mut nodes[self.point];
-        ui.add_enabled_ui(self.point + 1 < n, |ui| {
-            field(ui, "x", tr!("bits.cut"), &mut node.depth, unit);
-        });
+        field(ui, "x", tr!("bits.cut"), &mut node.depth, unit);
         let movable = self.point > 0 && self.point + 1 < n;
         ui.add_enabled_ui(movable, |ui| {
             field(ui, "y", tr!("bits.top"), &mut node.height, unit);
         });
-        if movable {
+        if self.point > 0 {
             let mut arc = usize::from(node.bend != 0.);
             choose(ui, &mut arc, &[tr!("tools.line"), tr!("tools.arc")]);
             if arc == 0 {
@@ -1099,6 +1113,82 @@ mod tests {
         assert_eq!(split_segment(nodes, last), last);
         assert_eq!(nodes[last + 1], anchor);
         assert!(s.valid());
+    }
+
+    #[test]
+    fn shaping_remove_bottom_point_keeps_the_cut_after_reopening() {
+        let mut sketch = Sketch::new(None, None);
+        let h = stock(&sketch.draft);
+        let d = 0.0047625;
+        let mut nodes = vec![
+            Node::new(0., 0.),
+            Node::new(d, h / 3.),
+            Node::new(0., h / 3.),
+            Node::new(0., 2. * h / 3.),
+            Node::new(d, 2. * h / 3.),
+            Node::new(d, h),
+            Node::new(0., h),
+        ];
+        let expected = nodes[..6].to_vec();
+        sketch.point = 6;
+        remove_point(&mut nodes, &mut sketch.point);
+        assert_eq!(sketch.point, 5);
+        bit_mut(&mut sketch.draft).pattern = Pattern::Drawn(nodes);
+        assert!(sketch.draft.valid());
+        let mut library = Library::default();
+        library.save(None, sketch.draft);
+        let mut restored: Library =
+            serde_json::from_str(&serde_json::to_string(&library).unwrap()).unwrap();
+        restored.sanitize();
+        let reopened = Sketch::new(Some(&restored.saved[0]), Some(0));
+        assert_eq!(
+            reopened.draft.bit.as_ref().unwrap().pattern,
+            Pattern::Drawn(expected)
+        );
+        let path = contour(&reopened.draft, false).unwrap();
+        assert_eq!(path.len(), 6);
+        assert_eq!(path.last(), Some(&DVec2::new(d, h)));
+    }
+
+    #[test]
+    fn shaping_remove_point_keeps_surviving_arcs_and_at_least_two_points() {
+        let start = Node::new(0.008, 0.);
+        let a = Node {
+            bend: 0.001,
+            ..Node::new(0.004, 0.005)
+        };
+        let b = Node {
+            bend: -0.001,
+            ..Node::new(0.003, 0.01)
+        };
+        let end = Node::new(0., 0.01905);
+        let mut nodes = vec![start, a, b, end];
+        let mut index = 0;
+        remove_point(&mut nodes, &mut index);
+        assert_eq!(index, 0);
+        assert_eq!(nodes, [Node::new(a.depth, 0.), b, end]);
+        index = 2;
+        remove_point(&mut nodes, &mut index);
+        assert_eq!(index, 1);
+        assert_eq!(
+            nodes,
+            [
+                Node::new(a.depth, 0.),
+                Node {
+                    height: end.height,
+                    ..b
+                }
+            ]
+        );
+        let minimum = nodes.clone();
+        remove_point(&mut nodes, &mut index);
+        assert_eq!(nodes, minimum);
+        assert!(Settings::matched_bit(Pattern::Drawn(nodes)).valid());
+
+        let mut nodes = vec![start, a, b, end];
+        remove_point(&mut nodes, &mut index);
+        assert_eq!(index, 0);
+        assert_eq!(nodes, [start, b, end]);
     }
 
     #[test]
