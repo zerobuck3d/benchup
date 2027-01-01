@@ -31,6 +31,7 @@
   "kit.mine": "I miei componenti",
   "kit.built": "Inclusi in BenchUp",
   "kit.project": "In questo progetto",
+  "kit.move_opening": "Punta a un vano libero per adattare il componente. Esc per annullare.",
   "kit.place": "Trascina nella vista o fai clic e posiziona. Punta a un vano per adattare le dimensioni.",
   "kit.save": "Salva come componente parametrico",
   "kit.edit": "Modifica modello condiviso",

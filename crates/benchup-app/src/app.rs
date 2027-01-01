@@ -418,6 +418,7 @@ struct Gesture {
 }
 
 struct Modeling {
+    component_move: Option<component_library::ComponentMove>,
     base: Model,
     entities: BTreeSet<u64>,
     face: Option<u64>,
@@ -2464,6 +2465,7 @@ impl BenchUpApp {
         }
         let rotation = (self.tool == Tool::Rotate).then(|| self.rotation_at(anchor, ray));
         self.modeling = Some(Modeling {
+            component_move: self.begin_component_move(),
             base: self.doc.model.clone(),
             entities: self.selected.clone(),
             face: face_id,
@@ -2681,6 +2683,13 @@ impl BenchUpApp {
                 .filter(|_| self.tool == Tool::Scale)
                 .and_then(|edit| edit.scale_grip.and_then(|grip| grip.constraint))
         });
+        if let Some(edit) = self.modeling.as_mut().filter(|e| e.component_move.is_some()) {
+            edit.pointer = pos;
+            let ray = self.doc.camera.ray(dv(pos - self.viewport.min), dv(self.viewport.size()));
+            if edit.preview_opening(ray, constraint.is_some() || !self.length_input.trim().is_empty()) {
+                return;
+            }
+        }
         if self.tool == Tool::Scale {
             let input = scale_tool::Input::capture(self, pos, constraint);
             if let Some(edit) = self.modeling.as_mut() {
@@ -3063,6 +3072,9 @@ impl BenchUpApp {
             self.update_modeling(pos);
         }
         if self.tool == Tool::Rotate && self.choose_rotation_reference(ctx) {
+            return;
+        }
+        if self.commit_component_move(ctx) {
             return;
         }
         let Some(edit) = self.modeling.as_ref() else {
@@ -5021,7 +5033,10 @@ impl BenchUpApp {
                 (false, true) => tr!("app.orbiting_release_shift_to_pan"),
                 (false, false) => tr!("app.orbiting_hold_shift_to_pan"),
             }
-        } else if let Some(msg) = self.kits.placement.as_ref().and_then(|p| p.error) {
+        } else if let Some(msg) = self.modeling.as_ref()
+            .filter(|e| e.component_move.as_ref().is_some_and(|m| m.active()))
+            .and_then(|e| e.error)
+            .or_else(|| self.kits.placement.as_ref().and_then(|p| p.error)) {
             msg
         } else if self.paste_preview.is_some() {
             if self.tool == Tool::Move {
@@ -8875,17 +8890,27 @@ impl BenchUpApp {
             }
             self.add_route_selection(&mut mesh, camera, model, model_colors.accent, model_colors.green);
             self.add_drawing_preview(&mut mesh, camera, ui);
-            if let Some(preview) = &self.paste_preview {
-                if let Some(placement) = &self.kits.placement {
-                    for target in &placement.targets {
-                        let corners = target.opening.corners();
-                        let active = placement.target == Some(target.opening);
-                        let color = if active && placement.error.is_none() { model_colors.green } else { model_colors.accent };
-                        for j in 0..4 {
-                            mesh.world_line(camera, corners[j], corners[(j + 1) % 4], if active { 3. } else { 1.5 }, color);
-                        }
+            let openings = self.kits.placement.as_ref().map(|p| (&p.targets, p.target, p.error))
+                .or_else(|| {
+                    let edit = self.modeling.as_ref()?;
+                    let moving = edit.component_move.as_ref()?;
+                    Some((&moving.targets, moving.target, edit.error))
+                });
+            if let Some((targets, current, error)) = openings {
+                for target in targets {
+                    let corners = target.opening.corners();
+                    let active = current == Some(target.opening);
+                    let color = match (active, error) {
+                        (true, None) => model_colors.green,
+                        (true, Some(_)) => ui.visuals().error_fg_color,
+                        _ => model_colors.accent,
+                    };
+                    for j in 0..4 {
+                        mesh.world_line(camera, corners[j], corners[(j + 1) % 4], if active { 3. } else { 1.5 }, color);
                     }
                 }
+            }
+            if let Some(preview) = &self.paste_preview {
                 self.paste_face_cache.update(&preview.clipboard.model);
                 let offset = preview.point - preview.clipboard.anchor;
                 for face in preview

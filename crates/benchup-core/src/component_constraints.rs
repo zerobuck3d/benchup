@@ -465,6 +465,41 @@ mod tests {
     }
 
     #[test]
+    fn component_move_keeps_reveal_variables_and_rejects_conflicting_widths() {
+        let cabinet = Part::new(Kind::Cabinet);
+        let m = cabinet.build(Default::default()).unwrap();
+        let host = *m.root_entities().first().unwrap();
+        let bays = cabinet.openings(Default::default());
+        let drawer = Part::new(Kind::Drawer).fitted(bays[1]);
+        let (mut m, id) = m
+            .insert_fitted(host, &drawer.build(bays[1].frame).unwrap())
+            .unwrap();
+        let reveal = Parameter::Reveal { row: 1, side: 1 };
+        m.define_length(None, "Reveal", 0.005).unwrap();
+        m.set_component_dimension(edge(&m, id, reveal), 0.005, Some("Reveal".into()), true)
+            .unwrap();
+        let (mut m, _) = m.move_fitted(id, host, bays[0], false).unwrap();
+        let (mut copied, other) = m.move_fitted(id, host, bays[1], true).unwrap();
+        copied
+            .define_length(Some("Reveal"), "Reveal", 0.008)
+            .unwrap();
+        for item in [id, other] {
+            assert_eq!(copied.part(item).unwrap().front(1).unwrap().gaps, [8.; 3]);
+        }
+        let width = bays[0].width / 1000.;
+        m.define_length(None, "Span", width).unwrap();
+        m.set_component_dimension(
+            edge(&m, id, Parameter::Width),
+            width,
+            Some("Span".into()),
+            false,
+        )
+        .unwrap();
+        assert!(m.move_fitted(id, host, bays[1], false).is_err());
+        assert_eq!(m.occupant(bays[0]), Some(id));
+    }
+
+    #[test]
     fn fitted_mate_follows_moves_and_rebuilds_until_unlinked() {
         let cabinet = Part::new(Kind::Cabinet);
         let m = cabinet.build(Default::default()).unwrap();

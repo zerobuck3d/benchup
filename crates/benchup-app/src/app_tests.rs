@@ -14491,6 +14491,60 @@ fn cnc_view_orbits_without_editing_the_document_or_design_camera() {
 }
 
 #[test]
+fn component_move_previews_cancels_copies_and_undoes_in_the_viewport() {
+    use benchup_core::component_recipes::{Kind, Part};
+    let mut h = Harness::new();
+    h.ctx.set_os(egui::os::OperatingSystem::Windows);
+    let cabinet = Part::new(Kind::Cabinet);
+    h.app.start_library_placement(&h.ctx, cabinet.clone().into(), false);
+    h.click(h.at(DVec3::ZERO));
+    let host = h.app.selected_part_id().unwrap();
+    let bays = cabinet.openings(h.app.doc.model.objects[&host].transform.unwrap());
+    let center = |i: usize| (bays[i].corners()[0] + bays[i].corners()[2]) * 0.5;
+    let from = h.at(center(1));
+    let to = h.at(center(0));
+    h.app.start_library_placement(&h.ctx, Part::new(Kind::Drawer).into(), false);
+    h.click(from);
+    let id = h.app.doc.model.occupant(bays[1]).unwrap();
+    let before = h.app.doc.model.clone();
+    let begin = |h: &mut Harness| {
+        h.app.selected = [id].into();
+        h.key(Key::M);
+        h.click(from);
+        h.frame_events(vec![egui::Event::PointerMoved(to)]);
+        let preview = h.app.modeling.as_ref().unwrap().preview.as_ref().unwrap();
+        assert_eq!(preview.occupant(bays[0]), Some(id));
+        assert_eq!(preview.occupant(bays[1]), None);
+        assert_eq!(h.app.doc.model, before);
+    };
+    begin(&mut h);
+    h.key(Key::Escape);
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.model, before);
+    begin(&mut h);
+    h.click(to);
+    assert_eq!(h.app.doc.model.occupant(bays[0]), Some(id));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+    begin(&mut h);
+    h.frame(vec![], egui::Modifiers::CTRL);
+    h.frame_events(vec![]);
+    h.click(to);
+    let copy = h.app.doc.model.occupant(bays[0]).unwrap();
+    assert_ne!(copy, id);
+    assert_eq!(h.app.doc.model.occupant(bays[1]), Some(id));
+    assert_eq!(h.app.selected_part_id(), Some(copy));
+    let both = h.app.doc.model.clone();
+    h.click(to);
+    h.click(from);
+    assert_eq!(h.app.doc.model, both);
+    assert_eq!(h.app.modeling.as_ref().unwrap().error, Some(tr!("kit.occupied")));
+    h.key(Key::Escape);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
 fn component_library_drag_fits_cabinet_and_rejects_an_occupied_opening() {
     use benchup_core::component_recipes::{Kind, Part};
     let mut h = Harness::new();

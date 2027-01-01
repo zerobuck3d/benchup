@@ -31,6 +31,7 @@
   "kit.mine": "我的组件",
   "kit.built": "BenchUp 内置",
   "kit.project": "本项目",
+  "kit.move_opening": "指向空的柜体开口以调整组件尺寸。按 Esc 取消。",
   "kit.place": "拖到视图中或单击后放置。指向柜体开口可自动调整尺寸。",
   "kit.save": "另存为参数化组件",
   "kit.edit": "编辑共享模型",

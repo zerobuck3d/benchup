@@ -31,6 +31,7 @@
   "kit.mine": "Mes composants",
   "kit.built": "Inclus dans BenchUp",
   "kit.project": "Dans ce projet",
+  "kit.move_opening": "Visez une ouverture libre pour ajuster le composant. Échap pour annuler.",
   "kit.place": "Glissez dans la vue ou cliquez puis placez. Visez une ouverture du caisson pour ajuster la taille.",
   "kit.save": "Enregistrer comme composant paramétrique",
   "kit.edit": "Modifier le modèle partagé",

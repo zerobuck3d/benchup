@@ -31,6 +31,7 @@
   "kit.mine": "My components",
   "kit.built": "Included with BenchUp",
   "kit.project": "In this project",
+  "kit.move_opening": "Point at a free opening to fit the component. Esc to cancel.",
   "kit.place": "Drag into the view or click, then place. Point at a cabinet opening to fit.",
   "kit.save": "Save as parametric component",
   "kit.edit": "Edit shared model",

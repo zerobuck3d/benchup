@@ -682,6 +682,66 @@ impl Model {
         Ok((next, id))
     }
 
+    pub fn fitted_host(&self, id: u64) -> Option<u64> {
+        let host = self.relations.get(&id)?.reference;
+        (self.part(id)?.fit_by_relation && self.fitted_to(id, host)).then_some(host)
+    }
+
+    /// Refit from the original snapshot. Never translate the rigid assembly or
+    /// remove a user-defined mate to make room for the new one.
+    pub fn move_fitted(
+        &self,
+        id: u64,
+        host: u64,
+        bay: Opening,
+        copy: bool,
+    ) -> Result<(Model, u64)> {
+        let source = self.part(id).ok_or(tr!("kit.invalid"))?;
+        let cabinet = self.objects.get(&host).ok_or(tr!("kit.invalid"))?;
+        let openings = match self.part(host) {
+            Some(p) => p.openings(cabinet.transform.unwrap_or_default()),
+            None => self.panel_openings(host),
+        };
+        if source.kind == Kind::Cabinet
+            || source.kind.hardware()
+            || !openings.contains(&bay)
+            || self.is_locked(host)
+            || self.is_hidden(host)
+            || self.parent(host).is_some()
+            || self.parent(id).is_some()
+            || self.selection_protected(&[id].into())
+        {
+            return Err(tr!("kit.protected"));
+        }
+        if self.occupant(bay).is_some() {
+            return Err(tr!("kit.occupied"));
+        }
+        if !copy && self.relations.contains_key(&id) && self.fitted_host(id).is_none() {
+            return Err(tr!("pv.conflict"));
+        }
+        let mut fitted = source.fitted(bay);
+        if fitted.depth > bay.depth {
+            return Err(tr!("kit.invalid"));
+        }
+        fitted.fit_by_relation = true;
+        let mut next = self.clone();
+        let moved = if copy {
+            let clip = self.copy_entities(&[id].into());
+            *next
+                .paste_entities(&clip, DVec3::ZERO)
+                .first()
+                .ok_or(tr!("kit.invalid"))?
+        } else {
+            id
+        };
+        next.replace_part(moved, &fitted, bay.frame)?;
+        let rule = next.capture_relation(moved, host, crate::RelationKind::Rigid, [None; 2])?;
+        next.relations.insert(moved, rule);
+        next.resolve_relations(self)?;
+        next.validate()?;
+        Ok((next, moved))
+    }
+
     fn fitted_to(&self, id: u64, host: u64) -> bool {
         self.relations.get(&id).is_some_and(|r| {
             r.kind == crate::RelationKind::Rigid
@@ -1078,6 +1138,62 @@ mod tests {
         clip.validate().unwrap();
         *model.paste_entities(&clip, DVec3::ZERO).first().unwrap()
     }
+    #[test]
+    fn component_move_refits_without_moving_the_host() {
+        let mut scene = Model::default();
+        let cabinet = Part::new(Kind::Cabinet);
+        let host = add(&mut scene, &cabinet, Default::default());
+        let bays = cabinet.openings(Default::default());
+        let mut drawer = Part::new(Kind::Drawer).fitted(bays[0]);
+        drawer.knob = true;
+        let (scene, id) = scene
+            .insert_fitted(host, &drawer.build(bays[0].frame).unwrap())
+            .unwrap();
+        let (moved, same) = scene.move_fitted(id, host, bays[1], false).unwrap();
+        assert_eq!(same, id);
+        assert_eq!(moved.occupant(bays[0]), None);
+        assert_eq!(moved.occupant(bays[1]), Some(id));
+        assert_eq!(moved.part(id).unwrap().width, bays[1].width);
+        assert_eq!(moved.objects[&host], scene.objects[&host]);
+        assert_eq!(moved.fitted_host(id), Some(host));
+        let (copied, other) = moved.move_fitted(id, host, bays[0], true).unwrap();
+        assert_ne!(id, other);
+        assert!(copied.part(other).unwrap().knob);
+        assert_eq!(copied.occupant(bays[0]), Some(other));
+        assert_eq!(copied.occupant(bays[1]), Some(id));
+        assert_eq!(copied.fitted_host(other), Some(host));
+        assert!(copied.move_fitted(id, host, bays[0], false).is_err());
+    }
+
+    #[test]
+    fn component_move_transfers_rigid_attachment_to_rotated_cabinet() {
+        let mut m = Model::default();
+        let cabinet = Part::new(Kind::Cabinet);
+        let old = add(&mut m, &cabinet, Default::default());
+        let frame = InstanceTransform {
+            basis: DMat3::from_rotation_z(0.6),
+            translation: DVec3::X * 4.,
+            ..Default::default()
+        };
+        let new = add(&mut m, &cabinet, frame);
+        let from = cabinet.openings(Default::default())[0];
+        let to = cabinet.openings(frame)[2];
+        let shelf = Part::new(Kind::Shelf)
+            .fitted(from)
+            .build(from.frame)
+            .unwrap();
+        let (m, id) = m.insert_fitted(old, &shelf).unwrap();
+        let (mut next, _) = m.move_fitted(id, new, to, false).unwrap();
+        assert_eq!(next.fitted_host(id), Some(new));
+        next.move_selection(&[old].into(), DVec3::Y).unwrap();
+        assert_eq!(next.occupant(to), Some(id));
+        next.move_selection(&[new].into(), DVec3::Z).unwrap();
+        assert_eq!(
+            next.occupant(cabinet.openings(frame.translated(DVec3::Z))[2]),
+            Some(id)
+        );
+    }
+
     #[test]
     fn catalog_builds_real_closed_boards() {
         for k in [

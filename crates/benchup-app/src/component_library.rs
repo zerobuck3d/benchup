@@ -69,7 +69,183 @@ impl Library {
     }
 }
 
+fn placement_targets(scene: &Model, part: &Part, conventional: Option<u64>) -> Vec<Target> {
+    let mut targets = Vec::new();
+    // Ray targets are assembled once, not by walking scene geometry on every move.
+    for (&id, object) in &scene.objects {
+        let Some(p) = object.parametric.as_ref() else {
+            continue;
+        };
+        if scene.is_hidden(id) || scene.is_locked(id) || scene.parent(id).is_some() {
+            continue;
+        }
+        let frame = object.transform.unwrap_or_default();
+        if part.kind.hardware() && p.kind.front() {
+            targets.push(Target {
+                host: id,
+                opening: Opening {
+                    frame,
+                    width: p.width,
+                    height: p.height,
+                    depth: p.depth,
+                },
+                replace: Some(id),
+            });
+        } else if !part.kind.hardware() && part.kind != Kind::Cabinet {
+            for opening in p.openings(frame) {
+                targets.push(Target {
+                    host: id,
+                    opening,
+                    replace: scene.occupant(opening),
+                });
+            }
+        }
+    }
+    if !part.kind.hardware()
+        && part.kind != Kind::Cabinet
+        && let Some(id) = conventional
+    {
+        for opening in scene.panel_openings(id) {
+            targets.push(Target {
+                host: id,
+                opening,
+                replace: scene.occupant(opening),
+            });
+        }
+    }
+    targets
+}
+
+fn nearest_target(targets: &[Target], ray: benchup_core::Ray) -> Option<&Target> {
+    targets
+        .iter()
+        .filter_map(|t| Some((t, t.opening.hit(ray)?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(t, _)| t)
+}
+
+pub(super) struct ComponentMove {
+    source: u64,
+    attached: bool,
+    pub targets: Vec<Target>,
+    pub target: Option<Opening>,
+    copy: bool,
+    result: Option<u64>,
+}
+
+impl ComponentMove {
+    pub fn active(&self) -> bool {
+        self.attached || self.target.is_some()
+    }
+}
+
+impl Modeling {
+    // Keep an attached insert stationary between openings. Falling through to
+    // ordinary Move here would translate the whole rigid assembly.
+    pub(super) fn preview_opening(&mut self, ray: benchup_core::Ray, free: bool) -> bool {
+        let Some(moving) = &mut self.component_move else {
+            return false;
+        };
+        let nearest = (!free)
+            .then(|| nearest_target(&moving.targets, ray))
+            .flatten();
+        let target = nearest.map(|t| t.opening);
+        if moving.target == target
+            && moving.copy == self.copy
+            && (self.preview.is_some() || self.error.is_some())
+        {
+            return moving.active();
+        }
+        if target.is_none() && !moving.active() {
+            return false;
+        }
+        moving.target = target;
+        moving.copy = self.copy;
+        moving.result = None;
+        self.preview = None;
+        self.preview_delta = None;
+        self.error = None;
+        self.snap = None;
+        self.guides.clear();
+        self.value = 0.;
+        self.direction = DVec3::ZERO;
+        let Some(t) = nearest else {
+            if moving.attached {
+                self.error = Some(tr!("kit.move_opening"));
+            }
+            return moving.attached;
+        };
+        let origin = self.base.objects[&moving.source]
+            .transform
+            .unwrap_or_default()
+            .translation;
+        self.direction = t.opening.frame.translation - origin;
+        self.value = self.direction.length();
+        if t.replace == Some(moving.source) && !self.copy {
+            self.error = Some(tr!("kit.move_opening"));
+        } else {
+            match self
+                .base
+                .move_fitted(moving.source, t.host, t.opening, self.copy)
+            {
+                Ok((model, id)) => {
+                    moving.result = Some(id);
+                    self.preview = Some(model);
+                }
+                Err(msg) => self.error = Some(msg),
+            }
+        }
+        true
+    }
+}
+
 impl BenchUpApp {
+    pub(super) fn begin_component_move(&self) -> Option<ComponentMove> {
+        let scene = &self.doc.model;
+        if self.tool != Tool::Move
+            || self.main_section != MainSection::Design
+            || scene.edit_context.is_some()
+        {
+            return None;
+        }
+        let source = self.selected_part_id()?;
+        let part = scene.part(source)?;
+        if part.kind == Kind::Cabinet || part.kind.hardware() {
+            return None;
+        }
+        let host = scene.fitted_host(source);
+        let targets = placement_targets(scene, part, host);
+        (host.is_some() || !targets.is_empty()).then_some(ComponentMove {
+            source,
+            attached: host.is_some(),
+            targets,
+            target: None,
+            copy: false,
+            result: None,
+        })
+    }
+
+    pub(super) fn commit_component_move(&mut self, ctx: &egui::Context) -> bool {
+        let Some(edit) = &mut self.modeling else {
+            return false;
+        };
+        let Some(moving) = edit.component_move.as_ref().filter(|m| m.active()) else {
+            return false;
+        };
+        if let (Some(id), Some(after)) = (moving.result, edit.preview.take()) {
+            let label = if edit.copy {
+                tr!("app.move_copy")
+            } else {
+                Tool::Move.label()
+            };
+            self.length_input.clear();
+            self.commit_kit(ctx, after, label, id);
+        } else if let Some(msg) = edit.error {
+            self.say(ctx, msg);
+        }
+        true
+    }
+
     // Component placement uses Move. Ordinary clipboard paste uses Select.
     pub(super) fn placing_component(&self) -> bool {
         self.tool == Tool::Move && self.paste_preview.is_some()
@@ -101,50 +277,7 @@ impl BenchUpApp {
         self.close_constraint_sheet();
         self.kits.live = None;
         self.kits.editor = None;
-        let mut targets = Vec::new();
-        let scene = &self.doc.model;
-        // Ray targets are assembled once, not by walking scene geometry on every move.
-        for (&id, object) in &scene.objects {
-            let Some(p) = object.parametric.as_ref() else {
-                continue;
-            };
-            if scene.is_hidden(id) || scene.is_locked(id) || scene.parent(id).is_some() {
-                continue;
-            }
-            let frame = object.transform.unwrap_or_default();
-            if part.kind.hardware() && p.kind.front() {
-                targets.push(Target {
-                    host: id,
-                    opening: Opening {
-                        frame,
-                        width: p.width,
-                        height: p.height,
-                        depth: p.depth,
-                    },
-                    replace: Some(id),
-                });
-            } else if !part.kind.hardware() && part.kind != Kind::Cabinet {
-                for opening in p.openings(frame) {
-                    targets.push(Target {
-                        host: id,
-                        opening,
-                        replace: scene.occupant(opening),
-                    });
-                }
-            }
-        }
-        if !part.kind.hardware()
-            && part.kind != Kind::Cabinet
-            && let Some(id) = self.selected_part_id()
-        {
-            for opening in scene.panel_openings(id) {
-                targets.push(Target {
-                    host: id,
-                    opening,
-                    replace: scene.occupant(opening),
-                });
-            }
-        }
+        let targets = placement_targets(&self.doc.model, &part, self.selected_part_id());
         self.kits.dragging = drag;
         self.kits.placement = Some(Placement {
             part,
@@ -177,12 +310,7 @@ impl BenchUpApp {
             .doc
             .camera
             .ray(dv(pos - self.viewport.min), dv(self.viewport.size()));
-        let nearest = placement
-            .targets
-            .iter()
-            .filter_map(|t| Some((t, t.opening.hit(ray)?)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(t, _)| t);
+        let nearest = nearest_target(&placement.targets, ray);
         let target = nearest.map(|t| t.opening);
         if target.is_some() {
             preview.point = DVec3::ZERO;
