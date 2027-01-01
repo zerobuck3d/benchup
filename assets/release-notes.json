@@ -1,5 +1,37 @@
 [
   {
+    "version": "0.9.1",
+    "date": "2027-01-01",
+    "title": "Custom joints and direct board selection",
+    "sections": [
+      {
+        "title": "Joinery and Shaping",
+        "changes": [
+          "Create a tongue-and-groove or rail-and-stile joint in the Profile Library. Preview both cuts, adjust the clearance and apply them as one editable joint. Fit an oversized joint to thinner boards without changing the library original.",
+          "Use Select board in Joinery to pick or replace either board in the 3D view. Press Escape to cancel a pick and keep your draft.",
+          "Remove either endpoint of a custom edge profile to trim an unwanted segment. The preview and the cut now follow the contour where it ends on the bottom face.",
+          "Pocket screws on copied cabinet supports now start from the board that can take the drill and preserve earlier cuts."
+        ]
+      },
+      {
+        "title": "Design and Assembly",
+        "changes": [
+          "Change materials or open Flip from the floating toolbar. Preview a flip around each object’s own center or mirror the selection across a plane at the model origin.",
+          "Starter projects group related parts into assemblies. Part counts exclude the groups themselves, and the box with lid now includes two working hinges.",
+          "Assembly opens with the same framing and grid as Design. Moving parts, edges and shadows stay together during playback.",
+          "Large cabinet models and dimensions use GPU rendering during inspection. Viewport controls stay behind dialogs, including Release notes."
+        ]
+      },
+      {
+        "title": "Cut lists and workshop reports",
+        "changes": [
+          "See the full cut list when switching stages. Selected parts stay highlighted until you choose to filter the list.",
+          "Stock labels distinguish boards from sheets by material. Matching rails and stiles stay together when their thickness rounds to the assigned stock size."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.9.0",
     "date": "2027-01-01",
     "title": "Assembly, design checks and CNC sheet planning",
