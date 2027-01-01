@@ -381,6 +381,11 @@ impl BenchUpApp {
             && self.tool != Tool::Walk
         {
             match self.main_section {
+                MainSection::Joinery if self.joinery_dialog.board_pick.is_some() => {
+                    if response.secondary_clicked() {
+                        self.cancel_board_pick(&ctx);
+                    }
+                }
                 MainSection::Joinery => crate::menu::context(&response, |ui| self.joinery_viewport_menu(ui)),
                 MainSection::Shaping => crate::menu::context(&response, |ui| self.shaping_viewport_menu(ui)),
                 MainSection::Design if self.pending_relation.is_some() => {

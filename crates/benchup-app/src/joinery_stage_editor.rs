@@ -1,5 +1,25 @@
 use super::*;
 
+pub(in crate::app) struct BoardPick {
+    index: usize,
+    previous_tool: Tool,
+    detail_camera: Option<benchup_core::Camera>,
+}
+
+impl BoardPick {
+    fn roles(app: &BenchUpApp) -> [&'static str; 2] {
+        match app.draft_settings().matched.as_ref().and_then(|profile| profile.bit.as_ref()) {
+            Some(bit) if bit.joint() => [tr!("bits.tongue"), tr!("router.groove")],
+            Some(_) => [tr!("bits.rail"), tr!("bits.stile")],
+            None => [tr!("core.joinery.first_board"), tr!("core.joinery.second_board")],
+        }
+    }
+
+    pub(in crate::app) fn role(&self, app: &BenchUpApp) -> &'static str {
+        Self::roles(app)[self.index]
+    }
+}
+
 impl BenchUpApp {
     pub(in crate::app) fn joinery_quick_controls(
         &mut self,
@@ -50,7 +70,7 @@ impl BenchUpApp {
     ) -> (Rect, Option<Rect>) {
         let options = self.viewport_options_bar(ui, rect, views);
         let ctx = ui.ctx();
-        let members = self.joinery_edit_members();
+        let members = self.joinery_view_members();
         // The saved operation can reverse the pair's order as its editor opens.
         // Track the selected boards independently of that machining order.
         if self.tool == Tool::Orbit && self.joinery_dialog.framed_members != self.joinery_dialog.members {
@@ -73,7 +93,7 @@ impl BenchUpApp {
             && rect.height() >= 340.
             && self.doc.model.objects.len() <= 128
             && self.doc.model.vertices.len() <= 8192
-            && let Some(members) = self.joinery_edit_members()
+            && let Some(members) = members
         {
             let top = options
                 .filter(|bar| bar.top() >= views.bottom())
@@ -164,87 +184,122 @@ impl BenchUpApp {
         self.fit(ctx);
     }
 
-    pub(super) fn stage_board_pickers(
-        &mut self,
-        ui: &mut egui::Ui,
-        ordered: [Option<u64>; 2],
-    ) -> bool {
-        let model = &self.doc.model;
-        let mut picked = None;
-        let mut hovered = None;
-        let roles = match self.draft_settings().matched.as_ref().and_then(|profile| profile.bit.as_ref()) {
-            Some(bit) if bit.joint() => [tr!("bits.tongue"), tr!("router.groove")],
-            Some(_) => [tr!("bits.rail"), tr!("bits.stile")],
-            None => [tr!("core.joinery.first_board"), tr!("core.joinery.second_board")],
-        };
-        for (index, role) in roles
-        .into_iter()
-        .enumerate()
-        {
-            let mut label = egui::text::LayoutJob::default();
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            label.append(role, 0., egui::TextFormat::simple(font.clone(), palette::muted(ui)));
-            label.append("\u{a0}\u{a0}●", 0., egui::TextFormat::simple(font, JOINERY_PART_COLORS[index]));
-            inspector_field(ui, ("stage_board", index), label, |ui| {
-                let name = |id| stage_board_name(model, id);
-                let enabled = (index == 0 || ordered[0].is_some())
-                    && self.history_preview.is_none()
-                    && !self.project.blocked()
-                    && !self.screenshot.open;
-                ui.add_enabled_ui(enabled, |ui| {
-                    let picker = crate::theme::select_box(("joinery_board", index))
-                        .width(ui.available_width())
-                        .truncate()
-                        .selected_text(
-                            ordered[index]
-                                .map_or_else(|| tr!("joinery.choose_board").into(), name),
-                        )
-                        .show_ui(ui, |ui| {
-                            for (&id, part) in &model.objects {
-                                if Some(id) == ordered[1 - index]
-                                    || !model.connection_member_in_context(id)
-                                    || model.is_hidden(id)
-                                    || part
-                                        .entities
-                                        .iter()
-                                        .any(|child| model.objects.contains_key(child))
-                                    || model.selection_protected(&BTreeSet::from([id]))
-                                {
-                                    continue;
-                                }
-                                let option = ui.selectable_label(ordered[index] == Some(id), name(id));
-                                if option.hovered() {
-                                    hovered = Some(id);
-                                }
-                                if option.clicked() {
-                                    picked = Some((index, id));
-                                }
-                            }
-                        });
-                    if picker.inner.is_none() && picker.response.hovered()
-                        && let Some(id) = ordered[index]
-                    {
-                        hovered = Some(id);
-                    }
-                    picker.response
-                })
-                .inner
-            });
+    pub(super) fn stage_board_pickers(&mut self, ui: &mut egui::Ui) {
+        use crate::inspector_table::{Column, InspectorTable};
+
+        if self.joinery_dialog.members.is_none() && self.joinery.settings.matched.is_some() {
+            ui.text_weak(tr!("bits.choose_boards"));
+        } else if self.selected.is_empty() {
+            crate::theme::warning_card(ui, tr!("joinery.select_connected_parts"), |_| {});
+            ui.add_space(8.);
         }
-        self.outliner_hover.extend(hovered);
-        let Some((index, id)) = picked else {
-            return false;
-        };
-        let mut boards = ordered;
-        boards[index] = Some(id);
-        self.selected = boards.into_iter().flatten().collect();
+        let ordered = self.joinery_board_slots();
+        let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);
+        for (index, role) in BoardPick::roles(self).into_iter().enumerate() {
+            let mut label_id = None;
+            let row = table.row(ui, ("stage_board", index), |column, cell| {
+                if column == 0 {
+                    let mut label = egui::text::LayoutJob::default();
+                    let font = egui::TextStyle::Body.resolve(cell.style());
+                    label.append(role, 0., egui::TextFormat::simple(font.clone(), palette::muted(cell)));
+                    label.append("\u{a0}\u{a0}●", 0., egui::TextFormat::simple(font, JOINERY_PART_COLORS[index]));
+                    label_id = Some(cell.add(crate::natural_text::Label::new(label).wrap()).id);
+                } else {
+                    let active = self.joinery_dialog.board_pick.as_ref().is_some_and(|p| p.index == index);
+                    let enabled = (index == 0 || ordered[0].is_some())
+                        && self.history_preview.is_none()
+                        && !self.project.blocked()
+                        && !self.screenshot.open;
+                    let button = match ordered[index] {
+                        Some(id) => egui::Button::new(stage_board_name(&self.doc.model, id)).truncate(),
+                        None => egui::Button::new(tr!("joinery.choose_board")),
+                    };
+                    let response = cell.add_enabled(enabled, button.selected(active))
+                        .labelled_by(label_id.unwrap());
+                    if response.clicked() {
+                        if active {
+                            self.cancel_board_pick(cell.ctx());
+                        } else if let Some(pick) = &mut self.joinery_dialog.board_pick {
+                            pick.index = index;
+                        } else {
+                            self.begin_board_pick(cell.ctx(), index);
+                        }
+                    }
+                }
+            });
+            if ui.rect_contains_pointer(row) {
+                self.outliner_hover.extend(ordered[index]);
+            }
+        }
+    }
+
+    fn begin_board_pick(&mut self, ctx: &egui::Context, index: usize) {
+        let previous_tool = self.tool;
+        let detail_camera = (previous_tool == Tool::Orbit && self.joinery_dialog.members.is_some())
+            .then(|| self.doc.camera.clone());
         self.set_tool(Tool::Select);
-        self.connection_sidebar_selection(ui.ctx());
+        self.interrupt_view_transition(ctx);
+        if detail_camera.is_some() {
+            self.fit(ctx);
+        }
+        self.joinery_dialog.board_pick = Some(BoardPick { index, previous_tool, detail_camera });
+        ctx.request_repaint();
+    }
+
+    pub(in crate::app) fn cancel_board_pick(&mut self, ctx: &egui::Context) {
+        if let Some(pick) = self.joinery_dialog.board_pick.take() {
+            self.set_tool(pick.previous_tool);
+            if let Some(camera) = pick.detail_camera {
+                self.doc.camera = camera;
+                self.camera_changed(ctx);
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn valid_joinery_board(&self, id: u64) -> bool {
+        let model = &self.doc.model;
+        model.is_board_object(id)
+            && model.connection_member_in_context(id)
+            && !model.is_hidden(id)
+            && !model.selection_protected(&BTreeSet::from([id]))
+    }
+
+    pub(in crate::app) fn joinery_board_at(&mut self, pos: Pos2) -> Option<u64> {
+        let index = self.joinery_dialog.board_pick.as_ref()?.index;
+        let other = self.joinery_board_slots()[1 - index];
+        if index == 1 && other.is_none() {
+            return None;
+        }
+        // Resolve the visible primitive's immediate owner before a closed group
+        // or a machining operation maps the hit to its context or source.
+        let (model, faces, entities, picking) = if self.doc.model.has_machining() {
+            let scope = self.main_section.joinery_scope(&self.doc.model);
+            self.joinery_geometry.evaluated_picking(&self.doc.model, scope, &self.doc.display)
+        } else {
+            self.prepare_picking();
+            (&self.doc.model, &self.face_cache, &self.entity_cache, &mut self.picking_cache)
+        };
+        let hit = picking.pick_hit(
+            model, faces, entities, &self.doc.camera, dv(self.viewport.size()),
+            dv(pos - self.viewport.min), 8., true, false,
+        )?;
+        let id = entities.parent(hit.primitive)?;
+        (Some(id) != other && self.valid_joinery_board(id)).then_some(id)
+    }
+
+    pub(in crate::app) fn pick_joinery_board(&mut self, ctx: &egui::Context, pos: Pos2) {
+        let Some(id) = self.joinery_board_at(pos) else { return; };
+        let Some(pick) = self.joinery_dialog.board_pick.take() else { return; };
+        let mut boards = self.joinery_board_slots();
+        boards[pick.index] = Some(id);
+        self.selected = boards.into_iter().flatten().collect();
+        self.hover = None;
+        self.connection_sidebar_selection(ctx);
         if let [Some(first), Some(second)] = boards {
             self.set_joinery_board_order([first, second]);
         }
-        ui.ctx().request_repaint();
-        true
+        ctx.request_repaint();
     }
 
     pub(super) fn stage_saved_joint(&mut self, ui: &mut egui::Ui, id: u64, original: Connection) {
@@ -350,7 +405,7 @@ impl BenchUpApp {
     }
 
     pub(in crate::app) fn stage_joint_labels(&mut self, ui: &egui::Ui, rect: Rect) {
-        let Some(members) = self.joinery_edit_members() else {
+        let Some(members) = self.joinery_view_members() else {
             return;
         };
         let revision = self.document_revision(ui.ctx());

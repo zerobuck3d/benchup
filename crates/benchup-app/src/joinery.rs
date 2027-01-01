@@ -46,6 +46,7 @@ impl Preferences {
 }
 #[derive(Default)]
 pub(super) struct Dialog {
+    pub(super) board_pick: Option<stage_editor::BoardPick>,
     contacts: Option<contacts::ContactList>,
     initial_creation: Option<(JointSettings, bool)>,
     // Base order before applying the user's Swap checkbox, local to this pair.
@@ -1377,9 +1378,14 @@ impl BenchUpApp {
         if self.joinery.reverse { members.swap(0, 1); }
         Some(members)
     }
+    pub(super) fn joinery_view_members(&self) -> Option<[u64; 2]> {
+        self.joinery_edit_members().filter(|_| self.joinery_dialog.board_pick.is_none())
+    }
+
     pub(super) fn joint_indicators_visible(&self) -> bool {
         matches!(self.main_section, MainSection::Joinery | MainSection::Shaping)
             && self.selected.is_empty()
+            && self.joinery_dialog.board_pick.is_none()
             && self.doc.display.wood_joinery
             && self.history_preview.is_none()
     }
@@ -1761,26 +1767,19 @@ impl BenchUpApp {
         self.joinery_dialog.preview = None;
         true
     }
-    pub(super) fn joinery_board_header(&mut self, ui: &mut egui::Ui) -> bool {
+    fn joinery_board_slots(&self) -> [Option<u64>; 2] {
         let Some(members) = self.joinery_dialog.members else {
-            if self.joinery.settings.matched.is_some() {
-                ui.text_weak(tr!("bits.choose_boards"));
-            } else if self.selected.is_empty() {
-                crate::theme::warning_card(ui, tr!("joinery.select_connected_parts"), |_| {});
-                ui.add_space(8.);
-            }
-            let first = self.selected.first().copied().filter(|id| self.selected.len() == 1
-                && self.doc.model.objects.contains_key(id) && !self.doc.model.is_hidden(*id)
-                && self.doc.model.connection_member_in_context(*id)
-                && !self.doc.model.selection_protected(&self.selected));
-            return self.stage_board_pickers(ui, [first, None]);
+            let first = self.selected.first().copied().filter(|&id| {
+                self.selected.len() == 1 && self.valid_joinery_board(id)
+            });
+            return [first, None];
         };
         let saved = self.saved_joint_for_pair(members)
             .map(|id| &self.doc.model.connections[&id]);
         let ordered = saved.map_or_else(|| self.joinery_edit_members().unwrap_or(members),
             |joint| self.joinery_dialog.saved_edit.as_ref().filter(|edit| &edit.original == joint)
                 .map_or(joint.members, |edit| edit.members));
-        self.stage_board_pickers(ui, ordered.map(Some))
+        ordered.map(Some)
     }
 
     pub(super) fn wood_joinery_contents(&mut self, ui: &mut egui::Ui) {
@@ -1896,6 +1895,7 @@ impl BenchUpApp {
             && preview.result.is_ok()).then_some(preview)
     }
     pub(super) fn joint_highlight_preview_key(&self)->Option<([u64;2],JointSettings)> {
+        if self.joinery_dialog.board_pick.is_some() { return None; }
         self.active_joint_preview().map(|preview| (preview.members, preview.settings.clone()))
     }
     pub(super) fn paint_joinery_extension(&self, mesh: &mut renderer::Mesh) {

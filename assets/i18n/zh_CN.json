@@ -2055,7 +2055,7 @@
   "joinery.recalculating": "正在重新计算…",
   "joinery.no_parts_to_join": "暂无可接合的零件",
   "joinery.add_touching_parts": "在“设计”中创建或导入两个相互接触的零件。",
-  "joinery.select_connected_parts": "在视口中选择两个相连的零件，或在下方的字段中选择它们。",
+  "joinery.select_connected_parts": "在视口中选择两个相接的板件。使用下方按钮指定板件顺序。",
   "joinery.choose_board": "选择板件",
   "joinery.named_board": "{name} (#{id})",
   "joinery.orientation": "方向",

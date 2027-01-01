@@ -1137,6 +1137,7 @@ impl BenchUpApp {
             self.constraint_badges = Default::default();
         }
         self.pending_relation = None;
+        self.joinery_dialog.board_pick = None;
         if tool == Tool::Walk && self.main_section != MainSection::Design {
             return;
         }
@@ -3440,6 +3441,10 @@ impl BenchUpApp {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.joinery_dialog.board_pick.is_some() {
+                self.cancel_board_pick(ctx);
+                return;
+            }
             if self.pending_relation.is_some() {
                 self.cancel_relation(ctx);
                 return;
@@ -5001,6 +5006,8 @@ impl BenchUpApp {
                 (false, true) => tr!("app.orbiting_release_shift_to_pan"),
                 (false, false) => tr!("app.orbiting_hold_shift_to_pan"),
             }
+        } else if let Some(pick) = &self.joinery_dialog.board_pick {
+            return tr!("app.click_to_confirm_esc_to_cancel", pick.role(self)).into();
         } else if self.paste_preview.is_some() {
             if self.tool == Tool::Move {
                 tr!("sidebar.click_to_place_the_component_escape_to_cancel")
@@ -6446,6 +6453,10 @@ impl BenchUpApp {
             self.hover = None;
             return;
         }
+        if self.joinery_dialog.board_pick.is_some() {
+            self.hover = self.joinery_board_at(pos);
+            return;
+        }
         if self.pending_relation.is_some() {
             self.hover = self.relation_edge_at(pos, false);
             self.flip_hover = None;
@@ -7129,7 +7140,7 @@ impl BenchUpApp {
                     }
                     self.update_drawing_orbit(modifiers);
                     if button == egui::PointerButton::Secondary {
-                        if self.pending_relation.is_some() {
+                        if self.pending_relation.is_some() || self.joinery_dialog.board_pick.is_some() {
                             continue;
                         }
                         self.solid_first = None;
@@ -7335,9 +7346,13 @@ impl BenchUpApp {
                             | GestureKind::DrawingNavigate => {}
                             GestureKind::Select { additive } => {
                                 let dragged = gesture.start.distance(pos) > 4.;
-                                if self.pending_relation.is_some() {
+                                if self.joinery_dialog.board_pick.is_some() || self.pending_relation.is_some() {
                                     if !dragged && self.viewport.contains(pos) {
-                                        self.pick_relation_edge(ctx, pos);
+                                        if self.joinery_dialog.board_pick.is_some() {
+                                            self.pick_joinery_board(ctx, pos);
+                                        } else {
+                                            self.pick_relation_edge(ctx, pos);
+                                        }
                                     }
                                     return false;
                                 }
@@ -7666,7 +7681,7 @@ impl BenchUpApp {
                 Self::paint_cursor_icon(ctx, icons::CursorGlyph::Interact, pos, hotspot, Vec2::ZERO);
                 return;
             }
-            ctx.set_cursor_icon(if self.pending_relation.is_some() {
+            ctx.set_cursor_icon(if self.pending_relation.is_some() || self.joinery_dialog.board_pick.is_some() {
                 egui::CursorIcon::Crosshair
             } else {
                 egui::CursorIcon::Default
@@ -8048,9 +8063,10 @@ impl BenchUpApp {
             .routing_appearance
             .selection_entities(source_selection);
         let selected = &rendered_selection;
+        let board_hover = self.joinery_dialog.board_pick.as_ref().and(self.hover);
         let solid_sidebar_hover = !design_checks && self.main_section.has_modeling_tools()
             && self.history_preview.is_none()
-            && !self.outliner_hover.is_empty();
+            && (!self.outliner_hover.is_empty() || board_hover.is_some());
         // Checks has no outliner. Reuse its inherited interaction channel for
         // pending boards, leaving the selected channel for the explicit pick.
         let mut rendered_hover = model.routing_appearance.render_entities(if design_checks {
@@ -8058,6 +8074,7 @@ impl BenchUpApp {
         } else {
             &self.outliner_hover
         });
+        rendered_hover.extend(board_hover);
         // Normal hover resolves to the closed group in the editing context.
         // The inherited outliner mask can also highlight a nested part exactly.
         if !design_checks && self.pending_relation.is_some()
@@ -8111,7 +8128,7 @@ impl BenchUpApp {
             BTreeSet::new()
         };
         let joinery_parts = self
-            .joinery_edit_members()
+            .joinery_view_members()
             .map(|members| members.map(|id| model.expand_entities(&BTreeSet::from([id]))));
         let stage_joint = self.main_section == MainSection::Joinery && joinery_parts.is_some();
         let joinery_color = |id: u64| {
@@ -8274,7 +8291,7 @@ impl BenchUpApp {
             && self.text_editor.is_none())
         .then(|| renderer::SceneKey {
             stage_joint,
-            joinery_members: self.joinery_edit_members(),
+            joinery_members: self.joinery_view_members(),
             joint_preview,
             model_revision,
             edit_context: model.edit_context,
@@ -9339,7 +9356,7 @@ impl BenchUpApp {
             ..
         }) = &self.gesture
         {
-            if start.distance(*last) > 4. {
+            if self.joinery_dialog.board_pick.is_none() && start.distance(*last) > 4. {
                 let r = Rect::from_two_pos(*start, *last);
                 let color = Color32::from_rgb(89, 136, 173);
                 p.rect_filled(r, 0, color.gamma_multiply(0.1));

@@ -116,9 +116,7 @@ impl BenchUpApp {
     }
 
     pub(in crate::app) fn wood_joinery_panel(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
-        if self.joinery_board_header(ui) {
-            return;
-        }
+        self.stage_board_pickers(ui);
         if self.joinery_edit_members().is_some() {
             palette::group_separator(ui);
         }
