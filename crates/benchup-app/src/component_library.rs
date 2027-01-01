@@ -1,7 +1,7 @@
 //! Design component catalog and transactional editing of linked recipes.
 use super::*;
 use crate::inspector_table::inspector_field;
-use benchup_core::component_recipes::{Kind, Opening, Part};
+use benchup_core::component_recipes::{Kind, Opening, Parameter, Part};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -11,7 +11,6 @@ pub(super) struct Library {
     pub dragging: bool,
     pub editor: Option<Editor>,
     pub live: Option<(u64, Model)>,
-    pub relations: Option<front_relations::View>,
     pub all_reveals: bool,
 }
 pub(super) struct Editor {
@@ -29,6 +28,7 @@ pub(super) struct Placement {
     pub error: Option<&'static str>,
 }
 pub(super) struct Target {
+    host: u64,
     pub opening: Opening,
     replace: Option<u64>,
 }
@@ -54,9 +54,6 @@ impl Library {
             .collect()
     }
     pub fn preview(&self, selection: &BTreeSet<u64>, stage: MainSection) -> Option<&Model> {
-        if stage == MainSection::Design && let Some(view) = &self.relations
-            && selection.len()==1 && selection.contains(&view.id)
-            && let Some(preview)=&view.preview { return Some(preview); }
         if let Some((id, preview)) = &self.live
             && stage == MainSection::Design
             && selection.len() == 1
@@ -101,7 +98,7 @@ impl BenchUpApp {
             }
         };
         self.set_tool(Tool::Move);
-        self.kits.relations = None;
+        self.close_constraint_sheet();
         self.kits.live = None;
         self.kits.editor = None;
         let mut targets = Vec::new();
@@ -117,6 +114,7 @@ impl BenchUpApp {
             let frame = object.transform.unwrap_or_default();
             if part.kind.hardware() && p.kind.front() {
                 targets.push(Target {
+                    host: id,
                     opening: Opening {
                         frame,
                         width: p.width,
@@ -128,6 +126,7 @@ impl BenchUpApp {
             } else if !part.kind.hardware() && part.kind != Kind::Cabinet {
                 for opening in p.openings(frame) {
                     targets.push(Target {
+                        host: id,
                         opening,
                         replace: scene.occupant(opening),
                     });
@@ -140,6 +139,7 @@ impl BenchUpApp {
         {
             for opening in scene.panel_openings(id) {
                 targets.push(Target {
+                    host: id,
                     opening,
                     replace: scene.occupant(opening),
                 });
@@ -283,7 +283,27 @@ impl BenchUpApp {
             return;
         }
         let was_empty = self.doc.model.vertices.is_empty();
-        self.paste_at(ctx, &preview.clipboard, preview.point);
+        if let Some(target) = placement
+            .targets
+            .iter()
+            .find(|t| Some(t.opening) == placement.target)
+        {
+            match self
+                .doc
+                .model
+                .insert_fitted(target.host, &preview.clipboard.model)
+            {
+                Ok((after, id)) => {
+                    self.commit_kit(ctx, after, tr!("app.paste"), id);
+                }
+                Err(msg) => {
+                    self.say(ctx, msg);
+                    return;
+                }
+            }
+        } else {
+            self.paste_at(ctx, &preview.clipboard, preview.point);
+        }
         if was_empty {
             self.fit_selection(ctx);
         }
@@ -296,7 +316,13 @@ impl BenchUpApp {
         ctx.request_repaint();
     }
 
-    pub(super) fn commit_kit(&mut self, ctx: &egui::Context, after: Model, label: &str, id: u64) -> bool {
+    pub(super) fn commit_kit(
+        &mut self,
+        ctx: &egui::Context,
+        after: Model,
+        label: &str,
+        id: u64,
+    ) -> bool {
         let before = std::mem::replace(&mut self.doc.model, after);
         if !self.commit_changed_edit(label, before, ctx) {
             return false;
@@ -353,6 +379,7 @@ impl BenchUpApp {
         }
         self.set_tool(Tool::Select);
         self.show_part_properties(ctx);
+        self.close_constraint_sheet();
         self.kits.editor = Some(Editor {
             selection: self.selected.clone(),
             shared,
@@ -369,14 +396,17 @@ impl BenchUpApp {
         if !self.selected_part_edit_allowed(ctx) {
             return;
         }
-        let mut next = self.doc.model.clone();
-        let Some(p) = next.objects.get_mut(&id).unwrap().parametric.as_mut() else {
+        let Some(mut part) = self.doc.model.part(id).cloned() else {
             return;
         };
-        let part = Arc::make_mut(p);
         part.link = None;
         part.expose = [true; 3];
-        self.commit_kit(ctx, next, tr!("kit.unique"), id);
+        match self.doc.model.adjust_part(id, &part, false) {
+            Ok(next) => {
+                self.commit_kit(ctx, next, tr!("kit.unique"), id);
+            }
+            Err(msg) => self.say(ctx, msg),
+        }
     }
 
     // Capture of arbitrary geometry is non-destructive: wrap the selected
@@ -425,7 +455,7 @@ impl BenchUpApp {
                 }
             }
         });
-        controls(ui, p, true);
+        controls(ui, p, None, self.doc.display.units);
         self.component_materials(ui, p);
         if p.kind == Kind::Custom || (p.kind.front() && !p.knob) {
             ui.text_small(if p.kind == Kind::Custom {
@@ -440,7 +470,10 @@ impl BenchUpApp {
                         .char_limit(80),
                 );
                 if let Ok(v) = p.formula_value() {
-                    ui.text_label(format!("= {v:.1} mm"));
+                    ui.text_label(format!(
+                        "= {}",
+                        self.doc.display.units.format_length(v / 1000.)
+                    ));
                 }
             });
         }
@@ -470,8 +503,7 @@ impl BenchUpApp {
             match self.template_candidate(&editor) {
                 Ok((after, id)) => {
                     if self.commit_kit(&ctx, after, label, id) {
-                        let mut template = editor.part;
-                        template.open = 0;
+                        let template = editor.part.portable_template();
                         self.kits.templates.retain(|p| p.link != template.link);
                         self.kits.templates.insert(0, Arc::new(template));
                         self.component_filter.clear();
@@ -517,8 +549,11 @@ impl BenchUpApp {
         let mut options: Vec<_> = materials
             .iter()
             .map(|(&id, stock)| {
-                Choice::new(Some(id), selection_toolbar::material_label(stock, self.doc.display.units))
-                    .with_wood_swatch(catalog.wood_color(Some(id), stock))
+                Choice::new(
+                    Some(id),
+                    selection_toolbar::material_label(stock, self.doc.display.units),
+                )
+                .with_wood_swatch(catalog.wood_color(Some(id), stock))
             })
             .collect();
         options.sort_by(|a, b| a.label.cmp(&b.label));
@@ -602,7 +637,26 @@ impl BenchUpApp {
             .selected_part_id()
             .and_then(|id| Some((id, self.doc.model.part(id)?.clone())));
         if let Some((id, p)) = selected {
-            ui.text_strong(tr!("kit.instance"));
+            ui.horizontal_wrapped(|ui| {
+                ui.text_strong(tr!("kit.instance"));
+                let native = self.doc.model.constraints.values().any(
+                    |c| matches!(c,benchup_core::Constraint::Component{owner,..} if *owner==id),
+                );
+                if native || p.kind == Kind::Knob {
+                    if self.has_constraint(id) && ui.link(tr!("pv.constraints")).clicked() {
+                        self.open_relationships(id, &ctx);
+                    }
+                } else if editable && ui.link(tr!("kit.add_constraints")).clicked() {
+                    match self.doc.model.add_component_constraints(id) {
+                        Ok(next) => {
+                            if self.commit_kit(&ctx, next, tr!("pv.assign"), id) {
+                                self.open_relationships(id, &ctx);
+                            }
+                        }
+                        Err(msg) => self.say(&ctx, msg),
+                    }
+                }
+            });
             let mut draft = self
                 .kits
                 .live
@@ -612,7 +666,14 @@ impl BenchUpApp {
                 .clone();
             let original = draft.clone();
             ui.add_enabled_ui(editable, |ui| {
-                controls(ui, &mut draft, false);
+                if let Some(edge) = controls(
+                    ui,
+                    &mut draft,
+                    Some((&self.doc.model, id)),
+                    self.doc.display.units,
+                ) {
+                    self.open_relationships(edge, &ctx);
+                }
                 if draft.link.is_none() {
                     self.component_materials(ui, &mut draft);
                 }
@@ -680,37 +741,72 @@ fn parameter_labels(kind: Kind) -> [Option<&'static str>; 3] {
     ]
 }
 
-fn controls(ui: &mut egui::Ui, p: &mut Part, editing: bool) {
-    fn field(ui: &mut egui::Ui, label: &str, value: &mut f64, min: f64, max: f64) {
-        inspector_field(ui, label, label, |ui| {
-            ui.add(
-                egui::DragValue::new(value)
-                    .range(min..=max)
-                    .clamp_existing_to_range(false)
-                    .speed(1.)
-                    .suffix(" mm"),
-            )
-        });
-    }
+fn controls(
+    ui: &mut egui::Ui,
+    p: &mut Part,
+    instance: Option<(&Model, u64)>,
+    units: benchup_core::UnitSettings,
+) -> Option<u64> {
+    let editing = instance.is_none();
+    let mut open = None;
+    let mut field =
+        |ui: &mut egui::Ui, parameter: Parameter, value: &mut f64, min: f64, max: f64| {
+            let binding = instance.and_then(|(model, id)| {
+                model.constraints.iter().find_map(|(&edge, rule)| {
+                    if let benchup_core::Constraint::Component {
+                        owner,
+                        parameter: key,
+                        variable: Some(name),
+                    } = rule
+                        && *owner == id
+                        && *key == parameter
+                    {
+                        Some((edge, name))
+                    } else {
+                        None
+                    }
+                })
+            });
+            inspector_field(ui, format!("kit/{parameter:?}"), parameter.label(), |ui| {
+                if let Some((edge, name)) = binding {
+                    let link = ui
+                        .link(format!(
+                            "ƒx {name} · {}",
+                            units.format_length(*value / 1000.)
+                        ))
+                        .on_hover_text(tr!("pv.shared_hint"));
+                    if link.clicked() {
+                        open = Some(edge);
+                    }
+                    return link;
+                }
+                ui.add(
+                    precision::mm_drag(value, units)
+                        .range(min..=max)
+                        .clamp_existing_to_range(false)
+                        .speed(1.),
+                )
+            });
+        };
     if !editing && p.kind != Kind::Knob {
         field(
             ui,
-            tr!("app.width"),
+            Parameter::Width,
             &mut p.width,
             if p.kind == Kind::Custom { 1. } else { 60. },
             20000.,
         );
         if !p.kind.hardware() {
-            field(ui, tr!("app.height"), &mut p.height, 1., 20000.);
+            field(ui, Parameter::Height, &mut p.height, 1., 20000.);
         }
     }
     let keys = parameter_labels(p.kind);
     let visible = |i: usize| keys[i].filter(|_| editing || p.expose[i]);
-    if let Some(label) = visible(2) {
-        field(ui, label, &mut p.depth, 1., 20000.);
+    if visible(2).is_some() {
+        field(ui, Parameter::Depth, &mut p.depth, 1., 20000.);
     }
-    if let Some(label) = visible(0) {
-        field(ui, label, &mut p.gap, 0., 50.);
+    if visible(0).is_some() {
+        field(ui, Parameter::Gap, &mut p.gap, 0., 50.);
     }
     if let Some(label) = visible(1) {
         inspector_field(ui, "kit_count", label, |ui| {
@@ -730,4 +826,5 @@ fn controls(ui: &mut egui::Ui, p: &mut Part, editing: bool) {
             ui.checkbox(&mut p.knob, tr!("kit.knob"));
         }
     }
+    open
 }

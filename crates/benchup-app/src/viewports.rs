@@ -16,6 +16,14 @@ pub(super) const TOOL_PANEL_INSET: f32 = 8.;
 pub(super) const TOOL_PANEL_GAP: f32 = 6.;
 const AXIS_LOCK_BUTTON_HEIGHT: f32 = 36.;
 
+/// Keep viewport controls above the canvas but below foreground dialogs and
+/// popups, even when egui raises a newly visible or clicked area.
+pub(super) fn overlay(key: &'static str) -> egui::Area {
+    egui::Area::new(egui::Id::unique(key))
+        .order(egui::Order::Middle)
+        .movable(false)
+}
+
 pub(super) fn tool_panel_width(viewport: Rect) -> Option<f32> {
     let width = 440_f32.min(viewport.width() - 24.);
     (width >= 144.).then_some(width)
@@ -60,10 +68,7 @@ pub(super) fn sliding_tool_panel(
 }
 
 pub(super) fn axis_lock_layer_id() -> egui::LayerId {
-    egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::unique("viewport_axis_locks"),
-    )
+    overlay("viewport_axis_locks").layer()
 }
 
 pub(super) fn axis_name(axis: Axis) -> &'static str {
@@ -128,7 +133,7 @@ impl TouchZoom {
 }
 
 impl BenchUpApp {
-    fn viewport_gestures_allowed(&self, ctx: &egui::Context, response: &egui::Response) -> bool {
+    pub(super) fn viewport_gestures_allowed(&self, ctx: &egui::Context, response: &egui::Response) -> bool {
         let allowed = self.tool != Tool::Walk
             && response.enabled()
             && ctx.input(|i| i.focused)
@@ -148,7 +153,7 @@ impl BenchUpApp {
 
     // Read raw contacts before synthesized pointer events reach modeling tools.
     // Capture lasts until every finger lifts, including cancellation and 2 -> 1.
-    fn touch_viewport_zoom(&mut self, ctx: &egui::Context, response: &egui::Response) -> bool {
+    pub(super) fn touch_viewport_zoom(&mut self, ctx: &egui::Context, response: &egui::Response) -> bool {
         if self.tool == Tool::Walk {
             return false;
         }
@@ -275,9 +280,27 @@ impl BenchUpApp {
         if rect.width() <= 1. || rect.height() <= 1. {
             return;
         }
+        if self.main_section == MainSection::Assembly {
+            self.assembly_body(ui, &response);
+            return;
+        }
         if self.design_exploded() {
             self.inspection_viewport(ui, &response);
             return;
+        }
+        // The isolated example owns the viewport, including pointer input.
+        // Skip rendering and navigating the actual assembly underneath it.
+        if self.relationships.as_ref().is_some_and(|v| v.trying()) {
+            self.sync_relationships(&ctx);
+            if self.relationships.is_some() {
+                self.show_constraint_badges(ui, rect, false);
+                self.paint_compass(ui, &response);
+                self.tool_rail(ui, rect);
+                if self.relationships.is_some(){
+                    self.relationship_card(ui, rect.shrink2(egui::vec2(10., 44.)));
+                }
+                return;
+            }
         }
         let views = self.quick_view_bar(ui, rect);
         let (view_bar, rail) = if self.main_section == MainSection::Joinery {
@@ -375,6 +398,8 @@ impl BenchUpApp {
             .chain(shaping_bar)
             .reduce(Rect::union);
         if self.doc.display.tool_tooltips
+            && !self.selection_toolbar.menu_open(&ctx)
+            && self.selection_toolbar.context_preview.is_none()
             && (tool_options.is_none() || self.modeling.is_none())
             && let Some(overlay) = bottom_overlays
         {
@@ -383,6 +408,7 @@ impl BenchUpApp {
 
         // Only the rendered frame uses the interpolated camera. The document
         // and the shared preferences keep the exact destination.
+        self.sync_relationships(&ctx);
         let destination = motion.map(|camera| std::mem::replace(&mut self.doc.camera, camera));
         if self.gpu_ready {
             self.paint_scene_with_background(ui, rect, true, show_live_snap, tool_options);
@@ -395,6 +421,10 @@ impl BenchUpApp {
                 ACCENT,
             );
         }
+        // Input can move the camera this frame. Project annotations with
+        // the same camera as the scene, including interpolated views.
+        self.prepare_constraint_badges(ui, rect, view_bar, rail);
+        self.show_constraint_badges(ui, rect, touch_navigation || transitioning);
         if self.main_section == MainSection::Joinery { self.stage_joint_labels(ui, rect); }
         if !touch_navigation && !transitioning {
             self.fastener_face_handles(ui, rect);
@@ -402,6 +432,11 @@ impl BenchUpApp {
         }
         let notice = self.paint_viewport_notice(ui, rect, view_bar);
         let top_overlays = notice.map_or(view_bar, |notice| view_bar.union(notice));
+        if self.main_section == MainSection::Design && self.gpu_ready {
+            let mut warning_area = rect;
+            warning_area.min.y = top_overlays.bottom();
+            self.paint_joinery(&ui.painter().with_clip_rect(rect), warning_area);
+        }
         self.paint_sketch_feedback(ui, rect, top_overlays);
         self.paint_shared_presence(ui, rect);
         self.paint_compass(ui, &response);
@@ -413,7 +448,6 @@ impl BenchUpApp {
             crate::frame_rate::reset(&ctx);
         }
         self.paint_tool_cursor(&ctx, &response);
-        self.sync_front_relations(&ctx);
         let selection_action = (self.gpu_ready
             && self.main_section == MainSection::Design
             && !touch_navigation)
@@ -424,6 +458,50 @@ impl BenchUpApp {
         }
         if let Some(action) = selection_action {
             self.apply_selection_toolbar_action(&ctx, action);
+        }
+        if !self.model_has_list_geometry() && self.paste_preview.is_none()
+            && self.relationships.is_none() && self.pending_relation.is_none()
+            && !self.shaping_tool_active()
+            && (self.main_section != MainSection::Design
+                || (self.tool == Tool::Select && !self.checks.options.active))
+        {
+            self.model_guidance(ui, rect, top_overlays, bottom_overlays);
+        }
+    }
+
+    pub(super) fn model_guidance(&mut self, ui: &mut egui::Ui, rect: Rect, top: Rect, bottom: Option<Rect>) {
+        use crate::empty_state::{EmptyState, Illustration};
+        let (art, heading, hint) = match self.main_section {
+            MainSection::Design => (Illustration::Design, tr!("empty.design"), tr!("empty.design_hint")),
+            MainSection::Joinery => (Illustration::Joinery, tr!("empty.joinery"), tr!("empty.joinery_hint")),
+            MainSection::Shaping => (Illustration::Shaping, tr!("empty.shaping"), tr!("empty.shaping_hint")),
+            MainSection::Assembly => (Illustration::Hardware, tr!("empty.hardware"), tr!("empty.hardware_hint")),
+            _ => return,
+        };
+        let draw = self.main_section == MainSection::Design;
+        let label = if draw { tr!("app.draw_rectangle") } else { tr!("empty.design_action") };
+        let mut space = rect.shrink(8.);
+        space.min.y = space.min.y.max(top.bottom() + 8.);
+        if let Some(rail) = bottom {
+            space.max.y = rail.top() - if self.doc.display.tool_tooltips { 42. } else { 8. };
+        }
+        if space.height() < 155. || space.width() < 180. {
+            return;
+        }
+        let card = Rect::from_center_size(space.center(), space.size().min(egui::vec2(512., 458.)));
+        let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(card));
+        panel.set_clip_rect(ui.clip_rect().intersect(card));
+        panel.painter().rect_filled(card, 14., Palette::for_ui(ui).surface);
+        if EmptyState::new(heading, hint)
+            .illustrated(art)
+            .show_action(&mut panel, label)
+        {
+            if draw {
+                self.set_tool(Tool::Rectangle);
+            } else {
+                self.start_in_parts(ui.ctx());
+            }
+            ui.ctx().request_repaint();
         }
     }
 

@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
+#[path = "component_constraints.rs"]
+mod drivers;
+pub use drivers::Parameter;
+
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +53,10 @@ pub struct Part {
     pub kind: Kind,
     pub name: String,
     pub link: Option<Uuid>,
+    // On new drops the native rigid relation owns the fit. Removing it
+    // must also stop refitting, even if the part is still in the same bay.
+    #[serde(default)]
+    fit_by_relation: bool,
     pub width: f64,
     pub height: f64,
     pub depth: f64,
@@ -170,6 +178,7 @@ impl Part {
             kind,
             name: kind.label().into(),
             link: None,
+            fit_by_relation: false,
             width,
             height,
             depth,
@@ -221,7 +230,11 @@ impl Part {
         {
             return Err(tr!("kit.invalid"));
         }
+        cell.constraints.clear();
+        cell.length_variables.clear();
         cell.transform_contents(DMat3::IDENTITY, -min);
+        cell.capture_rules(model, -min);
+        cell.validate_constraints()?;
         for object in cell.objects.values_mut() {
             object.kind = ObjectKind::Group;
             object.definition_entities.clear();
@@ -244,25 +257,7 @@ impl Part {
         if self.formula.len() > 80 {
             return Err(err);
         }
-        let text = self.formula.trim();
-        let val = if let Some(rest) = text.strip_prefix(['W', 'w']) {
-            let rest = rest.trim();
-            if rest.is_empty() {
-                self.width
-            } else {
-                let (op, arg) = rest.split_at_checked(1).ok_or(err)?;
-                let arg = arg.trim().parse::<f64>().map_err(|_| err)?;
-                match op {
-                    "*" => self.width * arg,
-                    "/" => self.width / arg,
-                    "+" => self.width + arg,
-                    "-" => self.width - arg,
-                    _ => return Err(err),
-                }
-            }
-        } else {
-            text.parse().map_err(|_| err)?
-        };
+        let val = crate::formula::component_mm(&self.formula, self.width).map_err(|_| err)?;
         let max = if self.kind == Kind::Custom {
             self.width
         } else {
@@ -299,6 +294,12 @@ impl Part {
             .collect()
     }
 
+    pub fn portable_template(mut self) -> Self {
+        self.open = 0;
+        self.fit_by_relation = false;
+        self
+    }
+
     pub fn fitted(&self, opening: Opening) -> Self {
         let mut part = self.clone();
         part.width = opening.width;
@@ -314,6 +315,7 @@ impl Part {
         if part.expose[0] {
             part.reveals = self.reveals;
         }
+        part.fit_by_relation = self.fit_by_relation;
         part.width = self.width;
         part.height = self.height;
         part.open = self.open;
@@ -453,9 +455,15 @@ impl Part {
                             scale,
                             DVec3::new((w - width) / 2., 0., z) / 1000. - scale * min,
                         );
-                        if m.paste_entities(&copy, DVec3::ZERO).is_empty() {
+                        let (roots, map) = m.paste_mapped(&copy, DVec3::ZERO, true);
+                        if roots.is_empty() {
                             return Err(err);
                         }
+                        m.copy_internal_rules(
+                            &copy,
+                            &map,
+                            DVec3::new((w - width) / 2., 0., z) / 1000.,
+                        );
                         continue;
                     }
                     if height < 60. || width < 80. || (self.kind == Kind::Drawer && d < 80.) {
@@ -523,7 +531,12 @@ impl Part {
         }
         let id = m.kit_group(&self.name, children);
         m.objects.get_mut(&id).unwrap().parametric = Some(Arc::new(self.clone()));
+        m.install_parameters(id);
         m.transform_contents(frame.linear(), frame.translation);
+        if self.kind == Kind::Custom {
+            m.transform_template_constraints(frame);
+            m.validate_constraints()?;
+        }
         Ok(m)
     }
 }
@@ -654,6 +667,29 @@ impl Model {
         )
     }
 
+    /// Place an insert and attach its frame to the host in one transaction.
+    pub fn insert_fitted(&self, host: u64, insert: &Model) -> Result<(Model, u64)> {
+        let mut next = self.clone();
+        let ids = next.paste_entities(insert, DVec3::ZERO);
+        if ids.len() != 1 {
+            return Err(tr!("kit.invalid"));
+        }
+        let id = *ids.first().unwrap();
+        let object = next.objects.get_mut(&id).ok_or(tr!("kit.invalid"))?;
+        Arc::make_mut(object.parametric.as_mut().ok_or(tr!("kit.invalid"))?).fit_by_relation = true;
+        next.relate(id, host, crate::RelationKind::Rigid, [None; 2])?;
+        next.validate()?;
+        Ok((next, id))
+    }
+
+    fn fitted_to(&self, id: u64, host: u64) -> bool {
+        self.relations.get(&id).is_some_and(|r| {
+            r.kind == crate::RelationKind::Rigid
+                && r.reference == host
+                && r.members().next().is_none()
+        })
+    }
+
     pub fn part(&self, id: u64) -> Option<&Part> {
         self.objects.get(&id)?.parametric.as_deref()
     }
@@ -670,7 +706,9 @@ impl Model {
         let root = next.objects.get_mut(&id).unwrap();
         root.parametric = Some(Arc::new(original));
         root.transform = Some(frame);
+        next.install_parameters(id);
         next.replace_part(id, part, frame)?;
+        next.resolve_relations(self)?;
         next.validate()?;
         Ok((next, id))
     }
@@ -764,6 +802,9 @@ impl Model {
             if part.name != previous.name {
                 root.name = part.name.clone()
             }
+            if previous.expose != part.expose {
+                self.refresh_parameters(id)?;
+            }
             self.sync_dimensions();
             return Ok(());
         }
@@ -793,6 +834,40 @@ impl Model {
         {
             return Err(err);
         }
+        // A change of topology cannot silently discard a user constraint.
+        let mut bindings = std::collections::BTreeMap::new();
+        for (edge, c) in &self.constraints {
+            if let crate::Constraint::Component {
+                owner,
+                parameter,
+                variable,
+            } = c
+                && *owner == id
+            {
+                if let Some(name) = variable {
+                    bindings.insert(*parameter, name.clone());
+                }
+            } else if contents.contains(edge) && *edge != id {
+                return Err(err);
+            }
+        }
+        if self.relations.iter().any(|(edge, r)| {
+            [*edge, r.reference]
+                .into_iter()
+                .chain(r.scopes.iter().flatten().copied())
+                .chain(r.members())
+                .any(|e| e != id && contents.contains(&e))
+        }) || self.constraints.contains_key(&id)
+        {
+            return Err(err);
+        }
+        // The root ID survives rebuilding. Preserve its external mates.
+        let links = self
+            .relations
+            .iter()
+            .filter(|(key, r)| **key == id || r.contains(id) || r.scopes.contains(&Some(id)))
+            .map(|(&key, r)| (key, r.clone()))
+            .collect::<Vec<_>>();
         let tag = self.entity_tags.get(&id).copied();
         let hidden = self.hidden.contains(&id);
         self.erase(&roots);
@@ -807,6 +882,8 @@ impl Model {
         object.id = id;
         object.outliner_order = old.outliner_order;
         self.objects.insert(id, object);
+        self.relations.extend(links);
+        self.restore_bindings(fresh, id, bindings)?;
         if let Some(tag) = tag {
             self.entity_tags.insert(id, tag);
         }
@@ -817,8 +894,17 @@ impl Model {
     }
 
     pub fn adjust_part(&self, id: u64, part: &Part, shared: bool) -> Result<Self> {
-        let old = self.part(id).ok_or(tr!("kit.invalid"))?;
         let mut candidate = self.clone();
+        candidate.apply_part(id, part, shared)?;
+        candidate.resolve_relations(self)?;
+        candidate.validate()?;
+        Ok(candidate)
+    }
+
+    fn apply_part(&mut self, id: u64, part: &Part, shared: bool) -> Result<()> {
+        let old = self.part(id).ok_or(tr!("kit.invalid"))?;
+        let mut edits = Vec::new();
+        let mut refit = Vec::new();
         let link = old.link.filter(|_| shared);
         for (&key, obj) in &self.objects {
             let Some(prev) = self.part(key) else { continue };
@@ -837,6 +923,9 @@ impl Model {
                         .as_ref()
                         .is_some_and(|p| p.kind == Kind::Cabinet)
                 }) {
+                    if prev.fit_by_relation && !self.fitted_to(key, host.id) {
+                        continue;
+                    }
                     for bay in host
                         .parametric
                         .as_ref()
@@ -857,19 +946,32 @@ impl Model {
                 let openings = next.openings(frame);
                 for (index, opening) in prev.openings(frame).iter().enumerate() {
                     if let Some(child) = self.occupant(*opening) {
+                        if self.fitted_to(child, key) {
+                            refit.push((child, key));
+                        } else if self.part(child).unwrap().fit_by_relation {
+                            continue;
+                        }
                         let target = *openings.get(index).ok_or(tr!("kit.invalid"))?;
                         let fitted = self.part(child).unwrap().fitted(target);
                         if fitted.depth > target.depth {
                             return Err(tr!("kit.invalid"));
                         }
-                        candidate.replace_part(child, &fitted, target.frame)?;
+                        edits.push((child, fitted, target.frame));
                     }
                 }
             }
-            candidate.replace_part(key, &next, frame)?;
+            edits.push((key, next, frame));
         }
-        candidate.validate()?;
-        Ok(candidate)
+        for (id, p, frame) in edits {
+            self.replace_part(id, &p, frame)?;
+        }
+        // A new divider position changes the relative transform intentionally.
+        // Re-capture it before the solver propagates motion to other mates.
+        for (child, host) in refit {
+            let rule = self.capture_relation(child, host, crate::RelationKind::Rigid, [None; 2])?;
+            self.relations.insert(child, rule);
+        }
+        Ok(())
     }
 
     /// For a selected conventional carcass, find rectangular bays between
@@ -1044,6 +1146,7 @@ mod tests {
         let cabinet = Part::new(Kind::Cabinet);
         let id = add(&mut m, &cabinet, frame);
         m.objects.get_mut(&id).unwrap().parametric = None;
+        m.constraints.clear();
         let openings = m.panel_openings(id);
         assert_eq!(openings.len(), 3);
         for (a, b) in openings.iter().zip(cabinet.openings(frame)) {

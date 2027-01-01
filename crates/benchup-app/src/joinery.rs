@@ -48,6 +48,8 @@ impl Preferences {
 pub(super) struct Dialog {
     contacts: Option<contacts::ContactList>,
     initial_creation: Option<(JointSettings, bool)>,
+    // Base order before applying the user's Swap checkbox, local to this pair.
+    pocket_order: Option<[u64; 2]>,
     peer_count: usize,
     saved_edit: Option<SavedEdit>,
     matching: Vec<Peer>,
@@ -311,7 +313,9 @@ impl Peer {
             Self::Create(pair) => pair,
         };
         let pair = BTreeSet::from(members);
-        members.iter().all(|&id| model.entity_in_context(id) == Some(id) && !model.is_hidden(id))
+        members
+            .iter()
+            .all(|&id| model.connection_member_in_context(id) && !model.is_hidden(id))
             && !model.selection_protected(&pair)
             && app.shared_fastener_edit_allowed(ctx, &pair)
     }
@@ -335,7 +339,7 @@ pub(super) struct GeometryCache {
     pub prepared_shadows: Option<(benchup_core::DisplaySettings, crate::shadows::ShadowCache)>,
     evaluation: benchup_core::joinery::EvaluationCache,
     region_cache: std::collections::BTreeMap<u64, CachedRegion>,
-    #[cfg(test)]
+    // Also invalidate the picking mesh when a pull modifies the result in place.
     revision: u64,
     source_errors: Option<Vec<(u64, String)>>,
     #[cfg(test)]
@@ -402,6 +406,7 @@ impl GeometryCache {
         if previous != source {
             if !result.update_pull_preview(previous, source, group) { return None; }
             previous.clone_from(source);
+            self.revision = self.revision.wrapping_add(1);
             self.render_source_stamp = None;
             self.prepared_shadows = None;
         }
@@ -437,15 +442,14 @@ impl GeometryCache {
                         region_cache: std::mem::take(&mut self.region_cache),
                         faces: std::mem::take(&mut self.faces),
                         entities: std::mem::take(&mut self.entities),
-                        #[cfg(test)]
                         revision: self.revision,
                         ..Default::default()
                     };
                     self.pending = Some(benchup_core::i18n::spawn_localized(move || {
                         worker.update_in_scope(&source, scope);
                         let model = &worker.result.as_ref().unwrap().model;
-                        worker.faces.update(model);
-                        worker.entities.update(model);
+                        worker.faces.update_for_revision(model, worker.revision);
+                        worker.entities.update_for_revision(model, worker.revision);
                         shadows.update(&worker.faces, &worker.entities, &display);
                         worker.prepared_shadows = Some((display, shadows));
                         worker
@@ -475,7 +479,7 @@ impl GeometryCache {
                 self.faces = worker.faces;
                 self.entities = worker.entities;
                 self.prepared_shadows = worker.prepared_shadows;
-                #[cfg(test)] { self.revision = worker.revision; }
+                self.revision = worker.revision;
             }
         }
     }
@@ -512,8 +516,8 @@ impl GeometryCache {
     ) -> (&Model, &renderer::FaceCache, &renderer::EntityCache, &mut crate::picking::PickingCache) {
         self.update_in_scope(source, scope);
         let model = &self.result.as_ref().unwrap().model;
-        self.faces.update(model);
-        self.entities.update(model);
+        self.faces.update_for_revision(model, self.revision);
+        self.entities.update_for_revision(model, self.revision);
         self.picking.set_display(display);
         self.picking.update(&self.faces);
         (model, &self.faces, &self.entities, &mut self.picking)
@@ -532,28 +536,49 @@ impl GeometryCache {
         self.update_in_scope(source, JoineryScope::EditContext);
     }
 
+    fn scoped_source(source: &Model, scope: JoineryScope) -> Option<Model> {
+        (scope == JoineryScope::EditContext && source.edit_context.is_some()).then(|| {
+            let mut model = source.clone();
+            scope_joints_for_view(&mut model);
+            model
+        })
+    }
+
+    // Validate against the same joint cache, suspended connections and derived
+    // ID ranges as the viewport. Keep the displayed model intact until commit.
+    pub(super) fn evaluate_route_draft(&mut self, source: &Model, scope: JoineryScope) -> GeometryEvaluation {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.finish_pending();
+        let scoped = Self::scoped_source(source, scope);
+        self.evaluation.evaluate_view(source, scoped.as_ref().unwrap_or(source))
+    }
+
     pub(super) fn update_in_scope(&mut self, source: &Model, scope: JoineryScope) {
+        self.update_geometry(source, scope, None);
+    }
+
+    pub(super) fn update_geometry(
+        &mut self,
+        source: &Model,
+        scope: JoineryScope,
+        validated: Option<GeometryEvaluation>,
+    ) {
         #[cfg(not(target_arch = "wasm32"))]
         self.finish_pending();
         if self.source.as_ref() != Some(source) || self.scope != scope {
             self.render_source_stamp = None;
             self.prepared_shadows = None;
-            let scoped = (scope == JoineryScope::EditContext && source.edit_context.is_some())
-                .then(|| {
-                    let mut model = source.clone();
-                    scope_joints_for_view(&mut model);
-                    model
-                });
+            let scoped = Self::scoped_source(source, scope);
             let viewport_source = scoped.as_ref().unwrap_or(source);
-            let evaluation = {
+            let evaluation = validated.unwrap_or_else(|| {
                 #[cfg(not(target_arch = "wasm32"))]
                 let _profile = super::viewport_benchmark::scope("joinery_evaluate");
                 self.evaluation.evaluate_view(source, viewport_source)
-            };
+            });
             self.source_errors = (viewport_source.connections == source.connections
                 && viewport_source.routes == source.routes)
                 .then(|| evaluation.errors.clone());
-            #[cfg(test)] { self.revision = self.revision.wrapping_add(1); }
+            self.revision = self.revision.wrapping_add(1);
             let mut boards = highlight::BoardGeometryCache::default();
             #[cfg(not(target_arch = "wasm32"))]
             let _regions_profile = super::viewport_benchmark::scope("joinery_regions");
@@ -1270,12 +1295,21 @@ impl BenchUpApp {
         self.main_section == MainSection::Joinery && self.joinery_dialog.members.is_some()
     }
 
+    fn set_joinery_board_order(&mut self, [first, second]: [u64; 2]) {
+        self.joinery.reverse = first > second;
+        // The board pickers and ordered contacts already chose the roles.
+        self.joinery_dialog.pocket_order = self.joinery_dialog.members;
+    }
+
     pub(super) fn joinery_edit_members(&self) -> Option<[u64; 2]> {
         if !self.joint_editor_active() || self.history_preview.is_some() { return None; }
         if let Some(edit) = &self.joinery_dialog.saved_edit {
             return Some(edit.members);
         }
         let mut members = self.joinery_dialog.members?;
+        if self.joinery.settings.kind == JointKind::PocketScrew {
+            members = self.joinery_dialog.pocket_order.unwrap_or(members);
+        }
         if self.joinery.reverse { members.swap(0, 1); }
         Some(members)
     }
@@ -1377,12 +1411,19 @@ impl BenchUpApp {
         let Some(connection) = self.doc.model.connections.get(&id) else { return false; };
         if !matches!(connection.operation, ConnectionOperation::Joinery(_)) { return false; }
         let members = connection.members;
-        let parent = self.doc.model.parent(members[0]);
+        let model = &self.doc.model;
+        let [a, b] = members.map(|id| model.parent(id));
+        let parent = if a == b {
+            a
+        } else if members.iter().all(|&id| model.is_independent_board(id)) {
+            // Edit a joint spanning different groups in the project view.
+            None
+        } else {
+            return false;
+        };
         let pair = BTreeSet::from(members);
         if pair.len() != 2 || members.iter().any(|member| {
-            !self.doc.model.objects.contains_key(member)
-                || self.doc.model.parent(*member) != parent
-                || self.doc.model.is_hidden(*member)
+            !model.objects.contains_key(member) || model.is_hidden(*member)
         }) { return false; }
         if self.doc.model.selection_protected(&pair) {
             self.say(ctx, tr!("joinery.unlock_both_objects_before_editing_their_joint"));
@@ -1664,7 +1705,7 @@ impl BenchUpApp {
             }
             let first = self.selected.first().copied().filter(|id| self.selected.len() == 1
                 && self.doc.model.objects.contains_key(id) && !self.doc.model.is_hidden(*id)
-                && self.doc.model.entity_in_context(*id) == Some(*id)
+                && self.doc.model.connection_member_in_context(*id)
                 && !self.doc.model.selection_protected(&self.selected));
             return self.stage_board_pickers(ui, [first, None]);
         };
@@ -1702,10 +1743,18 @@ impl BenchUpApp {
         let revision = self.document_revision(&ctx);
         ui.add_enabled_ui(eligible, |ui| {
             ui.control_checkbox(&mut self.joinery.reverse, tr!("joinery.swap_first_and_second_boards"));
-            let mut ordered = members;
-            if self.joinery.reverse { ordered.swap(0, 1); }
             palette::group_heading(ui, tr!("joinery.type_heading"), None);
             palette::selector(ui, &mut self.joinery.settings.kind);
+            // Selection is sorted by object ID. A copied rail will sort after
+            // its side, even when only the rail can take the stepped drill.
+            if self.joinery.settings.kind == JointKind::PocketScrew && self.joinery_dialog.pocket_order.is_none() {
+                let orientations = &mut self.joinery_dialog.orientations;
+                orientations.supported(&self.doc.model, revision, members, &self.joinery.settings);
+                let swap = orientations.entries[&members].stock
+                    .is_some_and(|stock| stock.requires_swapped_boards(JointKind::PocketScrew));
+                self.joinery_dialog.pocket_order = Some(if swap { [members[1], members[0]] } else { members });
+            }
+            let ordered = self.joinery_edit_members().unwrap_or(members);
             self.joinery_dialog.orientations.supported(&self.doc.model, revision, ordered, &self.joinery.settings);
             let extension = self.joinery_dialog.orientations.entries[&ordered]
                 .extension_for(self.joinery.settings.kind);
@@ -2379,6 +2428,46 @@ mod tests {
         assert_eq!(rendered_triangles(&mut app, &ctx), preview);
         assert!(app.doc.history.undo(&mut app.doc.model));
         assert_eq!(app.doc.model, original);
+    }
+
+    #[test]
+    fn copied_rail_defaults_to_pocket_entry_unless_the_order_is_explicit() {
+        let (mut app, ctx, [rail, side]) = fixture();
+        let model = &mut app.doc.model;
+        let panel = BTreeSet::from([side]);
+        model.rotate_selection(&panel, DVec3::new(0.25, 0., 0.), DVec3::Y, -90.).unwrap();
+        model.move_selection(&panel, DVec3::X * 0.09).unwrap();
+        model.move_selection(&BTreeSet::from([rail]), DVec3::Z * 0.25).unwrap();
+        let source = model.copy_entities(&BTreeSet::from([rail]));
+        let copy = *model.paste_entities(&source, -DVec3::Z * 0.25).first().unwrap();
+        app.main_section = MainSection::Joinery;
+        app.selected = BTreeSet::from([copy, side]);
+        app.connection_sidebar_selection(&ctx);
+        assert_eq!(app.joinery_dialog.members, Some([side, copy]));
+        let render = |app: &mut BenchUpApp| {
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
+        };
+        render(&mut app);
+        app.joinery.settings.kind = JointKind::PocketScrew;
+        render(&mut app);
+        let preview = app.active_joint_preview().unwrap();
+        assert_eq!(preview.members, [copy, side]);
+        assert!(preview.result.is_ok());
+        assert!(!app.joinery.reverse);
+
+        app.joinery.reverse = true;
+        render(&mut app);
+        assert_eq!(app.joinery_edit_members(), Some([side, copy]));
+        assert_eq!(app.defect_message(), tr!("joinery.swap_first_and_second_boards"));
+
+        app.set_joinery_board_order([side, copy]);
+        render(&mut app);
+        assert_eq!(app.joinery_edit_members(), Some([side, copy]));
+        assert!(!app.apply_joint_preview(&ctx));
+        app.set_joinery_board_order([copy, side]);
+        render(&mut app);
+        assert!(app.apply_joint_preview(&ctx));
+        assert_eq!(app.doc.model.connections.values().next().unwrap().members, [copy, side]);
     }
 
     #[test]
@@ -3368,6 +3457,33 @@ mod tests {
             assert_eq!(app.doc.model.edit_context, Some(group));
             assert!(!app.project.modified);
         }
+    }
+
+    #[test]
+    fn joint_across_groups_restores_both_boards_and_respects_ancestor_protection() {
+        let doc =
+            crate::project_files::decode(include_bytes!("../../../assets/start/armchair.bup"))
+                .unwrap();
+        let mut app = BenchUpApp::with_document(doc, None, true);
+        let ctx = egui::Context::default();
+        let (&key, joint) = app.doc.model.connections.first_key_value().unwrap();
+        let members = joint.members;
+        let [a, b] = members.map(|id| app.doc.model.parent(id).unwrap());
+        assert_ne!(a, b);
+        app.doc.model.hidden.insert(a);
+        assert!(!app.open_saved_joint(key, &ctx));
+        app.doc.model.hidden.clear();
+        app.doc.model.locked.insert(b);
+        assert!(!app.open_saved_joint(key, &ctx));
+        app.doc.model.locked.clear();
+        assert!(app.open_saved_joint(key, &ctx));
+        assert!(app.fastener_pair_eligible(&ctx, members));
+        app.switch_main_section(MainSection::Design, &ctx);
+        app.switch_main_section(MainSection::Joinery, &ctx);
+        assert_eq!(app.selected, BTreeSet::from(members));
+        assert!(app.fastener_pair_eligible(&ctx, members));
+        app.doc.model.edit_context = Some(a);
+        assert!(!app.fastener_pair_eligible(&ctx, members));
     }
 
     #[test]
