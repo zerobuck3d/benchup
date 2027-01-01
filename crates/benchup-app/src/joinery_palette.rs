@@ -97,9 +97,40 @@ pub(super) fn group_separator(ui: &mut egui::Ui) {
     ui.add(egui::Separator::default().spacing(8.));
 }
 
-pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
+use benchup_core::router::Settings as ProfileSettings;
+use router::library::{self, Library};
+
+#[derive(Clone, Copy)]
+enum JointTile<'a> {
+    Standard(JointKind),
+    Profile(&'a ProfileSettings),
+}
+
+impl<'a> JointTile<'a> {
+    fn label(self) -> &'a str {
+        match self {
+            Self::Standard(kind) => short_label(kind, false),
+            // Distinguish the fixed straight cutter from the existing
+            // ratio-based tongue-and-groove joint.
+            Self::Profile(p) if p.bit.as_ref().is_some_and(|b| b.name.is_empty() && b.joint()) => tr!("bits.straight"),
+            Self::Profile(p) => library::name(p),
+        }
+    }
+}
+
+pub(super) fn select_profile(settings: &mut JointSettings, mut profile: ProfileSettings) {
+    let Some(bit) = profile.bit.as_mut().filter(|bit| bit.paired()) else { return; };
+    // The edge brush's pass selection has no meaning for a two-board joint.
+    std::sync::Arc::make_mut(bit).cope = false;
+    settings.kind = JointKind::TongueGroove;
+    settings.matched = Some(profile);
+    settings.clearance = 0.;
+    settings.trim = TrimBoard::None;
+}
+
+pub(super) fn selector(ui: &mut egui::Ui, settings: &mut JointSettings, library: &Library) {
     use JointKind::*;
-    let choices = [
+    let standard = [
         MortiseTenon,
         Dowel,
         Domino,
@@ -114,20 +145,56 @@ pub(super) fn selector(ui: &mut egui::Ui, current: &mut JointKind) {
         TongueGroove,
         LooseTongue,
     ];
-    workshop_controls::tile_grid(ui, &choices, |kind| short_label(kind, false), |ui, kind, label, size| {
-        if workshop_controls::tile(
-            ui,
-            label,
-            *current == kind,
-            size,
-            |ui, rect, color| paint_kind(ui, kind, rect, color),
-        )
-        .on_hover_text(kind.label())
-        .clicked()
-        {
-            *current = kind;
+    group_heading(ui, tr!("joinery.type_heading"), None);
+    let mut choices: Vec<_> = library.joints().map(JointTile::Profile)
+        .chain(standard.into_iter().map(JointTile::Standard))
+        .chain(library.factory_joints().iter().map(JointTile::Profile))
+        .collect();
+
+    // A fitted or edited instance can have different dimensions. Prefer the
+    // exact library entry, then its name. Keep a project-only snapshot usable
+    // when opening a file on a computer without its original library.
+    let selected = if let Some(active) = settings.matched.as_ref() {
+        choices.iter().position(|tile| matches!(tile, JointTile::Profile(p) if *p == active))
+            .or_else(|| choices.iter().position(|tile| matches!(tile,
+                JointTile::Profile(p) if library::name(p) == library::name(active))))
+            .unwrap_or_else(|| {
+                choices.insert(0, JointTile::Profile(active));
+                0
+            })
+    } else {
+        choices.iter().position(|tile| matches!(tile, JointTile::Standard(kind) if *kind == settings.kind)).unwrap()
+    };
+    let mut picked = None;
+    let tiles: Vec<_> = choices.into_iter().enumerate().collect();
+    workshop_controls::tile_grid(ui, &tiles, |(_, tile)| tile.label(), |ui, (i, tile), label, size| {
+        let response = workshop_controls::tile(ui, label, i == selected, size, |ui, rect, color| {
+            match tile {
+                JointTile::Standard(kind) => paint_kind(ui, kind, rect, color),
+                JointTile::Profile(p) => {
+                    let width = (size.x - 10.).min(62.);
+                    library::section(ui, Rect::from_center_size(rect.center(), egui::vec2(width, rect.height())), p);
+                }
+            }
+        });
+        let title = match tile {
+            JointTile::Standard(kind) => kind.label(),
+            JointTile::Profile(p) => library::name(p),
+        };
+        if response.on_hover_text(title).clicked() && i != selected {
+            picked = Some(tile);
         }
     });
+    match picked {
+        Some(JointTile::Standard(kind)) => {
+            if settings.matched.take().is_some() {
+                settings.clearance = JointSettings::default().clearance;
+            }
+            settings.kind = kind;
+        }
+        Some(JointTile::Profile(p)) => select_profile(settings, p.clone()),
+        None => {}
+    }
 }
 
 fn dimension(

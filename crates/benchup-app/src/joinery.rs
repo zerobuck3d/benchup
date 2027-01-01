@@ -684,29 +684,6 @@ fn swap_joint_button(ui: &mut egui::Ui) -> egui::Response {
     ui.add_sized([ui.available_width(), 28.], egui::Button::new(tr!("joinery.swap_parts")))
 }
 
-fn library_selection(ui: &mut egui::Ui, settings: &mut JointSettings) {
-    let Some(profile) = &settings.matched else { return; };
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(54., 42.), Sense::hover());
-        router::library::section(ui, rect, profile);
-        ui.vertical(|ui| {
-            ui.text_strong(settings.title());
-            ui.text_weak(router::library::pair_label(profile));
-        });
-    });
-    if ui.add_sized([ui.available_width(), 28.], egui::Button::new(tr!("bits.standard"))).clicked() {
-        settings.matched = None;
-    }
-}
-
-fn joint_type(ui: &mut egui::Ui, settings: &mut JointSettings) {
-    library_selection(ui, settings);
-    if settings.matched.is_none() {
-        palette::group_heading(ui, tr!("joinery.type_heading"), None);
-        palette::selector(ui, &mut settings.kind);
-    }
-}
-
 // Keep exact dimensions unless the user explicitly fits a copy to thinner
 // boards or a shallower overlap. Keep the specified machining clearance.
 fn fit_library_joint(stock: benchup_core::joinery::JoineryOptions, settings: &JointSettings) -> Option<JointSettings> {
@@ -1373,23 +1350,10 @@ impl BenchUpApp {
         }
     }
 
-    pub(in crate::app) fn choose_library_joint(&mut self, mut profile: benchup_core::router::Settings) {
-        // Pass selection belongs to the edge brush only. Keep the joint
-        // independent of subsequent library edits and the active brush.
-        let Some(bit) = profile.bit.as_mut().filter(|bit| bit.paired()) else { return; };
-        std::sync::Arc::make_mut(bit).cope = false;
+    pub(in crate::app) fn choose_library_joint(&mut self, profile: benchup_core::router::Settings) {
         let dialog = &mut self.joinery_dialog;
-        dialog.preview = None;
-        dialog.pending = None;
         let settings = dialog.saved_edit.as_mut().map_or(&mut self.joinery.settings, |edit| &mut edit.settings);
-        *settings = JointSettings {
-            kind: JointKind::TongueGroove,
-            matched: Some(profile),
-            depth_axis: settings.depth_axis,
-            width_axis: settings.width_axis,
-            clearance: 0.,
-            ..Default::default()
-        };
+        palette::select_profile(settings, profile);
     }
 
     fn draft_settings(&self) -> &JointSettings {
@@ -1832,6 +1796,8 @@ impl BenchUpApp {
             if !self.selected.is_empty() {
                 ui.text_weak(tr!("joinery.select_exactly_two_boards_and_reopen_wood_joinery"));
             }
+            palette::group_separator(ui);
+            palette::selector(ui, &mut self.joinery.settings, &self.router.library);
             return;
         };
         self.library_button(ui);
@@ -1851,12 +1817,8 @@ impl BenchUpApp {
         if !eligible { warning(ui, self.fastener_pair_block_reason(&ctx, members)); }
         let revision = self.document_revision(&ctx);
         ui.add_enabled_ui(eligible, |ui| {
-            if self.joinery.settings.matched.is_some() {
-                if swap_joint_button(ui).clicked() { self.joinery.reverse = !self.joinery.reverse; }
-            } else {
-                ui.control_checkbox(&mut self.joinery.reverse, tr!("joinery.swap_first_and_second_boards"));
-            }
-            joint_type(ui, &mut self.joinery.settings);
+            ui.control_checkbox(&mut self.joinery.reverse, tr!("joinery.swap_first_and_second_boards"));
+            palette::selector(ui, &mut self.joinery.settings, &self.router.library);
             // Selection is sorted by object ID. A copied rail will sort after
             // its side, even when only the rail can take the stepped drill.
             if self.joinery.settings.kind == JointKind::PocketScrew && self.joinery_dialog.pocket_order.is_none() {
@@ -2483,10 +2445,10 @@ mod tests {
     #[test]
     fn joint_type_grid_exposes_every_profile_without_a_disclosure() {
         let ctx = egui::Context::default();
-        let mut current = JointKind::LooseTongue;
+        let mut current = JointSettings { kind: JointKind::LooseTongue, ..Default::default() };
         let output = ctx.run_test_ui(egui::RawInput::default(), |ui| {
             ui.set_width(280.);
-            palette::selector(ui, &mut current);
+            palette::selector(ui, &mut current, &Default::default());
         });
         let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),

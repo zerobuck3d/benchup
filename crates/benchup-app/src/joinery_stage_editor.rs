@@ -270,7 +270,7 @@ impl BenchUpApp {
         let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
 
         ui.add_enabled_ui(eligible, |ui| {
-            joint_type(ui, &mut edit.settings);
+            palette::selector(ui, &mut edit.settings, &self.router.library);
             fields(
                 ui,
                 self.doc.display.units,

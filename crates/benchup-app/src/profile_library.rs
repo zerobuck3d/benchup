@@ -93,6 +93,14 @@ impl Library {
         self.gap = self.gap.clamp(0., 1.);
     }
 
+    pub(in crate::app) fn joints(&self) -> impl Iterator<Item = &Settings> {
+        self.saved.iter().filter(|profile| paired(profile))
+    }
+
+    pub(in crate::app) fn factory_joints(&self) -> &[Settings] {
+        &self.sets
+    }
+
     pub(in crate::app) fn matching(&self, s: &Settings) -> Option<usize> {
         let bit = s.bit.as_ref()?;
         self.saved.iter().position(|item| {
@@ -1079,6 +1087,9 @@ impl BenchUpApp {
                 dialog.filter = 0;
                 dialog.working = sketch.draft.clone();
                 self.router.library.save(sketch.index, sketch.draft);
+                // The joint is now a normal type in the inspector. Leave the
+                // current draft alone until the user chooses its tile.
+                close = pair && self.main_section == MainSection::Joinery;
             } else if !cancel {
                 dialog.edit = Some(sketch);
             }
@@ -1137,7 +1148,7 @@ impl BenchUpApp {
                         modal.footer(|ui| {
                             close = ui.button(tr!("common.close")).clicked();
                             let pair = paired(&dialog.working);
-                            if pair {
+                            if pair && !from_joinery {
                                 use_joint = primary_button_with_icon(
                                     ui,
                                     tr!("bits.use_joint"),
@@ -1171,9 +1182,7 @@ impl BenchUpApp {
                     });
             close |= response.should_close();
             if use_joint {
-                if !from_joinery {
-                    self.switch_main_section(MainSection::Joinery, ctx);
-                }
+                self.switch_main_section(MainSection::Joinery, ctx);
                 self.choose_library_joint(dialog.working.clone());
                 close = true;
             } else if select {

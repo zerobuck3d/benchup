@@ -2463,7 +2463,7 @@ fn shaping_viewport_context_menu_only_offers_shaping_actions() {
 }
 
 #[test]
-fn shaping_library_creates_edits_and_arms_a_joint_from_joinery() {
+fn shaping_library_saves_joints_and_copies_directly_in_the_standard_joinery_grid() {
     use benchup_core::router::Pattern;
     let mut h = Harness::new();
     h.app.doc =
@@ -2488,20 +2488,27 @@ fn shaping_library_creates_edits_and_arms_a_joint_from_joinery() {
     };
     assert!(*joint);
     assert_eq!(nodes.len(), 3);
+    assert!(h.app.profile_dialog.is_none());
+    assert!(h.app.joinery.settings.matched.is_none());
+    click(&mut h, tr!("bits.library"));
     click(&mut h, tr!("context_menu.duplicate"));
     click(&mut h, tr!("bits.add"));
     click(&mut h, tr!("bits.save"));
     assert_eq!(h.app.router.library.saved[1], first);
     assert_ne!(h.app.router.library.saved[0].bit, first.bit);
-    let frame = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&frame, tr!("bits.use_shaping")).is_none());
-    click(&mut h, tr!("bits.use_joint"));
+    assert!(h.app.profile_dialog.is_none());
+    let copy = h.app.router.library.saved[0].clone();
+    click(&mut h, router::library::name(&copy));
     assert_eq!(h.app.main_section, MainSection::Joinery);
-    assert_eq!(h.app.joinery.settings.matched.as_ref(), Some(&h.app.router.library.saved[0]));
+    assert_eq!(h.app.joinery.settings.matched.as_ref(), Some(&copy));
+    click(&mut h, router::library::name(&first));
+    assert_eq!(h.app.joinery.settings.matched.as_ref(), Some(&first));
+    let dowel = benchup_core::joinery::JointKind::Dowel;
+    click(&mut h, dowel.label());
+    assert!(h.app.joinery.settings.matched.is_none());
+    assert_eq!(h.app.joinery.settings.kind, dowel);
     assert!(h.app.doc.model.routes.is_empty());
     assert!(h.app.doc.history.is_empty());
-    let frame = h.frame(vec![], egui::Modifiers::NONE);
-    assert!(find_text_position(&frame, tr!("bits.standard")).is_some());
 }
 
 #[test]
