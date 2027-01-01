@@ -2463,6 +2463,61 @@ fn shaping_viewport_context_menu_only_offers_shaping_actions() {
 }
 
 #[test]
+fn shaping_library_saves_joints_and_copies_directly_in_the_standard_joinery_grid() {
+    use benchup_core::router::Pattern;
+    let mut h = Harness::new();
+    h.app.doc =
+        crate::project_files::decode(include_bytes!("../../../assets/start/side-table.bup"))
+            .unwrap();
+    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
+    let click = |h: &mut Harness, label: &str| {
+        for _ in 0..3 {
+            h.frame(vec![], egui::Modifiers::NONE);
+        }
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        h.click(text_position(&frame, label));
+    };
+    click(&mut h, tr!("bits.library"));
+    click(&mut h, tr!("bits.new_set"));
+    click(&mut h, tr!("bits.joint"));
+    click(&mut h, tr!("bits.add"));
+    click(&mut h, tr!("bits.save"));
+    let first = h.app.router.library.saved[0].clone();
+    let Pattern::Matched { joint, nodes } = &first.bit.as_ref().unwrap().pattern else {
+        panic!()
+    };
+    assert!(*joint);
+    assert_eq!(nodes.len(), 3);
+    assert!(h.app.profile_dialog.is_none());
+    assert!(h.app.joinery.settings.matched.is_none());
+    click(&mut h, tr!("bits.library"));
+    click(&mut h, tr!("context_menu.duplicate"));
+    click(&mut h, tr!("bits.add"));
+    click(&mut h, tr!("bits.save"));
+    assert_eq!(h.app.router.library.saved[1], first);
+    assert_ne!(h.app.router.library.saved[0].bit, first.bit);
+    assert!(h.app.profile_dialog.is_none());
+    let copy = h.app.router.library.saved[0].clone();
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let standard = text_position(&frame, benchup_core::joinery::JointKind::Dowel.label());
+    let factory = text_position(&frame, tr!("bits.shaker"));
+    let custom = text_position(&frame, router::library::name(&first));
+    let library = text_position(&frame, tr!("bits.library"));
+    assert!(standard.y < factory.y && factory.y < custom.y && custom.y < library.y);
+    click(&mut h, router::library::name(&copy));
+    assert_eq!(h.app.main_section, MainSection::Joinery);
+    assert_eq!(h.app.joinery.settings.matched.as_ref(), Some(&copy));
+    click(&mut h, router::library::name(&first));
+    assert_eq!(h.app.joinery.settings.matched.as_ref(), Some(&first));
+    let dowel = benchup_core::joinery::JointKind::Dowel;
+    click(&mut h, dowel.label());
+    assert!(h.app.joinery.settings.matched.is_none());
+    assert_eq!(h.app.joinery.settings.kind, dowel);
+    assert!(h.app.doc.model.routes.is_empty());
+    assert!(h.app.doc.history.is_empty());
+}
+
+#[test]
 fn shaping_library_resizes_with_aligned_actions_and_selects_the_brush() {
     let mut h = Harness::new();
     h.app.main_section = MainSection::Shaping;
@@ -2482,7 +2537,7 @@ fn shaping_library_resizes_with_aligned_actions_and_selects_the_brush() {
         assert!((duplicate.y - new.y).abs() < 2., "{duplicate:?} {new:?}");
         distances.push(new.y - search.y);
         let footer = Rect::from_min_max(egui::pos2(800., new.y + 24.), egui::pos2(1300., 890.));
-        select = text_position_in(&output, tr!("tools.select"), footer);
+        select = text_position_in(&output, tr!("bits.single_pass"), footer);
     }
     assert!((distances[1] - distances[0] - 190.).abs() < 2., "{distances:?}");
     h.click(select);
@@ -8759,6 +8814,63 @@ fn parts_grouping_owns_pointer_input_in_each_parts_header() {
             assert_eq!(sidebar::remembered_section_open(&h.ctx, "outliner"), Some(false));
         }
     }
+}
+
+#[test]
+fn joinery_recommends_a_fit_above_the_types_only_for_oversized_joints() {
+    use benchup_core::router::{Pattern, Settings};
+    let mut h = Harness::new();
+    h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/start/tool-tote.bup")).unwrap();
+    h.app.selected = BTreeSet::from([559, 292]);
+    h.app.open_joinery(&h.ctx);
+    h.app.joinery.reverse = true;
+    let original = h.app.doc.model.clone();
+    let settle = |h: &mut Harness| {
+        for _ in 0..4 { h.frame(vec![], egui::Modifiers::NONE); }
+        h.frame(vec![], egui::Modifiers::NONE)
+    };
+    let button = tr!("bits.fit_stock");
+    assert!(find_text_position(&settle(&mut h), button).is_none());
+    let profile = Settings::matched_bit(Pattern::Shaker);
+    h.app.choose_library_joint(profile.clone());
+    let frame = settle(&mut h);
+    let fit = text_position(&frame, button);
+    let heading = text_position(&frame, &tr!("joinery.type_heading").to_uppercase());
+    assert!(fit.y < heading.y);
+    assert_eq!(h.app.joinery.settings.matched, Some(profile));
+    assert_eq!(h.app.doc.model, original);
+    // Scroll to the end of the types, then shrink the pane until the warning
+    // must move into the scroll area. Its action should remain reachable.
+    h.frame(vec![
+        egui::Event::PointerMoved(heading),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point, phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown, delta: egui::vec2(0., -500.),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ], egui::Modifiers::NONE);
+    for _ in 0..24 { h.frame(vec![], egui::Modifiers::NONE); }
+    assert_eq!(text_position(&settle(&mut h), button), fit);
+    h.size.y = 520.;
+    for _ in 0..24 { h.frame(vec![], egui::Modifiers::NONE); }
+    let frame = settle(&mut h);
+    let compact_fit = text_position(&frame, button);
+    assert!(compact_fit.y < text_position(&frame, tr!("common.apply")).y);
+    h.click(compact_fit);
+    h.size.y = 900.;
+    let frame = settle(&mut h);
+    assert!(find_text_position(&frame, button).is_none());
+    assert!((h.app.joinery.settings.matched.as_ref().unwrap().width - 0.004).abs() < 1e-8);
+    assert_eq!(h.app.doc.model, original);
+    h.click(text_position(&frame, tr!("common.apply")));
+    settle(&mut h);
+    assert!(h.app.doc.model.has_joinery_between([559, 292]));
+    let saved = h.app.doc.model.clone();
+    h.app.choose_library_joint(Settings::matched_bit(Pattern::Ogee));
+    let frame = settle(&mut h);
+    h.click(text_position(&frame, button));
+    assert!(find_text_position(&settle(&mut h), button).is_none());
+    assert_eq!(h.app.doc.model, saved);
 }
 
 #[test]

@@ -5007,7 +5007,7 @@ impl BenchUpApp {
                 (false, false) => tr!("app.orbiting_hold_shift_to_pan"),
             }
         } else if let Some(pick) = &self.joinery_dialog.board_pick {
-            return tr!("app.click_to_confirm_esc_to_cancel", pick.role()).into();
+            return tr!("app.click_to_confirm_esc_to_cancel", pick.role(self)).into();
         } else if self.paste_preview.is_some() {
             if self.tool == Tool::Move {
                 tr!("sidebar.click_to_place_the_component_escape_to_cancel")

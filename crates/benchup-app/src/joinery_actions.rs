@@ -18,7 +18,7 @@ impl BenchUpApp {
             .supported(&self.doc.model, revision, pair, &settings);
         self.joinery_dialog.orientations.entries[&pair]
             .stock
-            .is_some_and(|stock| !stock.has_face_contact() || settings.kind.supports_face_contact())
+            .is_some_and(|stock| !stock.has_face_contact() || settings.supports_face_contact())
             || self.draft_extension(pair).is_some()
     }
 
@@ -47,7 +47,7 @@ impl BenchUpApp {
         self.joinery_dialog.matching = peers;
     }
 
-    fn joint_draft_dirty(&self) -> bool {
+    pub(in crate::app) fn joint_draft_dirty(&self) -> bool {
         if let Some(edit) = &self.joinery_dialog.saved_edit {
             return edit.members != edit.original.members
                 || !matches!(&edit.original.operation, ConnectionOperation::Joinery(s) if *s == edit.settings);
@@ -81,6 +81,40 @@ impl BenchUpApp {
         ctx.request_repaint();
     }
 
+    // joint_pair_ready measures the current draft before laying out the editor.
+    // Only offer a fit when the proposed dimensions pass the contact checks.
+    fn fit_warning(&mut self, ui: &mut egui::Ui, reveal: bool) {
+        let Some(members) = self.joinery_edit_members() else { return; };
+        let Some(fitted) = self.joinery_dialog.orientations.entries.get(&members)
+            .and_then(|entry| entry.fitted.as_ref()) else { return; };
+        let profile = fitted.matched.as_ref().unwrap();
+        let units = self.doc.display.units;
+        let hint = tr!("bits.fit_hint",
+            width = units.format_workshop_length(profile.width),
+            depth = units.format_workshop_length(profile.depth));
+        let start = ui.next_widget_position();
+        let clicked = crate::theme::warning_card(ui, &hint, |ui| {
+            let colors = ControlPalette::for_ui(ui);
+            let button = crate::icons::labeled_button(
+                "dimension",
+                RichText::new(tr!("bits.fit_stock")).color(colors.surface).semibold(),
+                colors.surface,
+            ).fill(colors.ink).stroke(Stroke::NONE);
+            ui.add_sized([ui.available_width(), 32.], button.wrap()).clicked()
+        });
+        if reveal {
+            let rect = Rect::from_min_max(start, egui::pos2(ui.max_rect().right(), ui.next_widget_position().y));
+            ui.scroll_to_rect(rect, Some(egui::Align::Min));
+        }
+        if clicked {
+            let settings = self.joinery_dialog.saved_edit.as_mut()
+                .map_or(&mut self.joinery.settings, |edit| &mut edit.settings);
+            *settings = fitted.clone();
+            ui.ctx().request_repaint();
+        }
+        palette::group_separator(ui);
+    }
+
     pub(in crate::app) fn wood_joinery_panel(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
         self.stage_board_pickers(ui);
         if self.joinery_edit_members().is_some() {
@@ -89,6 +123,16 @@ impl BenchUpApp {
         let ready = self.joint_pair_ready(ui.ctx());
         let saved = self.joinery_edit_members().and_then(|pair| self.saved_joint_for_pair(pair));
         let has_footer = ready || saved.is_some();
+        // Pin the remedy next to the board pickers. In a short pane it must
+        // scroll with the fields so the fixed Apply and Revert actions still fit.
+        let can_fit = ready
+            && saved == self.joinery_dialog.saved_edit.as_ref().map(|edit| edit.id)
+            && self.joinery_edit_members().is_some_and(|pair|
+                self.joinery_dialog.orientations.entries[&pair].fitted.is_some());
+        let inline = can_fit && ui.available_height() < 380.;
+        let reveal = inline && !self.joinery_dialog.inline_fit;
+        self.joinery_dialog.inline_fit = inline;
+        if can_fit && !inline { self.fit_warning(ui, false); }
         let height = ui.available_height();
         let compact = height < 270.;
         let fixed_body = fill_pane
@@ -129,6 +173,7 @@ impl BenchUpApp {
                     .max_height((height - footer).max(0.)),
             )
             .show(&mut scroll_ui, |ui| {
+                if inline { self.fit_warning(ui, reveal); }
                 self.wood_joinery_contents(ui);
                 ui.add_space(6.);
             });
@@ -138,6 +183,7 @@ impl BenchUpApp {
             ));
             sidebar::remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
         } else {
+            if inline { self.fit_warning(ui, reveal); }
             self.wood_joinery_contents(ui);
         }
         let show_scope = self.joint_pair_ready(ui.ctx())

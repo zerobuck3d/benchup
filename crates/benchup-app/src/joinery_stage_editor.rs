@@ -7,12 +7,16 @@ pub(in crate::app) struct BoardPick {
 }
 
 impl BoardPick {
-    fn roles() -> [&'static str; 2] {
-        [tr!("core.joinery.first_board"), tr!("core.joinery.second_board")]
+    fn roles(app: &BenchUpApp) -> [&'static str; 2] {
+        match app.draft_settings().matched.as_ref().and_then(|profile| profile.bit.as_ref()) {
+            Some(bit) if bit.joint() => [tr!("bits.tongue"), tr!("router.groove")],
+            Some(_) => [tr!("bits.rail"), tr!("bits.stile")],
+            None => [tr!("core.joinery.first_board"), tr!("core.joinery.second_board")],
+        }
     }
 
-    pub(in crate::app) fn role(&self) -> &'static str {
-        Self::roles()[self.index]
+    pub(in crate::app) fn role(&self, app: &BenchUpApp) -> &'static str {
+        Self::roles(app)[self.index]
     }
 }
 
@@ -183,13 +187,15 @@ impl BenchUpApp {
     pub(super) fn stage_board_pickers(&mut self, ui: &mut egui::Ui) {
         use crate::inspector_table::{Column, InspectorTable};
 
-        if self.selected.is_empty() {
+        if self.joinery_dialog.members.is_none() && self.joinery.settings.matched.is_some() {
+            ui.text_weak(tr!("bits.choose_boards"));
+        } else if self.selected.is_empty() {
             crate::theme::warning_card(ui, tr!("joinery.select_connected_parts"), |_| {});
             ui.add_space(8.);
         }
         let ordered = self.joinery_board_slots();
         let mut table = InspectorTable::new(ui.available_width(), [Column::flex(1.); 2]);
-        for (index, role) in BoardPick::roles().into_iter().enumerate() {
+        for (index, role) in BoardPick::roles(self).into_iter().enumerate() {
             let mut label_id = None;
             let row = table.row(ui, ("stage_board", index), |column, cell| {
                 if column == 0 {
@@ -316,11 +322,13 @@ impl BenchUpApp {
             warning(ui, self.fastener_pair_block_reason(&ctx, original.members));
         }
         let revision = self.document_revision(&ctx);
-        let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
-
         ui.add_enabled_ui(eligible, |ui| {
-            palette::group_heading(ui, tr!("joinery.type_heading"), None);
-            palette::selector(ui, &mut edit.settings.kind);
+            let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
+            palette::selector(ui, &mut edit.settings, &self.router.library);
+        });
+        self.library_button(ui);
+        let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
+        ui.add_enabled_ui(eligible, |ui| {
             fields(
                 ui,
                 self.doc.display.units,
@@ -333,7 +341,7 @@ impl BenchUpApp {
                 None,
             );
         });
-        if ui.add_enabled(eligible, egui::Button::new(tr!("joinery.swap_parts"))).clicked() {
+        if ui.add_enabled_ui(eligible, swap_joint_button).inner.clicked() {
             edit.members.swap(0, 1);
         }
         let dirty = edit.members != original.members || &edit.settings != settings;

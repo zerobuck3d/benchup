@@ -2410,7 +2410,8 @@ mod preference_tests {
         bit.clearance = 0.00015;
         app.router.library = serde_json::from_value(serde_json::json!({
             "saved": [profile], "current":{"Personal":0}, "filter":2,
-            "view":1, "angles":[0.44,-0.7], "gap":0.4, "tool":2, "snap":false
+            "view":1, "angles":[0.44,-0.7], "gap":0.4, "tool":2, "snap":false,
+            "set_view":"Section", "new_joint":true, "new_shape":"Straight"
         })).unwrap();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
         let mut restored = BenchUpApp::with_document(Document::default(), None, true);

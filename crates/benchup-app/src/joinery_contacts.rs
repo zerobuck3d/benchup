@@ -226,7 +226,7 @@ impl BenchUpApp {
         self.refresh_contacts(ctx);
         let contacts = self.joinery_dialog.contacts.as_mut().unwrap();
         let model = &self.doc.model;
-        let face_contact = self.joinery.settings.kind.supports_face_contact();
+        let face_contact = self.joinery.settings.supports_face_contact();
         if contacts.matching.as_ref().is_none_or(|m| (m.members, m.axis, m.face_contact) != (members, axis, face_contact)) {
             let mut pairs = Vec::new();
             if let Some(shape) = rectangular_pair(model, members, axis) {
@@ -351,6 +351,29 @@ mod tests {
                 [345, 79], [399, 79],   // Handle supports to base.
             ]),
         );
+    }
+
+    #[test]
+    fn library_joint_fits_the_tool_tote_dividers_only_on_request() {
+        use benchup_core::router::{Pattern, Settings};
+        let mut app = tool_tote();
+        let ctx = egui::Context::default();
+        let members = [559, 292];
+        app.selected = BTreeSet::from(members);
+        app.open_joinery(&ctx);
+        app.set_joinery_board_order(members);
+        let profile = Settings::matched_bit(Pattern::Shaker);
+        app.choose_library_joint(profile.clone());
+        let stock = app.doc.model.prepare_joinery(members).unwrap();
+        assert!(stock.supported_axes(&app.joinery.settings).is_empty());
+        let fitted = fit_library_joint(stock, &app.joinery.settings).unwrap();
+        assert_eq!(app.joinery.settings.matched, Some(profile));
+        assert!((fitted.matched.as_ref().unwrap().width - 0.004).abs() < 1e-8);
+        app.joinery.settings = fitted;
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| app.wood_joinery_contents(ui));
+        assert!(app.apply_joint_preview(&ctx));
+        assert!(app.doc.model.has_joinery_between(members));
+        assert!(app.doc.model.evaluate_joinery().errors.is_empty());
     }
 
     #[test]
