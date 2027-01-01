@@ -126,9 +126,9 @@ pub(super) fn paint_section(
                 end - vec2(0., 12.),
                 if super::joint(s) {
                     if right {
-                        tr!("core.joinery.second_board")
-                    } else {
                         tr!("core.joinery.first_board")
+                    } else {
+                        tr!("core.joinery.second_board")
                     }
                 } else if right {
                     tr!("bits.rail")

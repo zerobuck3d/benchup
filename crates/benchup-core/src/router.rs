@@ -691,6 +691,20 @@ fn edge_faces<'a>(stock: &'a Model, edge: &crate::Edge) -> Vec<&'a crate::Face> 
         .collect()
 }
 
+pub(crate) fn library_ring(contour: &[DVec2], thickness: f64, scale: f64, pad: f64) -> Vec<DVec2> {
+    let mut ring = vec![
+        DVec2::new(-pad, -pad),
+        DVec2::new(thickness * scale + pad, -pad),
+    ];
+    ring.push(DVec2::new(
+        thickness * scale + pad,
+        contour.last().unwrap().x * scale,
+    ));
+    ring.extend(contour.iter().rev().map(|p| DVec2::new(p.y, p.x) * scale));
+    ring.push(DVec2::new(-pad, contour[0].x * scale));
+    ring
+}
+
 fn cutter(
     stock: &Model,
     surfaces: &[Polygon],
@@ -787,16 +801,7 @@ fn cutter(
         if !fits_face(top, inward, depth) || !fits_face(side, down, thickness - 2. * pad / scale) {
             return Err(tr!("router.profile_does_not_fit"));
         }
-        let mut ring = vec![
-            DVec2::new(-pad, -pad),
-            DVec2::new(thickness * scale + pad, -pad),
-        ];
-        ring.push(DVec2::new(
-            thickness * scale + pad,
-            contour.last().unwrap().x * scale,
-        ));
-        ring.extend(contour.iter().rev().map(|p| DVec2::new(p.y, p.x) * scale));
-        ring.push(DVec2::new(-pad, contour[0].x * scale));
+        let ring = library_ring(&contour, thickness, scale, pad);
         (down, inward, ring)
     } else {
         let boundary = settings.boundary(opening)?;
@@ -850,18 +855,32 @@ fn cutter(
     };
     let a = cap(a, -tangent);
     let b = cap(b, tangent);
-    let near: Vec<_> = offsets.iter().map(|offset| a + *offset).collect();
-    let far: Vec<_> = offsets.iter().map(|offset| b + *offset).collect();
-    let flip = u.cross(v).dot(tangent) < 0.;
+    sweep([a, b], [u, v], &ring, settings.bit.is_some(), first.color, eps)
+}
+
+/// Extrude a section along an edge or a joint seam in solid coordinates.
+pub(crate) fn sweep(
+    [a, b]: [DVec3; 2],
+    [u, v]: [DVec3; 2],
+    ring: &[DVec2],
+    library: bool,
+    color: Option<[u8; 3]>,
+    eps: f64,
+) -> Result<Vec<Polygon>, &'static str> {
+    let pad = -ring[0].y;
+    let offsets = ring.iter().map(|p| u * p.x + v * p.y);
+    let near: Vec<_> = offsets.clone().map(|offset| a + offset).collect();
+    let far: Vec<_> = offsets.clone().map(|offset| b + offset).collect();
+    let flip = u.cross(v).dot(b - a) < 0.;
     let mut result = Vec::new();
     let mut add = |mut ring: Vec<_>| {
         if flip {
             ring.reverse();
         }
-        result.push(Polygon::new(ring, first.color, eps).ok_or(tr!("router.profile_too_small"))?);
+        result.push(Polygon::new(ring, color, eps).ok_or(tr!("router.profile_too_small"))?);
         Ok::<_, &'static str>(())
     };
-    if settings.bit.is_some() {
+    if library {
         // Shoulders and recessed grooves can cross a triangle fan. Cap each
         // interval independently, as for drawn surface paths.
         for pair in ring[2..].windows(2) {

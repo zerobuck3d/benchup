@@ -172,10 +172,12 @@ impl BenchUpApp {
         let model = &self.doc.model;
         let mut picked = None;
         let mut hovered = None;
-        for (index, role) in [
-            tr!("core.joinery.first_board"),
-            tr!("core.joinery.second_board"),
-        ]
+        let roles = match self.draft_settings().matched.as_ref().and_then(|profile| profile.bit.as_ref()) {
+            Some(bit) if bit.joint() => [tr!("bits.tongue"), tr!("router.groove")],
+            Some(_) => [tr!("bits.rail"), tr!("bits.stile")],
+            None => [tr!("core.joinery.first_board"), tr!("core.joinery.second_board")],
+        };
+        for (index, role) in roles
         .into_iter()
         .enumerate()
         {
@@ -268,8 +270,7 @@ impl BenchUpApp {
         let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
 
         ui.add_enabled_ui(eligible, |ui| {
-            palette::group_heading(ui, tr!("joinery.type_heading"), None);
-            palette::selector(ui, &mut edit.settings.kind);
+            joint_type(ui, &mut edit.settings);
             fields(
                 ui,
                 self.doc.display.units,
@@ -282,7 +283,7 @@ impl BenchUpApp {
                 None,
             );
         });
-        if ui.add_enabled(eligible, egui::Button::new(tr!("joinery.swap_parts"))).clicked() {
+        if ui.add_enabled_ui(eligible, swap_joint_button).inner.clicked() {
             edit.members.swap(0, 1);
         }
         let dirty = edit.members != original.members || &edit.settings != settings;

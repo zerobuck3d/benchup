@@ -18,7 +18,7 @@ impl BenchUpApp {
             .supported(&self.doc.model, revision, pair, &settings);
         self.joinery_dialog.orientations.entries[&pair]
             .stock
-            .is_some_and(|stock| !stock.has_face_contact() || settings.kind.supports_face_contact())
+            .is_some_and(|stock| !stock.has_face_contact() || settings.supports_face_contact())
             || self.draft_extension(pair).is_some()
     }
 
@@ -84,6 +84,7 @@ impl BenchUpApp {
     pub(in crate::app) fn wood_joinery_panel(&mut self, ui: &mut egui::Ui, fill_pane: bool) {
         if self.joinery_edit_members().is_none() {
             self.library_button(ui);
+            library_selection(ui, &mut self.joinery.settings);
             palette::group_separator(ui);
         }
         if self.joinery_board_header(ui) {
@@ -136,7 +137,6 @@ impl BenchUpApp {
             )
             .show(&mut scroll_ui, |ui| {
                 self.wood_joinery_contents(ui);
-                self.library_button(ui);
                 ui.add_space(6.);
             });
             ui.advance_cursor_after_rect(Rect::from_min_max(
@@ -146,9 +146,6 @@ impl BenchUpApp {
             sidebar::remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
         } else {
             self.wood_joinery_contents(ui);
-            if self.joinery_edit_members().is_some() {
-                self.library_button(ui);
-            }
         }
         let show_scope = self.joint_pair_ready(ui.ctx())
             && (self.joinery_dialog.saved_edit.is_some()

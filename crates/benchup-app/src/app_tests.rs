@@ -2463,8 +2463,8 @@ fn shaping_viewport_context_menu_only_offers_shaping_actions() {
 }
 
 #[test]
-fn shaping_library_creates_edits_and_arms_a_set_from_joinery() {
-    use benchup_core::router::{Pattern, Profile};
+fn shaping_library_creates_edits_and_arms_a_joint_from_joinery() {
+    use benchup_core::router::Pattern;
     let mut h = Harness::new();
     h.app.doc =
         crate::project_files::decode(include_bytes!("../../../assets/start/side-table.bup"))
@@ -2493,20 +2493,15 @@ fn shaping_library_creates_edits_and_arms_a_set_from_joinery() {
     click(&mut h, tr!("bits.save"));
     assert_eq!(h.app.router.library.saved[1], first);
     assert_ne!(h.app.router.library.saved[0].bit, first.bit);
-    click(&mut h, tr!("bits.use_shaping"));
-    assert_eq!(h.app.main_section, MainSection::Shaping);
-    assert_eq!(h.app.shaping_brush_profile(), Some(Profile::Library));
-    assert_eq!(h.app.router.settings, h.app.router.library.saved[0]);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, tr!("bits.use_shaping")).is_none());
+    click(&mut h, tr!("bits.use_joint"));
+    assert_eq!(h.app.main_section, MainSection::Joinery);
+    assert_eq!(h.app.joinery.settings.matched.as_ref(), Some(&h.app.router.library.saved[0]));
     assert!(h.app.doc.model.routes.is_empty());
     assert!(h.app.doc.history.is_empty());
-
-    // A real project cut appears in both stages, and opens the same inspector.
-    h.app.doc.model.routes.insert(549, first.clone());
-    h.app.switch_main_section(MainSection::Joinery, &h.ctx);
-    click(&mut h, &first.title());
-    assert_eq!(h.app.main_section, MainSection::Shaping);
-    assert_eq!(h.app.doc.model.routes[&549], first);
-    assert!(h.app.doc.history.is_empty());
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, tr!("bits.standard")).is_some());
 }
 
 #[test]
@@ -2529,7 +2524,7 @@ fn shaping_library_resizes_with_aligned_actions_and_selects_the_brush() {
         assert!((duplicate.y - new.y).abs() < 2., "{duplicate:?} {new:?}");
         distances.push(new.y - search.y);
         let footer = Rect::from_min_max(egui::pos2(800., new.y + 24.), egui::pos2(1300., 890.));
-        select = text_position_in(&output, tr!("tools.select"), footer);
+        select = text_position_in(&output, tr!("bits.single_pass"), footer);
     }
     assert!((distances[1] - distances[0] - 190.).abs() < 2., "{distances:?}");
     h.click(select);

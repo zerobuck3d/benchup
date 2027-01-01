@@ -1,5 +1,5 @@
 //! Personal router bits live in inspector preferences. A project receives a
-//! snapshot only when a validated group of edge cuts is committed.
+//! snapshot when a joint or a validated group of edge cuts is committed.
 use super::*;
 use crate::modal::primary_button_with_icon;
 use benchup_core::{
@@ -159,7 +159,7 @@ fn joint(s: &Settings) -> bool {
     s.bit.as_ref().is_some_and(|b| b.joint())
 }
 
-fn pair_label(s: &Settings) -> &'static str {
+pub(in crate::app) fn pair_label(s: &Settings) -> &'static str {
     if joint(s) {
         tr!("bits.joint_set")
     } else {
@@ -278,7 +278,7 @@ fn glyph(kind: &'static str) -> egui::Atom<'static> {
     })
 }
 
-pub(super) fn action<'a>(kind: &'static str, label: &'a str) -> egui::Button<'a> {
+pub(in crate::app) fn action<'a>(kind: &'static str, label: &'a str) -> egui::Button<'a> {
     egui::Button::new((glyph(kind), label)).gap(4.)
 }
 
@@ -386,7 +386,22 @@ fn field(ui: &mut egui::Ui, key: &str, label: &str, value: &mut f64, unit: UnitS
     });
 }
 
+pub(in crate::app) fn joint_dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings) {
+    dimension_fields(ui, s, unit, true, false);
+    ui.control_checkbox(&mut s.reverse, tr!("router.reverse"));
+}
+
 fn dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings, editable: bool) {
+    dimension_fields(ui, s, unit, editable, true);
+}
+
+fn dimension_fields(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    unit: UnitSettings,
+    editable: bool,
+    show_stock: bool,
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.y = 18.;
         symbol(ui, "dimension", workshop_controls::muted(ui));
@@ -401,6 +416,9 @@ fn dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings, editable:
         ("offset", tr!("bits.offset"), &mut s.offset),
         ("clearance", tr!("bits.clearance"), &mut bit.clearance),
     ] {
+        if key == "stock" && !show_stock {
+            continue;
+        }
         if editable {
             field(ui, key, label, value, unit);
         } else {
@@ -647,6 +665,7 @@ impl Preferences {
         dialog: &mut Dialog,
         unit: UnitSettings,
         speed: f64,
+        joinery: bool,
     ) -> bool {
         workshop_controls::controls(ui);
         let available = ui.available_width().max(840.);
@@ -681,7 +700,9 @@ impl Preferences {
             ui.vertical(|ui| {
                 ui.set_width(side);
                 let valid = sidebar_scroll(ui, "bit_settings", true)
-                    .show(ui, |ui| self.profile_details(ui, &mut dialog.working, unit))
+                    .show(ui, |ui| {
+                        self.profile_details(ui, &mut dialog.working, unit, joinery)
+                    })
                     .inner;
                 ui.add(egui::Separator::default().horizontal().spacing(1.));
                 ui.horizontal(|ui| dialog.actions(ui, self.library.current, valid));
@@ -692,7 +713,13 @@ impl Preferences {
         .inner
     }
 
-    fn profile_details(&mut self, ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings) -> bool {
+    fn profile_details(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &mut Settings,
+        unit: UnitSettings,
+        joinery: bool,
+    ) -> bool {
         let lib = &mut self.library;
         ui.colored_label(
             Palette::for_ui(ui).accent,
@@ -703,7 +730,15 @@ impl Preferences {
             },
         );
         ui.text_heading(name(s));
-        pass(ui, s);
+        if joinery && paired(s) {
+            ui.label(if joint(s) {
+                tr!("bits.joint_roles")
+            } else {
+                tr!("bits.door_roles")
+            });
+        } else {
+            pass(ui, s);
+        }
         let (rect, r) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 85.), Sense::click());
         ui.painter()
@@ -893,6 +928,11 @@ impl Preferences {
 
 impl BenchUpApp {
     pub(in crate::app) fn open_profile_library(&mut self) {
+        if self.main_section == MainSection::Joinery
+            && !paired(&self.router.lookup(self.router.library.current))
+        {
+            self.router.library.current = Choice::Set(2);
+        }
         self.profile_dialog = Some(Dialog {
             working: self.router.lookup(self.router.library.current),
             ..Default::default()
@@ -1070,7 +1110,9 @@ impl BenchUpApp {
             }
             dialog.delete &= !remove && !response.should_close();
         } else {
+            let from_joinery = self.main_section == MainSection::Joinery;
             let mut select = false;
+            let mut use_joint = false;
             let mut valid = false;
             let response =
                 Modal::new("profile_library", 1160.)
@@ -1083,32 +1125,58 @@ impl BenchUpApp {
                         modal.body_with_scroll(
                             egui::ScrollArea::both().id_salt("profile_columns"),
                             |ui| {
-                                valid = self.router.library_body(ui, &mut dialog, unit, speed);
+                                valid = self.router.library_body(
+                                    ui,
+                                    &mut dialog,
+                                    unit,
+                                    speed,
+                                    from_joinery,
+                                );
                             },
                         );
                         modal.footer(|ui| {
                             close = ui.button(tr!("common.close")).clicked();
-                            let from_joinery = self.main_section == MainSection::Joinery;
-                            let label = if from_joinery {
-                                tr!("bits.use_shaping")
-                            } else {
-                                tr!("tools.select")
-                            };
-                            let blocked = from_joinery && self.joint_draft_dirty();
-                            let use_button = primary_button_with_icon(
-                                ui,
-                                label,
-                                valid && !blocked,
-                                Some(if from_joinery { "router" } else { "apply" }),
-                            );
-                            select = use_button.clicked();
-                            if blocked {
-                                use_button.on_disabled_hover_text(tr!("bits.finish_joint"));
+                            let pair = paired(&dialog.working);
+                            if pair {
+                                use_joint = primary_button_with_icon(
+                                    ui,
+                                    tr!("bits.use_joint"),
+                                    valid,
+                                    Some("connections/wood_joinery"),
+                                )
+                                .clicked();
+                            }
+                            if !pair || !from_joinery {
+                                let blocked = from_joinery && self.joint_draft_dirty();
+                                let button = if pair {
+                                    ui.add_enabled(valid, action("router", tr!("bits.single_pass")))
+                                } else {
+                                    primary_button_with_icon(
+                                        ui,
+                                        if from_joinery {
+                                            tr!("bits.use_shaping")
+                                        } else {
+                                            tr!("tools.select")
+                                        },
+                                        valid && !blocked,
+                                        Some(if from_joinery { "router" } else { "apply" }),
+                                    )
+                                };
+                                select = button.clicked();
+                                if blocked {
+                                    button.on_disabled_hover_text(tr!("bits.finish_joint"));
+                                }
                             }
                         });
                     });
             close |= response.should_close();
-            if select {
+            if use_joint {
+                if !from_joinery {
+                    self.switch_main_section(MainSection::Joinery, ctx);
+                }
+                self.choose_library_joint(dialog.working.clone());
+                close = true;
+            } else if select {
                 if self.main_section == MainSection::Joinery {
                     self.switch_main_section(MainSection::Shaping, ctx);
                 }

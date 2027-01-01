@@ -11,7 +11,6 @@ pub(super) struct ShapingLists {
     revision: Option<u64>,
     groups: Vec<BTreeSet<u64>>,
     route_revision: Option<u64>,
-    matched_groups: Vec<usize>,
     leaders: std::collections::BTreeMap<u64, u64>,
     drill_revision: Option<u64>,
     drill_geometry: benchup_core::drill::DrillGeometry,
@@ -45,12 +44,7 @@ impl ShapingLists {
         !self.drill_geometry.edges.is_empty()
     }
 
-    pub(super) fn matched_count(&self) -> usize {
-        self.matched_groups.len()
-    }
-
-    // Joinery needs the same grouped cuts, without scanning every sharp edge.
-    pub(super) fn update_routes(
+    fn update_routes(
         &mut self,
         model: &Model,
         entities: &renderer::EntityCache,
@@ -82,18 +76,6 @@ impl ShapingLists {
             groups.entry(key).or_insert_with(BTreeSet::new).insert(id);
         }
         self.groups = groups.into_values().collect();
-        self.matched_groups = self
-            .groups
-            .iter()
-            .enumerate()
-            .filter_map(|(i, edges)| {
-                model.routes[edges.first()?]
-                    .bit
-                    .as_ref()?
-                    .paired()
-                    .then_some(i)
-            })
-            .collect();
         self.route_revision = Some(revision);
         self.revision = None;
     }
@@ -359,43 +341,11 @@ impl BenchUpApp {
         }
     }
 
-    pub(super) fn matched_route_list(&mut self, ui: &mut egui::Ui, query: &str) -> bool {
-        let mut first = true;
-        let mut picked = None;
-        let blocked = self.joint_draft_dirty();
-        for &index in &self.shaping_lists.matched_groups {
-            let edges = &self.shaping_lists.groups[index];
-            let Some((row, _)) = self.route_row(ui, edges, query, first, blocked) else {
-                continue;
-            };
-            first = false;
-            if row.hovered() {
-                self.outliner_hover.extend(edges);
-            }
-            if row.clicked() {
-                picked = Some(edges.clone());
-            }
-            row.on_hover_text(tr!("bits.use_shaping"))
-                .on_disabled_hover_text(if blocked {
-                    tr!("bits.finish_joint")
-                } else {
-                    tr!("bits.use_shaping")
-                });
-        }
-        if let Some(edges) = picked {
-            self.switch_main_section(MainSection::Shaping, ui.ctx());
-            self.apply_shaping_menu_action(edges, router::ShapingMenuAction::Edit, ui.ctx());
-        }
-        !first
-    }
-
     fn route_row(
         &self,
         ui: &mut egui::Ui,
         edges: &BTreeSet<u64>,
         query: &str,
-        first_matched: bool,
-        blocked: bool,
     ) -> Option<(egui::Response, Option<u64>)> {
         let model = &self.doc.model;
         let entities = &self.outliner_cache.entities;
@@ -415,11 +365,8 @@ impl BenchUpApp {
             return None;
         }
 
-        if first_matched {
-            workshop_controls::group_heading(ui, tr!("bits.matched"), None);
-        }
         let state = entities.get(id);
-        let enabled = self.history_preview.is_none() && !state.hidden && !state.locked && !blocked;
+        let enabled = self.history_preview.is_none() && !state.hidden && !state.locked;
         let meters: f64 = edges
             .iter()
             .filter_map(|id| model.edges.get(id))
@@ -487,7 +434,7 @@ impl BenchUpApp {
             workshop_controls::group_heading(ui, tr!("shaping.edge_profiles"), None);
         }
         for edges in &self.shaping_lists.groups {
-            let Some((row, parent)) = self.route_row(ui, edges, &query, false, false) else { continue; };
+            let Some((row, parent)) = self.route_row(ui, edges, &query) else { continue; };
             matched = true;
             if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) {
                 self.outliner_hover.extend(edges);

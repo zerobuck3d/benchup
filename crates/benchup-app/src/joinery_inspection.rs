@@ -116,7 +116,7 @@ impl BenchUpApp {
             // A proposed new joint can require the stem first even before
             // the user enables stock extension.
             let proposed_extension = if saved.is_none() {
-                orientation.extension_for(key.settings.kind).map(JoineryExtension::options)
+                orientation.extension_for(&key.settings).map(JoineryExtension::options)
             } else {
                 None
             };
@@ -126,7 +126,7 @@ impl BenchUpApp {
                 Some(JointFault::ReversedTee)
             } else {
                 // A failed cut on a usable seam does not need more overlap.
-                (key.extension.is_some() || (key.settings.kind.supports_face_contact()
+                (key.extension.is_some() || (key.settings.supports_face_contact()
                     && options.is_some_and(|stock| stock.has_face_contact())))
                     .then_some(JointFault::InvalidCut)
             };
