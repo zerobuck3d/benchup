@@ -953,6 +953,10 @@ impl BenchUpApp {
     }
 
     pub(in crate::app) fn library_button(&mut self, ui: &mut egui::Ui) {
+        if self.main_section == MainSection::Joinery {
+            // Keep the visible tile gap even in Joinery's compact inspector.
+            ui.add_space((workshop_controls::ITEM_SPACING_Y - ui.spacing().item_spacing.y).max(0.));
+        }
         let icon = egui::Atom::paint(Vec2::splat(17.), |ui, a| {
             crate::stroke_icons::paint(
                 ui.painter(),
