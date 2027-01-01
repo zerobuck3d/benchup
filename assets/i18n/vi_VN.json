@@ -295,6 +295,7 @@
   "bits.joint_roles": "Tấm thứ nhất · Lưỡi\nTấm thứ hai · Rãnh",
   "bits.door_roles": "Tấm thứ nhất · Đố ngang (lưỡi)\nTấm thứ hai · Đố đứng (rãnh)",
   "bits.single_pass": "Dùng một đường cắt",
+  "bits.fit_hint": "Mối ghép quá lớn so với hai tấm này. Hãy thử rãnh {width} × {depth}.",
   "bits.fit_stock": "Chỉnh mối ghép vừa hai tấm",
   "bits.new_set": "Mối ghép mới",
   "bits.edit_set": "Sửa mối ghép",

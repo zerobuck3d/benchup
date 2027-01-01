@@ -295,6 +295,7 @@
   "bits.joint_roles": "Primeira peça · Lingueta\nSegunda peça · Canal",
   "bits.door_roles": "Primeira peça · Travessa (lingueta)\nSegunda peça · Montante (canal)",
   "bits.single_pass": "Usar um único corte",
+  "bits.fit_hint": "A junta é grande demais para estas peças. Tente um canal de {width} × {depth}.",
   "bits.fit_stock": "Ajustar a junta às peças",
   "bits.new_set": "Nova junta",
   "bits.edit_set": "Editar junta",

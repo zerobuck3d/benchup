@@ -267,10 +267,13 @@ impl BenchUpApp {
             warning(ui, self.fastener_pair_block_reason(&ctx, original.members));
         }
         let revision = self.document_revision(&ctx);
-        let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
-
         ui.add_enabled_ui(eligible, |ui| {
+            let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
             palette::selector(ui, &mut edit.settings, &self.router.library);
+        });
+        self.library_button(ui);
+        let edit = self.joinery_dialog.saved_edit.as_mut().unwrap();
+        ui.add_enabled_ui(eligible, |ui| {
             fields(
                 ui,
                 self.doc.display.units,

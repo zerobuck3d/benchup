@@ -146,9 +146,9 @@ pub(super) fn selector(ui: &mut egui::Ui, settings: &mut JointSettings, library:
         LooseTongue,
     ];
     group_heading(ui, tr!("joinery.type_heading"), None);
-    let mut choices: Vec<_> = library.joints().map(JointTile::Profile)
-        .chain(standard.into_iter().map(JointTile::Standard))
+    let mut choices: Vec<_> = standard.into_iter().map(JointTile::Standard)
         .chain(library.factory_joints().iter().map(JointTile::Profile))
+        .chain(library.joints().map(JointTile::Profile))
         .collect();
 
     // A fitted or edited instance can have different dimensions. Prefer the
@@ -159,8 +159,8 @@ pub(super) fn selector(ui: &mut egui::Ui, settings: &mut JointSettings, library:
             .or_else(|| choices.iter().position(|tile| matches!(tile,
                 JointTile::Profile(p) if library::name(p) == library::name(active))))
             .unwrap_or_else(|| {
-                choices.insert(0, JointTile::Profile(active));
-                0
+                choices.push(JointTile::Profile(active));
+                choices.len() - 1
             })
     } else {
         choices.iter().position(|tile| matches!(tile, JointTile::Standard(kind) if *kind == settings.kind)).unwrap()

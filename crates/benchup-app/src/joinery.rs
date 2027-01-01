@@ -57,6 +57,7 @@ pub(super) struct Dialog {
     framed_members: Option<[u64; 2]>,
     pub(super) separation: f64,
     orientations: OrientationCache,
+    inline_fit: bool,
     diagnostics: EditorDiagnostics,
     pub members: Option<[u64; 2]>,
     preview: Option<Preview>,
@@ -239,6 +240,7 @@ struct OrientationEntry {
     settings: JointSettings,
     supported: Vec<(usize, usize)>,
     extended_supported: Vec<(usize, usize)>,
+    fitted: Option<JointSettings>,
 }
 
 impl OrientationEntry {
@@ -251,6 +253,9 @@ impl OrientationEntry {
 
     fn update_supported(&mut self, settings: &JointSettings) {
         self.supported = self.stock.map_or_else(Vec::new, |stock| stock.supported_axes(settings));
+        self.fitted = if settings.matched.is_some() && self.supported.is_empty() {
+            self.stock.and_then(|stock| fit_library_joint(stock, settings))
+        } else { None };
         self.extended_supported = self.extension.map_or_else(Vec::new, |extension| {
             let mut axes = extension.options().supported_axes(settings);
             if let Some(index) = axes.iter().position(|&axes| axes == extension.preferred_orientation) {
@@ -284,6 +289,7 @@ impl OrientationCache {
                 settings: settings.clone(),
                 supported: Vec::new(),
                 extended_supported: Vec::new(),
+                fitted: None,
             };
             entry.update_supported(settings);
             entry
@@ -753,10 +759,7 @@ fn fields(ui: &mut egui::Ui, units: UnitSettings, settings: &mut JointSettings, 
     };
     // Orient even an oversized draft to the seam, so its error describes the
     // dimensions to adjust. Never change the actual dimensions until clicked.
-    let fitted = if supported.is_empty() && settings.matched.is_some() {
-        stock.and_then(|stock| fit_library_joint(stock, settings))
-    } else { None };
-    let mut selected = fitted.as_ref().map_or((settings.depth_axis, settings.width_axis),
+    let mut selected = entry.fitted.as_ref().map_or((settings.depth_axis, settings.width_axis),
         |fit| (fit.depth_axis, fit.width_axis));
     let contact_error = stock.and_then(|stock| stock.validate_contact(settings).err());
     if (new_joint || settings.matched.is_some() || contact_error.is_none()) && !supported.contains(&selected) {
@@ -784,23 +787,15 @@ fn fields(ui: &mut egui::Ui, units: UnitSettings, settings: &mut JointSettings, 
         tr!("joinery.orientation_width_help"), selected.1,
         std::array::from_fn(|axis| supported.contains(&(selected.0, axis))),
     );
-    if let Some(fitted) = fitted {
-        let profile = fitted.matched.as_ref().unwrap();
-        ui.text_weak(format!("{} · {} × {}", tr!("router.groove"),
-            units.format_workshop_length(profile.width), units.format_workshop_length(profile.depth)));
-        if ui.add_sized([ui.available_width(), 30.], router::library::action("dimension", tr!("bits.fit_stock"))).clicked() {
-            *settings = fitted;
-            selected = (settings.depth_axis, settings.width_axis);
-            ui.ctx().request_repaint();
-        }
-    } else if supported.is_empty() {
+    // The fit warning above the grid already explains an oversized profile.
+    if supported.is_empty() && entry.fitted.is_none() {
         let screw_error = stock.and_then(|stock| stock.screw_error(settings));
         ui.text_weak(contact_error.or(screw_error).unwrap_or(if stock.is_some() {
             tr!("joinery.no_supported_orientation")
         } else {
             tr!("joinery.no_overlap")
         }));
-    } else if !supported.contains(&selected) && let Some(error) = contact_error {
+    } else if !supported.is_empty() && !supported.contains(&selected) && let Some(error) = contact_error {
         ui.text_weak(error);
     }
     (settings.depth_axis, settings.width_axis) = selected;
@@ -1798,10 +1793,9 @@ impl BenchUpApp {
             }
             palette::group_separator(ui);
             palette::selector(ui, &mut self.joinery.settings, &self.router.library);
+            self.library_button(ui);
             return;
         };
-        self.library_button(ui);
-        palette::group_separator(ui);
         let saved = self.saved_joint_for_pair(members)
             .map(|id| (id, self.doc.model.connections[&id].clone()));
         if let Some((id,joint)) = saved {
@@ -1819,6 +1813,9 @@ impl BenchUpApp {
         ui.add_enabled_ui(eligible, |ui| {
             ui.control_checkbox(&mut self.joinery.reverse, tr!("joinery.swap_first_and_second_boards"));
             palette::selector(ui, &mut self.joinery.settings, &self.router.library);
+        });
+        self.library_button(ui);
+        ui.add_enabled_ui(eligible, |ui| {
             // Selection is sorted by object ID. A copied rail will sort after
             // its side, even when only the rail can take the stepped drill.
             if self.joinery.settings.kind == JointKind::PocketScrew && self.joinery_dialog.pocket_order.is_none() {
@@ -1853,7 +1850,9 @@ impl BenchUpApp {
         if self.inspect_joint(revision).is_some() && valid {
             warning(ui, self.defect_message());
         }
-        if let Some(Preview { result: Err(error), .. }) = &self.joinery_dialog.preview {
+        if let Some(Preview { members, result: Err(error), .. }) = &self.joinery_dialog.preview
+            && self.joinery_dialog.orientations.entries.get(members).is_none_or(|entry| entry.fitted.is_none())
+        {
             warning(ui, error);
         }
     }

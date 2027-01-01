@@ -295,6 +295,7 @@
   "bits.joint_roles": "First board · Tongue\nSecond board · Groove",
   "bits.door_roles": "First board · Rail (tongue)\nSecond board · Stile (groove)",
   "bits.single_pass": "Use one cut",
+  "bits.fit_hint": "This joint is too large for these boards. Try a {width} × {depth} groove.",
   "bits.fit_stock": "Fit joint to these boards",
   "bits.new_set": "New joint",
   "bits.edit_set": "Edit joint",

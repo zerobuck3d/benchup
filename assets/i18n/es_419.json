@@ -295,6 +295,7 @@
   "bits.joint_roles": "Primera pieza · Lengüeta\nSegunda pieza · Ranura",
   "bits.door_roles": "Primera pieza · Travesaño (lengüeta)\nSegunda pieza · Montante (ranura)",
   "bits.single_pass": "Usar un solo corte",
+  "bits.fit_hint": "La unión es demasiado grande para estas piezas. Prueba con una ranura de {width} × {depth}.",
   "bits.fit_stock": "Adaptar la unión a las piezas",
   "bits.new_set": "Nueva unión",
   "bits.edit_set": "Editar unión",

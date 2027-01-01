@@ -295,6 +295,7 @@
   "bits.joint_roles": "Prima tavola · Linguetta\nSeconda tavola · Scanalatura",
   "bits.door_roles": "Prima tavola · Traversa (linguetta)\nSeconda tavola · Montante (scanalatura)",
   "bits.single_pass": "Usa un solo taglio",
+  "bits.fit_hint": "Il giunto è troppo grande per queste tavole. Prova una scanalatura di {width} × {depth}.",
   "bits.fit_stock": "Adatta il giunto alle tavole",
   "bits.new_set": "Nuovo giunto",
   "bits.edit_set": "Modifica giunto",

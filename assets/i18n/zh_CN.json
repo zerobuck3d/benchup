@@ -295,6 +295,7 @@
   "bits.joint_roles": "第一块板 · 榫舌\n第二块板 · 榫槽",
   "bits.door_roles": "第一块板 · 横档（榫舌）\n第二块板 · 竖框（榫槽）",
   "bits.single_pass": "使用单次切削",
+  "bits.fit_hint": "接头尺寸过大，不适合这两块板。请尝试使用 {width} × {depth} 的槽。",
   "bits.fit_stock": "按板材调整接头",
   "bits.new_set": "新建接头",
   "bits.edit_set": "编辑接头",
