@@ -363,6 +363,7 @@
   "bits.next": "Điểm tiếp theo",
   "bits.add": "Thêm điểm",
   "bits.anchors": "Biên dạng cần cả hai điểm đầu và cuối.",
+  "bits.minimum_points": "Biên dạng cần ít nhất hai điểm.",
   "bits.orbit": "Kéo để xoay · Nhấp đúp để đặt lại",
   "rel.coincident": "Trùng nhau",
   "rel.parallel": "Song song",

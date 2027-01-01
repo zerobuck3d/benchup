@@ -363,6 +363,7 @@
   "bits.next": "Next point",
   "bits.add": "Add point",
   "bits.anchors": "Keep both end points to define the profile.",
+  "bits.minimum_points": "A profile needs at least two points.",
   "bits.orbit": "Drag to orbit · Double-click to reset",
   "rel.coincident": "Coincident",
   "rel.parallel": "Parallel",

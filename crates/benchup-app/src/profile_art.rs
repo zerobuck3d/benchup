@@ -273,9 +273,8 @@ pub(super) fn draw(
         if let Some((i, _)) = hit {
             *index = i;
             *drag = r.drag_started();
-            if r.secondary_clicked() && i > 0 && i + 1 < nodes.len() {
-                nodes.remove(i);
-                *index -= 1;
+            if r.secondary_clicked() {
+                remove_point(nodes, index);
             }
         } else if (lib.tool != 0 || r.double_clicked())
             && !r.secondary_clicked()
@@ -297,14 +296,11 @@ pub(super) fn draw(
     if r.drag_stopped() || !r.dragged() {
         *drag = false;
     }
-    if *drag
-        && *index + 1 < nodes.len()
-        && let Some(pos) = r.interact_pointer_pos()
-    {
+    if *drag && let Some(pos) = r.interact_pointer_pos() {
         let v = cursor(pos);
         let i = *index;
         nodes[i].depth = v.depth;
-        if i > 0 {
+        if i > 0 && i + 1 < nodes.len() {
             nodes[i].height = v.height.max(nodes[i - 1].height).min(nodes[i + 1].height);
         }
     }

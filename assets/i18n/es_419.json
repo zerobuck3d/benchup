@@ -363,6 +363,7 @@
   "bits.next": "Punto siguiente",
   "bits.add": "Añadir punto",
   "bits.anchors": "El perfil necesita ambos extremos.",
+  "bits.minimum_points": "Un perfil debe tener al menos dos puntos.",
   "bits.orbit": "Arrastra para girar · Doble clic para restablecer",
   "rel.coincident": "Coincidente",
   "rel.parallel": "Paralela",

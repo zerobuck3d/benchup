@@ -363,6 +363,7 @@
   "bits.next": "Point suivant",
   "bits.add": "Ajouter un point",
   "bits.anchors": "Les deux extrémités sont nécessaires au tracé.",
+  "bits.minimum_points": "Un profil doit comporter au moins deux points.",
   "bits.orbit": "Glissez pour faire pivoter · Double-cliquez pour réinitialiser",
   "rel.coincident": "Coïncidence",
   "rel.parallel": "Parallélisme",
