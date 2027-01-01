@@ -112,6 +112,11 @@ impl EdgeRelation {
         }
     }
 
+    pub(crate) fn localize(&mut self, model: &Model) {
+        self.gap = self.gap(model);
+        self.variable = None;
+    }
+
     pub fn gap(&self, model: &Model) -> f64 {
         self.variable
             .as_ref()
@@ -637,7 +642,7 @@ impl Model {
         )
     }
 
-    fn capture_relation(
+    pub(crate) fn capture_relation(
         &self,
         source: u64,
         reference: u64,

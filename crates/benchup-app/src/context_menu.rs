@@ -12,6 +12,9 @@ pub(super) enum ContextAction {
     CloseContext,
     Group,
     Component,
+    SaveTemplate,
+    EditTemplate,
+    MakeUnique,
     Ungroup,
     Explode,
     Cut,
@@ -152,6 +155,9 @@ impl BenchUpApp {
             Delete if !locked => self.erase_selected(ctx),
             Group => self.begin_object_creation(ctx, false),
             Component => self.begin_object_creation(ctx, true),
+            SaveTemplate => self.edit_template(ctx, false),
+            EditTemplate => self.edit_template(ctx, true),
+            MakeUnique => self.make_part_unique(ctx),
             Paste | PasteInPlace => {
                 let Some(clipboard) = self.clipboard.clone() else {
                     return;
@@ -387,7 +393,7 @@ impl BenchUpApp {
                 ContextAction::EditText => Some("text"),
                 ContextAction::CloseContext => Some("close"),
                 ContextAction::Group => Some("group"),
-                ContextAction::Component => Some("component"),
+                ContextAction::Component | ContextAction::SaveTemplate | ContextAction::EditTemplate | ContextAction::MakeUnique => Some("component"),
                 ContextAction::AutomaticFasteners => Some("connections/fasteners"),
                 ContextAction::WoodJoinery => Some("connections/wood_joinery"),
                 ContextAction::Cut => Some("cut"),
@@ -453,6 +459,13 @@ impl BenchUpApp {
             }
             item(ui, tr!("context_menu.make_group"), editable, ContextAction::Group);
             item(ui, tr!("context_menu.create_component"), editable, ContextAction::Component);
+            if self.main_section == MainSection::Design && self.can_save_template() {
+                item(ui, tr!("kit.save"), editable, ContextAction::SaveTemplate);
+                if self.selected_part_id().and_then(|id|self.doc.model.part(id)).and_then(|p|p.link).is_some() {
+                    item(ui, tr!("kit.edit"), editable, ContextAction::EditTemplate);
+                    item(ui, tr!("kit.unique"), editable, ContextAction::MakeUnique);
+                }
+            }
             item(ui, tr!("context_menu.ungroup"), editable && groups, ContextAction::Ungroup);
             item(ui, tr!("context_menu.explode"), editable && objects, ContextAction::Explode);
             if self.quick_flip_visible() {

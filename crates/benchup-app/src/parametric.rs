@@ -35,7 +35,9 @@ impl Kind {
         match c {
             Constraint::Overall { .. } => Self::Overall,
             Constraint::EqualSpacing(_) => Self::EqualSpacing,
-            Constraint::Length(_) | Constraint::Variable(_) => Self::Length,
+            Constraint::Component { .. } | Constraint::Length(_) | Constraint::Variable(_) => {
+                Self::Length
+            }
             Constraint::Direction(_) => Self::Direction,
             Constraint::Plane { .. } => Self::Plane,
             Constraint::Fixed(_) => Self::Fixed,
@@ -293,6 +295,11 @@ impl RelationOverlay {
 impl BenchUpApp {
     pub(super) fn has_constraint(&self, id: u64) -> bool {
         self.doc.model.constraints.contains_key(&id)
+            || (self.doc.model.objects.contains_key(&id)
+                && self.doc.model.constraints.iter().any(|(edge, c)| {
+                    matches!(c, Constraint::Component { owner, .. }
+                        if *owner == id || self.doc.model.objects[&id].entities.contains(edge))
+                }))
             || self.doc.model.relations.contains_key(&id)
             || self.doc.model.relations.values().any(|r| r.contains(id))
     }

@@ -23,6 +23,8 @@ pub struct StockMaterial {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Object {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parametric: Option<std::sync::Arc<crate::component_recipes::Part>>,
     pub id: u64,
     pub name: String,
     #[serde(default)]
@@ -477,6 +479,25 @@ impl Model {
             self.image_assets.get(&image.asset).map(|asset| (image.asset, asset.clone()))).collect();
         let used: BTreeSet<_> = copy.edges.values().flat_map(|e| [e.a, e.b]).collect();
         copy.vertices = subset(&self.vertices, &used);
+        // Keep recipe handles only with their assembly, never on a detached board.
+        for (&id, rule) in &self.constraints {
+            if let crate::Constraint::Component {
+                owner, variable, ..
+            } = rule
+                && ids.contains(owner)
+                && ids.contains(&id)
+            {
+                copy.constraints.insert(id, rule.clone());
+                if let Some(name) = variable
+                    && let Some(length) = self.length_variables.get(name)
+                {
+                    copy.length_variables.insert(name.clone(), *length);
+                }
+            }
+        }
+        if copy.objects.values().any(|o| o.parametric.is_some()) {
+            copy.capture_rules(self, DVec3::ZERO);
+        }
         // Resolve attached positions against the complete source before the
         // second synchronization drops weights outside the copied selection.
         for dimension in copy.dimensions.values_mut() {
@@ -665,6 +686,32 @@ impl Model {
                 .collect();
             self.objects.insert(o.id, o);
         }
+        for (&edge, rule) in &source.constraints {
+            if let crate::Constraint::Component {
+                owner,
+                parameter,
+                variable,
+            } = rule
+                && let (Some(&key), Some(&owner)) = (ids.get(&edge), ids.get(owner))
+            {
+                // A clipboard or library item never imports a foreign project variable.
+                let variable = variable.clone().filter(|name| {
+                    self.length_variables.contains_key(name)
+                        && self.length_variables.get(name) == source.length_variables.get(name)
+                });
+                self.constraints.insert(
+                    key,
+                    crate::Constraint::Component {
+                        owner,
+                        parameter: *parameter,
+                        variable,
+                    },
+                );
+            }
+        }
+        if source.objects.values().any(|o| o.parametric.is_some()) {
+            self.copy_internal_rules(source, &ids, offset);
+        }
         for fitting in source.fittings.values() {
             if let Some(copy) = fitting.remap(&ids) {
                 let key = self.id();
@@ -821,6 +868,7 @@ impl Model {
                 transform: Some(crate::InstanceTransform::default()),
                 grain_axis: None,
                 joinery_axes: None,
+                parametric: None,
                 name: if name.trim().is_empty() {
                     if component { tr!("core.objects.component") } else { tr!("core.objects.group") }.into()
                 } else {

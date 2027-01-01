@@ -85,6 +85,8 @@ mod construction_guides;
 mod clipboard;
 #[path = "context_menu.rs"]
 mod context_menu;
+#[path = "component_library.rs"]
+mod component_library;
 #[path = "currency.rs"]
 mod currency;
 #[path = "cnc_stage.rs"]
@@ -416,6 +418,7 @@ struct Gesture {
 }
 
 struct Modeling {
+    component_move: Option<component_library::ComponentMove>,
     base: Model,
     entities: BTreeSet<u64>,
     face: Option<u64>,
@@ -679,6 +682,7 @@ pub struct BenchUpApp {
     constraint_sheet_position: Option<[f32; 2]>,
     tags_menu_open: bool,
     component_library_open: bool,
+    kits: component_library::Library,
     inspector: bool,
     inspector_width: f32,
     left_inspector_width: f32,
@@ -965,6 +969,7 @@ impl BenchUpApp {
             constraint_sheet_position: None,
             tags_menu_open: false,
             component_library_open: false,
+            kits: Default::default(),
             inspector: true,
             inspector_width: 300.,
             left_inspector_width: 300.,
@@ -1064,6 +1069,8 @@ impl BenchUpApp {
         }
     }
     fn changed(&mut self, ctx: &egui::Context) {
+        self.kits.editor = None;
+        self.kits.live = None;
         if !self.doc.model.objects.is_empty() {
             self.deferred_section = None;
         }
@@ -1222,6 +1229,8 @@ impl BenchUpApp {
         self.length_input.clear();
         self.gesture = None;
         self.paste_preview = None;
+        self.kits.placement = None;
+        self.kits.dragging = false;
     }
     fn part_edit_mode_available(&self) -> bool {
         self.main_section != MainSection::Joinery
@@ -1397,6 +1406,8 @@ impl BenchUpApp {
         self.modeling = None;
         self.gesture = None;
         self.paste_preview = None;
+        self.kits.placement = None;
+        self.kits.dragging = false;
         self.line_start = None;
         self.grain_anchor = None;
         self.line_group = None;
@@ -2454,6 +2465,7 @@ impl BenchUpApp {
         }
         let rotation = (self.tool == Tool::Rotate).then(|| self.rotation_at(anchor, ray));
         self.modeling = Some(Modeling {
+            component_move: self.begin_component_move(),
             base: self.doc.model.clone(),
             entities: self.selected.clone(),
             face: face_id,
@@ -2671,6 +2683,13 @@ impl BenchUpApp {
                 .filter(|_| self.tool == Tool::Scale)
                 .and_then(|edit| edit.scale_grip.and_then(|grip| grip.constraint))
         });
+        if let Some(edit) = self.modeling.as_mut().filter(|e| e.component_move.is_some()) {
+            edit.pointer = pos;
+            let ray = self.doc.camera.ray(dv(pos - self.viewport.min), dv(self.viewport.size()));
+            if edit.preview_opening(ray, constraint.is_some() || !self.length_input.trim().is_empty()) {
+                return;
+            }
+        }
         if self.tool == Tool::Scale {
             let input = scale_tool::Input::capture(self, pos, constraint);
             if let Some(edit) = self.modeling.as_mut() {
@@ -3055,6 +3074,9 @@ impl BenchUpApp {
         if self.tool == Tool::Rotate && self.choose_rotation_reference(ctx) {
             return;
         }
+        if self.commit_component_move(ctx) {
+            return;
+        }
         let Some(edit) = self.modeling.as_ref() else {
             return;
         };
@@ -3430,6 +3452,10 @@ impl BenchUpApp {
             self.component_library_open = false;
             return;
         }
+        if ctx.input(|i| i.key_pressed(Key::Escape))
+            && (self.kits.editor.take().is_some() || self.kits.live.take().is_some()) {
+            return;
+        }
         if self.relationships.is_some() && !egui::Popup::is_any_open(ctx)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
@@ -3440,6 +3466,10 @@ impl BenchUpApp {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if self.placing_component() {
+                self.cancel_component_placement();
+                return;
+            }
             if self.pending_relation.is_some() {
                 self.cancel_relation(ctx);
                 return;
@@ -3490,6 +3520,8 @@ impl BenchUpApp {
             self.notice = None;
             self.help = false;
             self.paste_preview = None;
+            self.kits.placement = None;
+            self.kits.dragging = false;
             self.object_creation = None;
             self.object_rename = None;
             self.text_editor = None;
@@ -5001,6 +5033,11 @@ impl BenchUpApp {
                 (false, true) => tr!("app.orbiting_release_shift_to_pan"),
                 (false, false) => tr!("app.orbiting_hold_shift_to_pan"),
             }
+        } else if let Some(msg) = self.modeling.as_ref()
+            .filter(|e| e.component_move.as_ref().is_some_and(|m| m.active()))
+            .and_then(|e| e.error)
+            .or_else(|| self.kits.placement.as_ref().and_then(|p| p.error)) {
+            msg
         } else if self.paste_preview.is_some() {
             if self.tool == Tool::Move {
                 tr!("sidebar.click_to_place_the_component_escape_to_cancel")
@@ -5359,12 +5396,17 @@ impl BenchUpApp {
                     + 6.;
                 ui.set_min_height(title_height + ui.spacing().item_spacing.y + group_height);
                 let Some(id) = part else {
+                    let label = if self.placing_component() {
+                        tr!("outliner.place_component")
+                    } else {
+                        tr!("app.nothing_selected")
+                    };
                     ui.allocate_ui_with_layout(
                         egui::vec2(ui.available_width(), ui.min_size().y),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.text_label(
-                                RichText::new(tr!("app.nothing_selected"))
+                                RichText::new(label)
                                     .font(title_font)
                                     .color(secondary.muted),
                             );
@@ -5422,6 +5464,9 @@ impl BenchUpApp {
     }
 
     fn entity_info_contents(&mut self, ui: &mut egui::Ui) {
+        if self.main_section == MainSection::Design && self.component_properties(ui) {
+            return;
+        }
         if self.image_properties(ui) {
             return;
         }
@@ -6060,13 +6105,14 @@ impl BenchUpApp {
         if self.design_exploded() {
             ui.disable();
         }
-        let part = if side == sidebar::InspectorSide::Right {
+        let placing = self.placing_component();
+        let part = if side == sidebar::InspectorSide::Right && !placing {
             self.selected_part_id()
         } else {
             None
         };
         if side == sidebar::InspectorSide::Right
-            && (part.is_some() || self.selected.is_empty() && !self.inspector_layout.is_empty(side))
+            && (part.is_some() || (placing || self.selected.is_empty()) && !self.inspector_layout.is_empty(side))
         {
             self.sidebar_selection_heading(ui, part);
         }
@@ -6471,6 +6517,9 @@ impl BenchUpApp {
             return;
         }
         if self.update_sketch_thickness(pos) {
+            return;
+        }
+        if self.fit_library_preview(pos) {
             return;
         }
         let local = dv(pos - self.viewport.min);
@@ -6977,6 +7026,9 @@ impl BenchUpApp {
             }
             return false;
         }
+        if self.handle_library_drag(ctx) {
+            return false;
+        }
         let events = ctx.input(|i| i.events.clone());
         let focused = ctx.input(|i| i.focused);
         if !focused {
@@ -7129,6 +7181,10 @@ impl BenchUpApp {
                     }
                     self.update_drawing_orbit(modifiers);
                     if button == egui::PointerButton::Secondary {
+                        if self.placing_component() {
+                            self.cancel_component_placement();
+                            continue;
+                        }
                         if self.pending_relation.is_some() {
                             continue;
                         }
@@ -7138,6 +7194,8 @@ impl BenchUpApp {
                         self.drawing = None;
                         self.gesture = None;
                         self.paste_preview = None;
+                        self.kits.placement = None;
+                        self.kits.dragging = false;
                         self.modeling = None;
                         self.last_move_copy = None;
                         self.length_input.clear();
@@ -7403,17 +7461,13 @@ impl BenchUpApp {
                             }
                             GestureKind::Paste
                                 if self.viewport.contains(pos)
-                                    && gesture.start.distance(pos) < 5. =>
+                                    && (self.placing_component() || gesture.start.distance(pos) < 5.) =>
                             {
                                 self.update_pointer(pos);
-                                if let Some(preview) = self.paste_preview.take() {
-                                    self.paste_at(
-                                        ctx,
-                                        &preview.clipboard,
-                                        preview.point - preview.clipboard.anchor,
-                                    );
-                                    self.snap = None;
-                                }
+                                self.finish_library_placement(ctx);
+                            }
+                            GestureKind::Paste if self.placing_component() => {
+                                self.cancel_component_placement();
                             }
                             GestureKind::Solid
                                 if self.viewport.contains(pos)
@@ -7744,6 +7798,7 @@ impl BenchUpApp {
         self.design_exploded()
             || (self.checking_design() && self.checks.exploded_model().is_some())
             || self.relationship_preview().is_some()
+            || self.kits.preview(&self.selected, self.main_section).is_some()
             || self.history_preview.is_some()
             || (self.tool == Tool::Orbit && self.joinery_edit_members().is_some())
             || self
@@ -7878,6 +7933,7 @@ impl BenchUpApp {
         let faces = FacePalette::for_ui(ui);
         let preview = self.relationship_preview().cloned();
         let committed = preview.is_none() && self.history_preview.is_none()
+            && self.kits.preview(&self.selected, self.main_section).is_none()
             && self
                 .modeling
                 .as_ref()
@@ -7896,7 +7952,8 @@ impl BenchUpApp {
         };
         // History previews affect rendering only; editing, saving and picking
         // continue to use the committed document.
-        let model = self.history_preview.as_ref().or(preview.as_deref()).unwrap_or_else(|| {
+        let model = self.history_preview.as_ref().or(preview.as_deref())
+            .or_else(|| self.kits.preview(&self.selected, self.main_section)).unwrap_or_else(|| {
             self.modeling
                 .as_ref()
                 .and_then(|edit| edit.preview.as_ref())
@@ -8035,7 +8092,7 @@ impl BenchUpApp {
         } else if let Some(source) = &constraint_source {
             source
         } else if sheet.is_some_and(|view| !view.keeps_selection())
-            || self.history_preview.is_some() || solid_detail || self.pending_relation.is_some()
+            || self.history_preview.is_some() || self.placing_component() || solid_detail || self.pending_relation.is_some()
         {
             &empty_selection
         } else {
@@ -8833,6 +8890,26 @@ impl BenchUpApp {
             }
             self.add_route_selection(&mut mesh, camera, model, model_colors.accent, model_colors.green);
             self.add_drawing_preview(&mut mesh, camera, ui);
+            let openings = self.kits.placement.as_ref().map(|p| (&p.targets, p.target, p.error))
+                .or_else(|| {
+                    let edit = self.modeling.as_ref()?;
+                    let moving = edit.component_move.as_ref()?;
+                    Some((&moving.targets, moving.target, edit.error))
+                });
+            if let Some((targets, current, error)) = openings {
+                for target in targets {
+                    let corners = target.opening.corners();
+                    let active = current == Some(target.opening);
+                    let color = match (active, error) {
+                        (true, None) => model_colors.green,
+                        (true, Some(_)) => ui.visuals().error_fg_color,
+                        _ => model_colors.accent,
+                    };
+                    for j in 0..4 {
+                        mesh.world_line(camera, corners[j], corners[(j + 1) % 4], if active { 3. } else { 1.5 }, color);
+                    }
+                }
+            }
             if let Some(preview) = &self.paste_preview {
                 self.paste_face_cache.update(&preview.clipboard.model);
                 let offset = preview.point - preview.clipboard.anchor;
@@ -10253,6 +10330,12 @@ impl eframe::App for BenchUpApp {
         // Rebuilt by hovered sidebar rows each frame.
         self.outliner_hover.clear();
         self.history_preview = None;
+        if self.kits.live.as_ref().is_some_and(|(id,_)| self.selected_part_id()!=Some(*id) || self.main_section!=MainSection::Design) {
+            self.kits.live = None;
+        }
+        if self.kits.editor.as_ref().is_some_and(|e| e.selection != self.selected || self.main_section != MainSection::Design) {
+            self.kits.editor = None;
+        }
         self.account.poll(&ctx);
         self.poll_drawing_export(&ctx);
         self.poll_project(&ctx);

@@ -96,6 +96,11 @@ fn verb(kind: Type) -> &'static str {
     }
 }
 fn action_label(kind: Type, row: Row, m: &Model) -> &'static str {
+    if let Rule::Local(edge) = row.rule
+        && let Some((_, param)) = m.component_dimension(edge)
+    {
+        return param.label();
+    }
     if kind == Type::Mate(Coincident) && !two_edges(m, row) {
         tr!("sheet.coincide")
     } else {
@@ -708,6 +713,18 @@ fn error(ui: &mut Ui, c: Card, message: Option<&str>) {
     }
 }
 fn reference_name(m: &Model, entities: &renderer::EntityCache, row: Row, project: bool) -> String {
+    if let Rule::Local(edge) = row.rule
+        && let Some((id, param)) = m.component_dimension(edge)
+    {
+        let mut text = owner(m, entities, id);
+        if let Parameter::Reveal { row, .. } = param {
+            text.push_str(&format!(" · {} {}", tr!("kit.front"), row + 1));
+        }
+        if let Some(name) = m.constraints[&edge].variable() {
+            text.push_str(&format!(" · ƒx {name}"));
+        }
+        return text;
+    }
     if let Rule::Mate(id) = row.rule
         && let Some(link) = m.relations.get(&id)
     {
@@ -955,6 +972,7 @@ impl Relationships {
         c: Card,
         height: f32,
         allowed: bool,
+        all_reveals: &mut bool,
     ) -> Option<Action> {
         let m = &doc.model;
         let unit = self.unit;
@@ -1514,7 +1532,8 @@ impl Relationships {
                     ui.separator();
                     ui.label(strong(tr!("sheet.keep"), 14.));
                     let special =
-                        matches!(draft.kind, Type::Local(Kind::Overall | Kind::EqualSpacing));
+                        matches!(draft.kind, Type::Local(Kind::Overall | Kind::EqualSpacing))
+                            || (!draft.creating && m.component_dimension(row.a).is_some());
                     let list = if let Type::Local(k) = draft.kind
                         && special
                     {
@@ -1607,7 +1626,18 @@ impl Relationships {
                         }
                         ui.add_space(4.);
                     }
-                    let label = if local {
+                    let param = if local && !draft.creating {
+                        m.component_dimension(row.a)
+                    } else {
+                        None
+                    };
+                    if matches!(param, Some((_, Parameter::Reveal { .. }))) {
+                        changed |= ui.checkbox(all_reveals, tr!("kit.all_gaps")).changed();
+                        draft.all_reveals = *all_reveals;
+                    }
+                    let label = if let Some((_, key)) = param {
+                        key.label()
+                    } else if local {
                         tr!("app.length")
                     } else {
                         tr!("rel.distance")
@@ -1770,6 +1800,7 @@ impl BenchUpApp {
                                         c,
                                         height,
                                         allowed,
+                                        &mut self.kits.all_reveals,
                                     )
                                 } else {
                                     egui::ScrollArea::vertical()
@@ -1784,6 +1815,7 @@ impl BenchUpApp {
                                                 c,
                                                 height,
                                                 allowed,
+                                                &mut self.kits.all_reveals,
                                             )
                                         })
                                         .inner

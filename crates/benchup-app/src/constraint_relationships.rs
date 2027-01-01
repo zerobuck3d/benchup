@@ -1,7 +1,7 @@
 //! Drill down from a badge without changing the editing context. Rows keep
 //! solver IDs, even if a part is nested, occluded or used by several mates.
 use super::*;
-use benchup_core::{LengthUnit, UnitSettings};
+use benchup_core::{LengthUnit, UnitSettings, component_recipes::Parameter};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,6 +73,9 @@ impl Rule {
             Self::Local(id) => match model.constraints.get(&id)? {
                 Constraint::EqualSpacing(edges) => model.shelf_gap(edges),
                 Constraint::Length(n) => Some(*n),
+                Constraint::Component {
+                    owner, parameter, ..
+                } => parameter.metres(model.part(*owner)?),
                 c => c
                     .variable()
                     .and_then(|key| model.length_variables.get(key).copied()),
@@ -117,6 +120,21 @@ fn rows(model: &Model, root: u64, entities: &renderer::EntityCache) -> Vec<Row> 
         }
     }
     out.sort_by_key(|row| (row.a != root && row.b != Some(root), row.a != root));
+    // Expose the same drivers from the assembly and the board being edited.
+    if let Some(object) = model.objects.get(&root) {
+        for (&a, c) in &model.constraints {
+            if let Constraint::Component { owner, .. } = c
+                && (*owner == root || object.entities.contains(&a))
+            {
+                out.push(Row {
+                    rule: Rule::Local(a),
+                    a,
+                    b: None,
+                    other: *owner,
+                });
+            }
+        }
+    }
     let Some(c) = model.constraints.get(&root) else {
         return out;
     };
@@ -213,6 +231,7 @@ fn rows(model: &Model, root: u64, entities: &renderer::EntityCache) -> Vec<Row> 
 }
 
 struct Draft {
+    all_reveals: bool,
     index: usize,
     kind: Type,
     variable: Option<String>,
@@ -237,6 +256,7 @@ impl Draft {
         };
         Self {
             index,
+            all_reveals: false,
             kind: rule.kind(m),
             variable: rule.variable(m).map(str::to_owned),
             text: rule
@@ -261,7 +281,15 @@ impl Draft {
     fn solve(&self, rule: Rule, m: &Model, unit: LengthUnit) -> Result<Model, &'static str> {
         let mut next = m.clone();
         let id = rule.id();
-        let value = || precision::positive_length(&self.text, unit);
+        let component =
+            !self.creating && matches!(rule, Rule::Local(_)) && m.component_dimension(id).is_some();
+        let value = || {
+            if component && self.variable.is_none() && self.new_name.is_none() {
+                precision::length(&self.text, unit)
+            } else {
+                precision::positive_length(&self.text, unit)
+            }
+        };
         let mut variable = self.variable.clone();
         if self.kind.dimensional()
             && let Some(name) = &self.new_name
@@ -301,6 +329,15 @@ impl Draft {
             }
             Type::Local(Kind::Length | Kind::Overall) => {
                 let length = value()?;
+                if component {
+                    if let Some(key) = &variable
+                        && next.length_variables[key] != length
+                    {
+                        next.define_length(Some(key), key, length)?;
+                    }
+                    next.set_component_dimension(id, length, variable, self.all_reveals)?;
+                    return Ok(next);
+                }
                 if let Some(key) = &variable {
                     if next.length_variables[key] != length {
                         next.define_length(Some(key), key, length)?;
@@ -1320,6 +1357,37 @@ mod tests {
         assert!(link.distance(egui::pos2(45., 119.)) < 2.);
         assert!(link.distance(egui::pos2(260., 120.)) < 2.);
         assert!(link.distance(egui::pos2(80., 60.)) > 7.);
+    }
+
+    #[test]
+    fn component_shared_sheet_creates_a_variable_from_inside_a_board() {
+        use benchup_core::component_recipes::{Kind, Part};
+        let mut m = Part::new(Kind::Drawer).build(Default::default()).unwrap();
+        let root = *m.root_entities().first().unwrap();
+        assert!(m.enter_object(root));
+        let board = *m.objects[&root].entities.first().unwrap();
+        let mut entities = renderer::EntityCache::default();
+        entities.update(&m);
+        let rule = rows(&m, board, &entities)
+            .into_iter()
+            .find(|r| {
+                matches!(
+                    m.component_dimension(r.a),
+                    Some((_, Parameter::Reveal { row: 0, side: 1 }))
+                )
+            })
+            .unwrap()
+            .rule;
+        let mut draft = Draft::new(0, rule, &m, LengthUnit::Inches);
+        draft.new_name = Some("Reveal".into());
+        draft.text = "1/4".into();
+        draft.refresh(rule, &m, LengthUnit::Inches);
+        let preview = draft.preview.as_ref().unwrap();
+        assert_eq!(preview.edit_context, Some(root));
+        assert_eq!(rule.variable(preview), Some("Reveal"));
+        assert!((preview.part(root).unwrap().front(0).unwrap().gaps[1] - 6.35).abs() < 1e-7);
+        assert!(m.length_variables.is_empty());
+        assert!(!draft.ghost.is_empty());
     }
 
     #[test]

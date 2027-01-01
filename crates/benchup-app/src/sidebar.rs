@@ -73,6 +73,7 @@ pub(super) struct InspectorPreferences {
     checks_sidebar: SidebarDocking<design_checks::Section>,
     shaping_sidebar: SidebarDocking<shaping_stage::ShapingSection>,
     component_filter: String,
+    component_templates: Vec<std::sync::Arc<benchup_core::component_recipes::Part>>,
     outliner_filter: String,
     shaping_filter: String,
     sharp_edges_filter: String,
@@ -106,6 +107,7 @@ pub(super) struct InspectorPreferences {
     estimate_quote: bool,
     finish_product_filters: std::collections::BTreeMap<String, String>,
     stock_material_filter: String,
+    all_reveals: bool,
     material_brush: Option<materials_sidebar::Brush>,
     material_tool: Option<material_tools::MaterialTool>,
     material_grain: material_tools::GrainChoice,
@@ -208,6 +210,7 @@ impl Default for InspectorPreferences {
             checks_sidebar: Default::default(),
             shaping_sidebar: Default::default(),
             component_filter: String::new(),
+            component_templates: Vec::new(),
             outliner_filter: String::new(),
             shaping_filter: String::new(),
             sharp_edges_filter: String::new(),
@@ -235,6 +238,7 @@ impl Default for InspectorPreferences {
             estimate_quote: false,
             finish_product_filters: Default::default(),
             stock_material_filter: String::new(),
+            all_reveals: false,
             material_brush: None,
             material_tool: None,
             material_grain: Default::default(),
@@ -2005,6 +2009,7 @@ impl BenchUpApp {
         self.router_rates.sanitize();
         self.finish_product_filters = preferences.finish_product_filters.clone();
         self.stock_material_filter = preferences.stock_material_filter.clone();
+        self.kits.all_reveals = preferences.all_reveals;
         self.material_brush = preferences.material_brush;
         self.material_tool = preferences.material_tool;
         self.material_grain = preferences.material_grain;
@@ -2022,6 +2027,7 @@ impl BenchUpApp {
         self.inspector_width = restore_width(preferences.width);
         self.left_inspector_width = restore_width(preferences.left_width);
         self.component_filter = preferences.component_filter.clone();
+        self.kits.templates = preferences.component_templates.clone();
         self.outliner_filter = preferences.outliner_filter.clone();
         self.shaping_filter = preferences.shaping_filter.clone();
         self.sharp_edges_filter = preferences.sharp_edges_filter.clone();
@@ -2175,6 +2181,7 @@ impl BenchUpApp {
             checks_sidebar: self.checks_sidebar.saved(),
             shaping_sidebar: self.shaping_sidebar.saved(),
             component_filter: self.component_filter.clone(),
+            component_templates: self.kits.templates.clone(),
             outliner_filter: self.outliner_filter.clone(),
             shaping_filter: self.shaping_filter.clone(),
             sharp_edges_filter: self.sharp_edges_filter.clone(),
@@ -2216,6 +2223,7 @@ impl BenchUpApp {
             estimate_quote: self.estimate_quote,
             finish_product_filters: self.finish_product_filters.clone(),
             stock_material_filter: self.stock_material_filter.clone(),
+            all_reveals: self.kits.all_reveals,
             material_brush: self.material_brush,
             material_tool: self.material_tool,
             material_grain: self.material_grain,
@@ -5356,6 +5364,25 @@ mod preference_tests {
     }
 
     #[test]
+    fn front_relations_scope_restores_without_model_edits() {
+        let ctx = egui::Context::default();
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        let mut storage = SavedPreferences::default();
+        let old: InspectorPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!old.all_reveals);
+        for all in [true, false] {
+            app.kits.all_reveals = all;
+            storage.flushed = false;
+            app.persist_inspector_changes(&ctx, Some(&mut storage), false);
+            assert!(storage.flushed);
+            let mut restored = BenchUpApp::with_document(Document::default(), None, true);
+            restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
+            assert_eq!(restored.kits.all_reveals, all);
+            assert!(!app.project.modified);
+        }
+    }
+
+    #[test]
     fn stock_material_search_saves_immediately_without_model_edits() {
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
@@ -6858,10 +6885,18 @@ mod preference_tests {
         let defaults: InspectorPreferences = serde_json::from_str("{}").unwrap();
         assert!(!defaults.component_library_open);
         assert!(defaults.component_filter.is_empty());
+        assert!(defaults.component_templates.is_empty());
         let ctx = egui::Context::default();
         let mut app = BenchUpApp::with_document(Document::default(), None, true);
         app.component_library_open = true;
         app.component_filter = "Leg".into();
+        use benchup_core::component_recipes::{Kind, Part};
+        let cell = Part::new(Kind::Shelf).build(Default::default()).unwrap();
+        let (mut part, _) = Part::capture(&cell, &cell.root_entities()).unwrap();
+        part.link = Some(uuid::Uuid::new_v4());
+        part.expose[2] = false;
+        part.formula = "W - 12".into();
+        app.kits.templates.push(part.into());
         remember_scroll(&ctx, "parts/component_library", egui::vec2(0., 48.));
         let mut storage = SavedPreferences::default();
         app.persist_inspector_changes(&ctx, Some(&mut storage), false);
@@ -6871,6 +6906,8 @@ mod preference_tests {
         restored.restore_inspector_preferences(&egui::Context::default(), Some(&storage));
         assert!(restored.component_library_open);
         assert_eq!(restored.component_filter, "Leg");
+        assert_eq!(restored.kits.templates, app.kits.templates);
+        assert!(restored.doc.model.objects.is_empty());
         assert_eq!(
             restored.inspector_preferences.scroll_positions["parts/component_library"],
             [0., 48.],

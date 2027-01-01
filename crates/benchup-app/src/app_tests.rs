@@ -14603,6 +14603,296 @@ fn cnc_view_orbits_without_editing_the_document_or_design_camera() {
 }
 
 #[test]
+fn component_move_previews_cancels_copies_and_undoes_in_the_viewport() {
+    use benchup_core::component_recipes::{Kind, Part};
+    let mut h = Harness::new();
+    h.ctx.set_os(egui::os::OperatingSystem::Windows);
+    let cabinet = Part::new(Kind::Cabinet);
+    h.app.start_library_placement(&h.ctx, cabinet.clone().into(), false);
+    h.click(h.at(DVec3::ZERO));
+    let host = h.app.selected_part_id().unwrap();
+    let bays = cabinet.openings(h.app.doc.model.objects[&host].transform.unwrap());
+    let center = |i: usize| (bays[i].corners()[0] + bays[i].corners()[2]) * 0.5;
+    let from = h.at(center(1));
+    let to = h.at(center(0));
+    h.app.start_library_placement(&h.ctx, Part::new(Kind::Drawer).into(), false);
+    h.click(from);
+    let id = h.app.doc.model.occupant(bays[1]).unwrap();
+    let before = h.app.doc.model.clone();
+    let begin = |h: &mut Harness| {
+        h.app.selected = [id].into();
+        h.key(Key::M);
+        h.click(from);
+        h.frame_events(vec![egui::Event::PointerMoved(to)]);
+        let preview = h.app.modeling.as_ref().unwrap().preview.as_ref().unwrap();
+        assert_eq!(preview.occupant(bays[0]), Some(id));
+        assert_eq!(preview.occupant(bays[1]), None);
+        assert_eq!(h.app.doc.model, before);
+    };
+    begin(&mut h);
+    h.key(Key::Escape);
+    assert!(h.app.modeling.is_none());
+    assert_eq!(h.app.doc.model, before);
+    begin(&mut h);
+    h.click(to);
+    assert_eq!(h.app.doc.model.occupant(bays[0]), Some(id));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+    begin(&mut h);
+    h.frame(vec![], egui::Modifiers::CTRL);
+    h.frame_events(vec![]);
+    h.click(to);
+    let copy = h.app.doc.model.occupant(bays[0]).unwrap();
+    assert_ne!(copy, id);
+    assert_eq!(h.app.doc.model.occupant(bays[1]), Some(id));
+    assert_eq!(h.app.selected_part_id(), Some(copy));
+    let both = h.app.doc.model.clone();
+    h.click(to);
+    h.click(from);
+    assert_eq!(h.app.doc.model, both);
+    assert_eq!(h.app.modeling.as_ref().unwrap().error, Some(tr!("kit.occupied")));
+    h.key(Key::Escape);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
+fn component_library_drag_fits_cabinet_and_rejects_an_occupied_opening() {
+    use benchup_core::component_recipes::{Kind, Part};
+    let mut h = Harness::new();
+    let cabinet = Part::new(Kind::Cabinet);
+    h.app
+        .start_library_placement(&h.ctx, cabinet.clone().into(), false);
+    h.click(h.at(DVec3::ZERO));
+    let host = h.app.selected_part_id().unwrap();
+    let frame = h.app.doc.model.objects[&host].transform.unwrap();
+    let bay = cabinet.openings(frame)[1];
+    let center = (bay.corners()[0] + bay.corners()[2]) * 0.5;
+    let before = h.app.doc.model.clone();
+    let add = accessible_control_position(&mut h, tr!("outliner.place_component"));
+    h.click(add);
+    let output = h.frame_events(vec![]);
+    let row = menu_text_position(&output, Kind::Drawer.label());
+    h.pointer(row, egui::PointerButton::Primary, true, false);
+    h.frame_events(vec![egui::Event::PointerMoved(row + Vec2::new(20., 0.))]);
+    assert!(h.app.kits.placement.is_some());
+    let dest = h.at(center);
+    h.frame_events(vec![egui::Event::PointerMoved(dest)]);
+    assert_eq!(h.app.kits.placement.as_ref().unwrap().target, Some(bay));
+    assert_eq!(h.app.doc.model, before);
+    h.pointer(dest, egui::PointerButton::Primary, false, false);
+    let id = h.app.doc.model.occupant(bay).unwrap();
+    assert_eq!(h.app.doc.model.relations[&id].reference,host);
+    assert_eq!(h.app.selected_part_id(), Some(id));
+    let inserted = h.app.doc.model.clone();
+    h.app
+        .start_library_placement(&h.ctx, Part::new(Kind::Door).into(), false);
+    h.click(dest);
+    assert_eq!(inserted, h.app.doc.model);
+    h.app
+        .start_library_placement(&h.ctx, Part::new(Kind::Knob).into(), false);
+    h.click(dest);
+    assert!(h.app.doc.model.part(id).unwrap().knob);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(inserted, h.app.doc.model);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(before, h.app.doc.model);
+}
+
+#[test]
+fn component_library_places_shelves_with_drawers_still_selected() {
+    use benchup_core::component_recipes::{Kind, Part};
+    let mut h = Harness::new();
+    let cabinet = Part::new(Kind::Cabinet);
+    h.app.start_library_placement(&h.ctx, cabinet.clone().into(), false);
+    h.click(h.at(DVec3::ZERO));
+    let host = h.app.selected_part_id().unwrap();
+    let bays = cabinet.openings(h.app.doc.model.objects[&host].transform.unwrap());
+    let center = |i: usize| (bays[i].corners()[0] + bays[i].corners()[2]) * 0.5;
+    let left = h.at(center(0));
+    let middle = h.at(center(1));
+    h.app.start_library_placement(&h.ctx, Part::new(Kind::Drawer).into(), false);
+    h.click(left);
+    let drawer = h.app.doc.model.occupant(bays[0]).unwrap();
+    assert_eq!(h.app.selected_part_id(), Some(drawer));
+    let before = h.app.doc.model.clone();
+    let volumes = h.app.solid_volume_cache.computations;
+    let add = accessible_control_position(&mut h, tr!("outliner.place_component"));
+    h.click(add);
+    let output = h.frame_events(vec![]);
+    h.click(menu_text_position(&output, Kind::Shelf.label()));
+    h.frame_events(vec![egui::Event::PointerMoved(left)]);
+    assert_eq!(h.app.tool_hint(&h.ctx), tr!("kit.occupied"));
+    assert_eq!(h.app.selected_part_id(), Some(drawer));
+    let picks = h.app.picking_preparations;
+    h.app.update_pointer(middle);
+    assert_eq!(h.app.picking_preparations, picks);
+    assert_eq!(h.app.kits.placement.as_ref().unwrap().target, Some(bays[1]));
+    assert_eq!(h.app.doc.model, before);
+    assert_eq!(h.app.solid_volume_cache.computations, volumes);
+
+    // A short drag after choosing Place must finish on release, too.
+    h.pointer(middle, egui::PointerButton::Primary, true, false);
+    let end = middle + egui::vec2(10., 6.);
+    h.frame_events(vec![egui::Event::PointerMoved(end)]);
+    h.pointer(end, egui::PointerButton::Primary, false, false);
+    h.frame_events(vec![]);
+    let shelf = h.app.doc.model.occupant(bays[1]).unwrap();
+    assert_eq!(h.app.doc.model.part(shelf).unwrap().kind, Kind::Shelf);
+    assert_eq!(h.app.doc.model.occupant(bays[0]), Some(drawer));
+    assert_eq!(h.app.selected_part_id(), Some(shelf));
+    assert!(h.app.kits.placement.is_none() && h.app.paste_preview.is_none());
+    assert_eq!(h.app.tool, Tool::Select);
+    h.click(left);
+    assert_eq!(h.app.selected_part_id(), Some(drawer));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
+fn component_library_cancelling_shelves_keeps_the_existing_selection() {
+    use benchup_core::component_recipes::{Kind, Part};
+    let mut h = Harness::new();
+    h.app.start_library_placement(&h.ctx, Part::new(Kind::Drawer).into(), false);
+    h.click(h.at(DVec3::ZERO));
+    let selection = h.app.selected.clone();
+    let before = h.app.doc.model.clone();
+    let history = h.app.doc.history.position();
+    for mode in 0..4 {
+        h.app.start_library_placement(&h.ctx, Part::new(Kind::Shelf).into(), mode == 3);
+        let pos = h.app.viewport.center();
+        match mode {
+            0 => h.key(Key::Escape),
+            1 => {
+                h.pointer(pos, egui::PointerButton::Secondary, true, false);
+                h.pointer(pos, egui::PointerButton::Secondary, false, false);
+            }
+            2 => {
+                h.pointer(pos, egui::PointerButton::Primary, true, false);
+                h.pointer(Pos2::ZERO, egui::PointerButton::Primary, false, false);
+            }
+            // Lost button state is not a drop at the last known pointer position.
+            _ => { h.frame_events(vec![egui::Event::PointerMoved(pos)]); }
+        }
+        assert!(!h.app.kits.dragging && h.app.kits.placement.is_none());
+        assert!(h.app.paste_preview.is_none() && h.app.gesture.is_none());
+        assert_eq!(h.app.tool, Tool::Select);
+        assert_eq!(h.app.doc.model, before);
+        assert_eq!(h.app.doc.history.position(), history);
+        assert_eq!(h.app.selected, selection);
+    }
+}
+
+#[test]
+fn component_library_saved_template_reused_and_detached_through_properties() {
+    use benchup_core::component_recipes::{Kind, Part};
+    let mut h = Harness::new();
+    // Keep the full form in view independently of the number of outliner rows.
+    h.app.inspector_layout =
+        sidebar::InspectorLayout::right_only(&[sidebar::InspectorSection::EntityInfo]);
+    h.frame_events(vec![]);
+    let mut part = Part::new(Kind::Drawer);
+    part.name = "Workshop drawers".into();
+    h.app.start_library_placement(&h.ctx, part.into(), false);
+    h.click(h.at(DVec3::ZERO));
+    let original = h.app.selected_part_id().unwrap();
+    h.app.context_action(&h.ctx, ContextAction::SaveTemplate);
+    let output = h.frame_events(vec![]);
+    h.click(text_position(&output, tr!("common.save")));
+    assert_eq!(h.app.kits.templates.len(), 1);
+    let model = h.app.kits.templates[0].clone();
+    assert!(model.link.is_some());
+    assert_eq!(model.link, h.app.doc.model.part(original).unwrap().link);
+    h.app.start_library_placement(&h.ctx, model.clone(), false);
+    h.click(h.at(DVec3::new(0.1, 0., 0.)));
+    let copy = h.app.selected_part_id().unwrap();
+    assert_ne!(copy, original);
+    let before = h.app.doc.model.clone();
+    h.app.context_action(&h.ctx, ContextAction::EditTemplate);
+    let output = h.frame_events(vec![]);
+    h.click(text_position(&output, tr!("kit.large")));
+    assert_eq!(h.app.doc.model, before);
+    let preview = h.app.kits.preview(&h.app.selected, MainSection::Design).unwrap();
+    assert!(preview.part(original).unwrap().large_bottom);
+    assert!(preview.part(copy).unwrap().large_bottom);
+    h.key(Key::Escape);
+    assert!(h.app.kits.editor.is_none());
+    assert_eq!(h.app.doc.model, before);
+    h.app.context_action(&h.ctx, ContextAction::MakeUnique);
+    assert!(h.app.doc.model.part(copy).unwrap().link.is_none());
+    assert_eq!(h.app.doc.model.part(original).unwrap().link, model.link);
+    h.app.undo(&h.ctx, false);
+    assert_eq!(before, h.app.doc.model);
+}
+
+#[test]
+fn component_library_stock_follows_fronts_into_the_cut_list() {
+    use benchup_core::component_recipes::{Kind, Part};
+    use crate::cutting_plan::CuttingPlan;
+    let mut part = Part::new(Kind::Drawer);
+    let original = part.build(Default::default()).unwrap();
+    let root = *original.root_entities().first().unwrap();
+    let walnut = Part::panel_stock()[4].clone();
+    part.wood[0] = Some(walnut.clone());
+    let model = original.adjust_part(root, &part, false).unwrap();
+    assert_eq!(model.vertices, original.vertices);
+    let layout = crate::cutting_layout::Settings::default();
+    for count in [2, 3] {
+        part.count = count;
+        let model = model.adjust_part(root, &part, false).unwrap();
+        let (plan, _) = CuttingPlan::project_materials(&model, layout);
+        let rows = plan.material_requirements(layout);
+        let qty = |role: usize| {
+            let id = part.wood[role].as_ref().unwrap().0;
+            rows.iter().filter(|row| row.material_id == Some(id)).map(|row| row.parts).sum::<usize>()
+        };
+        let n = count as usize;
+        assert_eq!([qty(0), qty(1), qty(2)], [n, 3*n, n]);
+        for board in model.objects.values().filter(|o| o.stock_material_id.is_some()) {
+            assert!(board.entities.iter().all(|id| !model.face_colors.contains_key(id)));
+        }
+    }
+}
+
+#[test]
+fn front_relations_click_edits_only_the_picked_front_and_undo_restores_it() {
+    use benchup_core::component_recipes::{Kind, Part};
+    let mut h = Harness::new();
+    h.app.inspector = false;
+    let part = Part::new(Kind::Drawer);
+    let before = part.build(Default::default()).unwrap();
+    let id = *before.root_entities().first().unwrap();
+    h.app.doc.model = before.clone();
+    h.app.doc.camera.target = DVec3::new(0.24, 0., 0.3);
+    h.app.doc.camera.distance = 2.;
+    h.app.doc.camera.yaw = -1.4;
+    h.app.doc.camera.pitch = 0.12;
+    h.frame_events(vec![]);
+    h.click(h.at(DVec3::new(0.11, 0., 0.12)));
+    h.frame_events(vec![]);
+    let out = h.frame_events(vec![]);
+    assert_eq!(h.app.constraint_target(), Some(id));
+    h.click(text_position(&out, tr!("kit.right_gap")));
+    h.frame_events(vec![]);
+    let out = h.frame_events(vec![]);
+    let field = text_position(&out, tr!("kit.right_gap")) + egui::vec2(45., 30.);
+    h.click(field);
+    assert!(h.ctx.egui_wants_keyboard_input());
+    h.key(Key::End);
+    h.key(Key::Backspace);
+    h.frame_events(vec![egui::Event::Text("8".into())]);
+    let out = h.frame_events(vec![]);
+    assert_eq!(h.app.doc.model, before);
+    assert!(h.app.relationship_preview().is_some());
+    h.click(text_position(&out, tr!("common.apply")));
+    let p = h.app.doc.model.part(id).unwrap();
+    assert_eq!(p.front(1).unwrap().gaps, [3., 8., 3.]);
+    assert_eq!(p.front(0), part.front(0));
+    h.app.undo(&h.ctx, false);
+    assert_eq!(h.app.doc.model, before);
+}
+
+#[test]
 fn exploded_design_keeps_main_menu_and_navigation_shortcuts_available() {
     let mut h = Harness::new();
     h.app.doc = crate::project_files::decode(include_bytes!("../../../assets/start/birdhouse.bup"))

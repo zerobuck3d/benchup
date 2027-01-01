@@ -11,6 +11,11 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[serde(rename_all = "snake_case")]
 pub enum Constraint {
     Length(f64),
+    Component {
+        owner: u64,
+        parameter: crate::component_recipes::Parameter,
+        variable: Option<String>,
+    },
     /// The keyed edge carries the handle. Two exterior vertices measure
     /// the span. Each group moves by its vector times the dimension delta.
     Overall {
@@ -54,6 +59,7 @@ fn valid_name(name: &str) -> bool {
 impl Constraint {
     pub fn variable(&self) -> Option<&str> {
         match self {
+            Self::Component { variable, .. } => variable.as_deref(),
             Self::Variable(name) | Self::Overall { variable: name, .. } => Some(name),
             _ => None,
         }
@@ -66,6 +72,7 @@ impl Constraint {
             }
         };
         match self {
+            Self::Component { owner, .. } => update(owner),
             Self::Overall { limits, moves, .. } => {
                 limits.iter_mut().for_each(update);
                 for (_, vertices) in moves {
@@ -263,6 +270,13 @@ impl Model {
         });
         self.constraints.retain(|id, constraint| {
             match constraint {
+                Constraint::Component { owner, .. } => {
+                    return self.edges.contains_key(id)
+                        && self
+                            .objects
+                            .get(owner)
+                            .is_some_and(|o| o.parametric.is_some());
+                }
                 Constraint::Overall { limits, moves, .. } => {
                     for (_, ids) in moves.iter_mut() {
                         ids.retain(|v| self.vertices.contains_key(v));
@@ -351,6 +365,24 @@ impl Model {
                     && self.shelf_layout(edges).is_some_and(|(_, shifts)| {
                         shifts.iter().all(|(_, shift)| shift.length() <= EPS)
                     })
+            }
+            Component {
+                owner,
+                parameter,
+                variable,
+            } => {
+                self.edges.contains_key(&id)
+                    && self
+                        .part(*owner)
+                        .and_then(|part| parameter.metres(part))
+                        .is_some_and(|value| {
+                            value.is_finite()
+                                && variable.as_ref().is_none_or(|key| {
+                                    self.length_variables
+                                        .get(key)
+                                        .is_some_and(|n| (n - value).abs() <= EPS)
+                                })
+                        })
             }
             Length(length) => same_length(*length),
             Variable(name) => self
@@ -457,6 +489,7 @@ impl Model {
         }
         let mut next = self.clone();
         let mut moved = BTreeSet::new();
+        let mut components = vec![];
         if let Some(old) = previous {
             let original = next.length_variables.remove(old).ok_or(tr!("pv.invalid"))?;
             for link in next.relations.values_mut() {
@@ -464,8 +497,17 @@ impl Model {
                     link.variable = Some(name.to_owned());
                 }
             }
-            for c in next.constraints.values_mut() {
+            for (&edge, c) in &mut next.constraints {
                 match c {
+                    Constraint::Component {
+                        variable: Some(key),
+                        ..
+                    } if key == old => {
+                        *key = name.to_owned();
+                        if length != original {
+                            components.push((edge, length));
+                        }
+                    }
                     Constraint::Variable(key) if key == old => *key = name.to_owned(),
                     Constraint::Overall {
                         variable,
@@ -494,12 +536,16 @@ impl Model {
             }
         }
         next.length_variables.insert(name.to_owned(), length);
+        if !components.is_empty() {
+            next.drive_components(components)?;
+        }
         let ids = next
             .constraints
             .iter()
             .filter_map(|(&id, c)| matches!(c,Constraint::Variable(key) if key==name).then_some(id))
             .collect();
         next.drive_edges(ids, length, self, moved)?;
+        next.validate_constraints()?;
         *self = next;
         Ok(())
     }

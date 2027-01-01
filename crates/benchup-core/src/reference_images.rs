@@ -206,6 +206,7 @@ impl Model {
                 transform: Some(Default::default()),
                 grain_axis: None,
                 joinery_axes: None,
+                parametric: None,
                 definition_entities: Default::default(),
             },
         );

@@ -333,13 +333,23 @@ impl Badges {
                 .chain(r.members())
                 .map(move |id| (id, pair, Symbol::Link(r.kind)))
         });
-        let local = model.constraints.iter().map(|(&edge, c)| {
+        // One entry point for a closed assembly. Inside a group expose the
+        // individual parameter edges, like any other local dimension.
+        let mut closed = BTreeSet::new();
+        let local = model.constraints.iter().filter_map(|(&edge, c)| {
+            if let Constraint::Component { owner, .. } = c
+                && entities.get(edge).context == Some(*owner)
+            {
+                return closed
+                    .insert(*owner)
+                    .then_some((*owner, None, Symbol::Variable));
+            }
             let symbol = if c.variable().is_some() {
                 Symbol::Variable
             } else {
                 Symbol::Local(Kind::of(c))
             };
-            (edge, None, symbol)
+            Some((edge, None, symbol))
         });
         // Fan-in has one entry point per reference edge, regardless of
         // how many followers it has. A local rule keeps its own symbol.

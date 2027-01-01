@@ -3076,17 +3076,69 @@ mod tests {
     }
 }
 
+enum LibraryChoice {
+    Project(u64, bool),
+    Template(std::sync::Arc<benchup_core::component_recipes::Part>, bool),
+}
+
+// Tiny front elevations in the catalog only. Viewport previews use the
+// existing world-space paste renderer and the generated board geometry.
+fn catalog_icon(painter: &egui::Painter, center: Pos2, part: &benchup_core::component_recipes::Part, wood: Color32) {
+    use benchup_core::component_recipes::Kind;
+    let ink = Color32::from_rgb(70, 60, 53);
+    let fill = |x, y, w, h, c| {
+        painter.rect_filled(
+            Rect::from_min_size(center + egui::vec2(x, y), egui::vec2(w, h)),
+            1,
+            c,
+        );
+    };
+    match part.kind {
+        Kind::Cabinet => {
+            fill(-13., -8., 26., 16., wood);
+            let count = f32::from(part.count.clamp(1, 6));
+            for i in 0..part.count.min(6) {
+                fill(-11. + f32::from(i) * 24. / count, -6., 24. / count - 2., 12., ink);
+            }
+        }
+        Kind::Drawer | Kind::Door => {
+            let count = f32::from(part.count.clamp(1, 6));
+            for i in 0..part.count.min(6) {
+                let top = -10. + f32::from(i) * 21. / count;
+                fill(-10., top, 20., 21. / count - 1., wood);
+                fill(-3., top + 9. / count - 1., 6., 2., ink);
+            }
+        }
+        Kind::Shelf => {
+            for i in 0..part.count.min(6) {
+                let y = 20. * (f32::from(i) + 1.) / (f32::from(part.count) + 1.) - 11.;
+                fill(-12., y, 24., 2., wood);
+            }
+        }
+        Kind::Handle => {
+            fill(-9., 0., 3., 5., Color32::GRAY);
+            fill(6., 0., 3., 5., Color32::GRAY);
+            fill(-12., -3., 24., 4., ink);
+        }
+        Kind::Knob => {
+            fill(-4., -4., 11., 11., Color32::GRAY);
+            fill(-7., -7., 12., 12., ink);
+        }
+        Kind::Custom => icons::sized_line_icon(painter, center, "component", wood, 30.),
+    }
+}
+
 fn component_library_row(
     ui: &mut egui::Ui,
     definition: uuid::Uuid,
     name: &str,
-    count: usize,
+    instances: String,
+    template: Option<(&benchup_core::component_recipes::Part, Color32)>,
 ) -> egui::Response {
     let colors = crate::theme::ControlPalette::for_ui(ui);
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 48.));
     let id = ui.make_persistent_id(("component_placement", definition));
-    let response = ui.interact(rect, id, Sense::click());
-    let instances = tr!("sidebar.component_instances", count = count);
+    let response = ui.interact(rect, id, Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::Role::Button,
@@ -3094,7 +3146,8 @@ fn component_library_row(
             tr!("outliner.place_named_component", name = name),
         )
     });
-    ui.ctx().accesskit_node_builder(id, |node| node.set_description(instances.clone()));
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_description(instances.clone()));
     if response.gained_focus() {
         response.scroll_to_me(None);
     }
@@ -3112,7 +3165,11 @@ fn component_library_row(
 
     let center = egui::pos2(rect.left() + 23., rect.center().y);
     painter.rect_filled(Rect::from_center_size(center, Vec2::splat(30.)), 7, colors.subtle);
-    icons::sized_line_icon(painter, center, "component", colors.muted, 30.);
+    if let Some((p, wood)) = template {
+        catalog_icon(painter, center, p, wood);
+    } else {
+        icons::sized_line_icon(painter, center, "component", colors.muted, 30.);
+    }
 
     let text = |label, style, width| {
         egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Truncate), width, style)
@@ -3128,11 +3185,7 @@ fn component_library_row(
     );
     let x = rect.left() + 46.;
     let name_width = (action_rect.left() - x - 8.).max(0.);
-    let title = text(
-        RichText::new(name).semibold(),
-        egui::TextStyle::Body,
-        name_width,
-    );
+    let title = text(RichText::new(name).semibold(), egui::TextStyle::Body, name_width);
     let truncated = title.elided;
     let detail = text(RichText::new(instances), egui::TextStyle::Small, name_width);
     let y = center.y - (title.size().y + detail.size().y + 2.) * 0.5;
@@ -3352,17 +3405,7 @@ impl BenchUpApp {
                 entry.1 += 1;
             }
         }
-        if definitions.is_empty() {
-            ui.add_space(4.);
-            ui.text_strong(tr!("sidebar.no_components_yet"));
-            ui.text_small(
-                RichText::new(tr!("sidebar.select_geometry_and_choose_create_component_from_the"))
-                    .color(colors.muted),
-            );
-            return;
-        }
-
-        ui.text_small(RichText::new(tr!("outliner.component_placement_help")).color(colors.muted));
+        ui.text_small(RichText::new(tr!("kit.place")).color(colors.muted));
         ui.add_space(8.);
         let search = Self::library_search(
             ui,
@@ -3392,33 +3435,73 @@ impl BenchUpApp {
         if search.changed() {
             results = results.vertical_scroll_offset(0.);
         }
-        let keyboard_place = rows.len() == 1
+        let library = self.kits.search(&self.component_filter);
+        let keyboard_place = rows.len() + library.len() == 1
             && search.has_focus()
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let results = results.show(ui, |ui| {
-            if rows.is_empty() {
+            if rows.is_empty() && library.is_empty() {
                 ui.add_space(6.);
                 ui.text_strong(tr!("sidebar.no_matching_components"));
                 ui.text_small(
-                    RichText::new(tr!("sidebar.try_another_name_or_clear_the_search_to"))
-                        .color(colors.muted),
+                    RichText::new(tr!("sidebar.try_another_name_or_clear_the_search_to")).color(colors.muted),
                 );
                 ui.add_space(6.);
             }
             ui.spacing_mut().item_spacing.y = 2.;
             let mut selected = None;
+            if !rows.is_empty() {
+                ui.text_strong(tr!("kit.project"));
+            }
             for (definition, (object, count)) in rows {
-                if component_library_row(ui, definition, &object.name, count).clicked()
-                    || keyboard_place
-                {
-                    selected = Some(object.id);
+                let response = component_library_row(
+                    ui,
+                    definition,
+                    &object.name,
+                    tr!("sidebar.component_instances", count = count),
+                    None,
+                );
+                if response.clicked() || response.drag_started() || keyboard_place {
+                    selected = Some(LibraryChoice::Project(object.id, response.drag_started()));
+                }
+            }
+            let mut group = None;
+            for part in library {
+                let heading = if part.link.is_some() {
+                    tr!("kit.mine")
+                } else {
+                    tr!("kit.built")
+                };
+                if group != Some(heading) {
+                    ui.text_strong(heading);
+                    group = Some(heading);
+                }
+                let detail = [part.width,part.height,part.depth]
+                    .map(|mm|self.doc.display.units.format_length(mm / 1000.))
+                    .join(" × ");
+                let id = part
+                    .link
+                    .unwrap_or_else(|| uuid::Uuid::from_u128(part.kind as u128 + 1));
+                let wood = part.wood[0].as_ref().map_or_else(|| {
+                    let [r, g, b] = part.legacy_color();
+                    Color32::from_rgb(r, g, b)
+                }, |(id, stock)| self.general_settings.stock.wood_color(Some(*id), stock));
+                let response = component_library_row(ui, id, &part.name, detail, Some((&part, wood)));
+                if response.clicked() || response.drag_started() || keyboard_place {
+                    selected = Some(LibraryChoice::Template(part, response.drag_started()));
                 }
             }
             selected
         });
         remember_scroll(ui.ctx(), SCROLL_KEY, results.state.clamped_offset());
-        if let Some(id) = results.inner {
-            self.begin_component_placement(id, ui.ctx());
+        if let Some(choice) = results.inner {
+            match choice {
+                LibraryChoice::Project(id, drag) => {
+                    self.begin_component_placement(id, ui.ctx());
+                    self.kits.dragging = drag && self.paste_preview.is_some();
+                }
+                LibraryChoice::Template(part, drag) => self.start_library_placement(ui.ctx(), part, drag),
+            }
             ui.close();
         }
     }

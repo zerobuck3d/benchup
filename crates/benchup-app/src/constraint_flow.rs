@@ -272,6 +272,7 @@ impl Draft {
             reference,
             scopes: [None; 2],
             members: Vec::new(),
+            all_reveals: false,
             creating: true,
             variable: None,
             new_name: None,
@@ -434,7 +435,11 @@ impl BenchUpApp {
         self.open_sheet(id, false, ctx);
     }
 
-    pub(in crate::app) fn constraint_selection_clicked(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn constraint_selection_clicked(
+        &mut self,
+        ctx: &egui::Context,
+        position: Pos2,
+    ) {
         let picking = self
             .relationships
             .as_ref()
@@ -446,6 +451,36 @@ impl BenchUpApp {
             }
             if self.has_constraint(id) {
                 self.open_sheet(id, false, ctx);
+                // A hit on a front opens its three reveals first. Keep the
+                // assembly dimensions and other rules in the same sheet.
+                let m = &self.doc.model;
+                if let Some(part) = m.part(id).filter(|p| p.kind.front() && p.expose[0]) {
+                    let frame = m.objects[&id].transform.unwrap_or_default();
+                    let ray = self
+                        .doc
+                        .camera
+                        .ray(dv(position - self.viewport.min), dv(self.viewport.size()));
+                    let hit = (0..part.count).find(|&i| {
+                        part.front(i as usize).is_some_and(|f| {
+                            let local = DVec3::new(f.gaps[0], f.y, f.bottom) / 1000.;
+                            let face = benchup_core::component_recipes::Opening {
+                                frame: frame.translated(frame.linear() * local),
+                                width: f.width,
+                                height: f.height,
+                                depth: 18.,
+                            };
+                            face.hit(ray).is_some()
+                        })
+                    });
+                    if let Some(hit) = hit
+                        && let Some(view) = &mut self.relationships
+                    {
+                        view.rows.sort_by_key(|r| {
+                            !matches!(m.component_dimension(r.a),
+                            Some((_,Parameter::Reveal{row,..})) if row==hit)
+                        });
+                    }
+                }
                 return;
             }
         }
