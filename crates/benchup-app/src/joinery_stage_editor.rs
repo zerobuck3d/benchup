@@ -193,24 +193,24 @@ impl BenchUpApp {
             let mut label_id = None;
             let row = table.row(ui, ("stage_board", index), |column, cell| {
                 if column == 0 {
-                    cell.spacing_mut().item_spacing.y = 0.;
                     let mut label = egui::text::LayoutJob::default();
                     let font = egui::TextStyle::Body.resolve(cell.style());
                     label.append(role, 0., egui::TextFormat::simple(font.clone(), palette::muted(cell)));
                     label.append("\u{a0}\u{a0}●", 0., egui::TextFormat::simple(font, JOINERY_PART_COLORS[index]));
                     label_id = Some(cell.add(crate::natural_text::Label::new(label).wrap()).id);
-                    if let Some(id) = ordered[index] {
-                        let name = stage_board_name(&self.doc.model, id);
-                        cell.add(crate::natural_text::Label::new(name).truncate());
-                    }
                 } else {
                     let active = self.joinery_dialog.board_pick.as_ref().is_some_and(|p| p.index == index);
                     let enabled = (index == 0 || ordered[0].is_some())
                         && self.history_preview.is_none()
                         && !self.project.blocked()
                         && !self.screenshot.open;
-                    let button = egui::Button::new(tr!("joinery.choose_board")).selected(active);
-                    if cell.add_enabled(enabled, button).labelled_by(label_id.unwrap()).clicked() {
+                    let button = match ordered[index] {
+                        Some(id) => egui::Button::new(stage_board_name(&self.doc.model, id)).truncate(),
+                        None => egui::Button::new(tr!("joinery.choose_board")),
+                    };
+                    let response = cell.add_enabled(enabled, button.selected(active))
+                        .labelled_by(label_id.unwrap());
+                    if response.clicked() {
                         if active {
                             self.cancel_board_pick(cell.ctx());
                         } else if let Some(pick) = &mut self.joinery_dialog.board_pick {

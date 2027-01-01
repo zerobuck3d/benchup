@@ -8896,9 +8896,10 @@ fn joinery_board_buttons_pick_nested_boards_in_role_order_and_cancel_without_edi
     assert!(scene.solid_sidebar_hover);
     assert_eq!(h.click(leg_pos).platform_output.cursor_icon, egui::CursorIcon::Default);
     assert_eq!(h.app.selected, BTreeSet::from([leg]));
-    let [_, second] = joinery_board_buttons(&mut h);
     let frame = h.frame(vec![], egui::Modifiers::NONE);
     let name = text_position(&frame, &tr!("joinery.named_board", name = "Leg", id = leg));
+    let second = text_position(&frame, tr!("joinery.choose_board"));
+    assert!(name.y < second.y);
     h.frame(vec![egui::Event::PointerMoved(name)], egui::Modifiers::NONE);
     assert_eq!(h.app.scene_cache.key.as_ref().unwrap().outliner_hover, BTreeSet::from([leg]));
 
@@ -8939,7 +8940,11 @@ fn joinery_board_replacement_preserves_saved_joint_and_restores_detail_on_escape
     assert!(h.app.open_saved_joint(joint, &h.ctx));
     h.app.view_transition = None;
     h.frame(vec![], egui::Modifiers::NONE);
-    let [first, second] = joinery_board_buttons(&mut h);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    assert!(find_text_position(&frame, tr!("joinery.choose_board")).is_none());
+    let [first, second] = [left, rail].map(|id| {
+        text_position(&frame, &tr!("joinery.named_board", name = "Solid box", id = id))
+    });
     let camera = h.app.doc.camera.clone();
     assert_eq!(h.app.joinery_edit_members(), Some([left, rail]));
     h.click(second);
