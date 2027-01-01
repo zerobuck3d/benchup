@@ -1027,7 +1027,25 @@ fn selecting_a_routed_path_uses_original_controls_and_keeps_the_machined_solid()
 
 #[test]
 fn library_bits_cut_complementary_volumes_on_adjacent_rims() {
-    for pattern in [Pattern::Shaker, Pattern::Ogee] {
+    for pattern in [
+        Pattern::Shaker,
+        Pattern::Ogee,
+        Pattern::Matched {
+            joint: true,
+            nodes: vec![Node::new(0., 0.), Node::new(0., 0.003)],
+        },
+        Pattern::Matched {
+            joint: false,
+            nodes: vec![
+                Node::new(0.007, 0.),
+                Node {
+                    depth: 0.,
+                    height: 0.004,
+                    bend: -0.001,
+                },
+            ],
+        },
+    ] {
         let mut stick = Settings::matched_bit(pattern);
         let mut cope = stick.clone();
         std::sync::Arc::make_mut(cope.bit.as_mut().unwrap()).cope = true;
@@ -1172,4 +1190,48 @@ fn matched_bits_split_clearance_evenly_and_require_room_in_the_actual_stock() {
     assert!(legacy.valid());
     assert!(legacy.bit.is_none());
     assert!(serde_json::to_value(legacy).unwrap().get("bit").is_none());
+}
+
+#[test]
+fn custom_sets_round_trip_and_reject_out_of_bounds_geometry_for_either_pass() {
+    let mut s = Settings::matched_bit(Pattern::Matched {
+        joint: true,
+        nodes: vec![Node::new(0.006, 0.), Node::new(0., 0.004)],
+    });
+    std::sync::Arc::make_mut(s.bit.as_mut().unwrap()).clearance = 0.0002;
+    for cope in [false, true] {
+        std::sync::Arc::make_mut(s.bit.as_mut().unwrap()).cope = cope;
+        assert!(s.valid());
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(saved, s);
+        let path = saved.bit_contour(0.01905).unwrap();
+        let allowance = if cope { 0.0001 } else { 0. };
+        assert!((path[2].y - s.offset - allowance).abs() < 1e-12);
+        assert!((path[4].y - s.offset - s.width + allowance).abs() < 1e-12);
+        for bad in [
+            vec![],
+            vec![Node::new(0.01, 0.), Node::new(0., 0.003)],
+            vec![Node::new(0.005, 0.), Node::new(0., s.offset)],
+            vec![
+                Node::new(0.005, 0.),
+                Node::new(0.002, 0.004),
+                Node::new(0., 0.003),
+            ],
+            vec![
+                Node::new(0.005, 0.),
+                Node {
+                    depth: 0.,
+                    height: 0.003,
+                    bend: -0.00126,
+                },
+            ],
+        ] {
+            let mut invalid = s.clone();
+            std::sync::Arc::make_mut(invalid.bit.as_mut().unwrap()).pattern = Pattern::Matched {
+                joint: true,
+                nodes: bad,
+            };
+            assert!(!invalid.valid());
+        }
+    }
 }

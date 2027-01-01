@@ -1,7 +1,7 @@
 //! Personal router bits live in inspector preferences. A project receives a
-//! snapshot only when a validated group of edge cuts is committed.
+//! snapshot when a joint or a validated group of edge cuts is committed.
 use super::*;
-use crate::app::viewports::quick_views;
+use crate::modal::primary_button_with_icon;
 use benchup_core::{
     LengthUnit,
     router::{Bit, Node, Pattern},
@@ -12,6 +12,9 @@ use std::sync::Arc;
 mod art;
 #[path = "profile_detail.rs"]
 mod detail;
+#[path = "profile_matched.rs"]
+mod matched;
+use matched::{SetShape, SetView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Choice {
@@ -24,7 +27,10 @@ enum Choice {
 #[serde(default)]
 pub(in crate::app) struct Library {
     pub(in crate::app) saved: Vec<Settings>,
-    sets: [Settings; 2],
+    sets: Vec<Settings>,
+    set_view: SetView,
+    new_joint: bool,
+    new_shape: SetShape,
     current: Choice,
     view: usize,
     gap: f32,
@@ -37,9 +43,13 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             saved: vec![],
-            sets: [
+            set_view: SetView::Draw,
+            new_joint: false,
+            new_shape: SetShape::Shaker,
+            sets: vec![
                 Settings::matched_bit(Pattern::Shaker),
                 Settings::matched_bit(Pattern::Ogee),
+                matched::new_joint(),
             ],
             current: Choice::Set(0),
             view: 0,
@@ -54,7 +64,11 @@ impl Default for Library {
 impl Library {
     pub(super) fn sanitize(&mut self) {
         self.saved.retain(|s| s.bit.is_some() && s.valid());
-        for (set, original) in self.sets.iter_mut().zip(Self::default().sets) {
+        // Append new factory sets without dropping the user's existing dimensions.
+        let defaults = Self::default().sets;
+        self.sets.truncate(defaults.len());
+        self.sets.extend_from_slice(&defaults[self.sets.len()..]);
+        for (set, original) in self.sets.iter_mut().zip(defaults) {
             if !set.valid()
                 || set.bit.as_ref().map(|b| &b.pattern) != original.bit.as_ref().map(|b| &b.pattern)
             {
@@ -62,7 +76,7 @@ impl Library {
             }
         }
         if !match self.current {
-            Choice::Set(i) => i < 2,
+            Choice::Set(i) => i < self.sets.len(),
             Choice::Personal(i) => i < self.saved.len(),
             Choice::Standard(p) => SHAPING_PROFILES.contains(&p),
         } {
@@ -77,6 +91,14 @@ impl Library {
             .angles
             .filter(|[yaw, pitch]| yaw.is_finite() && pitch.is_finite());
         self.gap = self.gap.clamp(0., 1.);
+    }
+
+    pub(in crate::app) fn joints(&self) -> impl Iterator<Item = &Settings> {
+        self.saved.iter().filter(|profile| paired(profile))
+    }
+
+    pub(in crate::app) fn factory_joints(&self) -> &[Settings] {
+        &self.sets
     }
 
     pub(in crate::app) fn matching(&self, s: &Settings) -> Option<usize> {
@@ -123,6 +145,11 @@ struct Sketch {
     index: Option<usize>,
     point: usize,
     dragging: bool,
+    copy_of: Option<String>,
+    handle: Option<matched::Handle>,
+    undo: Vec<(Settings, usize)>,
+    redo: Vec<(Settings, usize)>,
+    confirm_discard: bool,
 }
 
 fn bit_mut(settings: &mut Settings) -> &mut Bit {
@@ -136,6 +163,18 @@ fn stock(settings: &Settings) -> f64 {
 fn paired(s: &Settings) -> bool {
     s.bit.as_ref().is_some_and(|b| b.paired())
 }
+fn joint(s: &Settings) -> bool {
+    s.bit.as_ref().is_some_and(|b| b.joint())
+}
+
+pub(in crate::app) fn pair_label(s: &Settings) -> &'static str {
+    if joint(s) {
+        tr!("bits.joint_set")
+    } else {
+        tr!("bits.pair")
+    }
+}
+
 fn cope(s: &Settings) -> bool {
     s.bit.as_ref().is_some_and(|b| b.cope)
 }
@@ -173,7 +212,7 @@ impl Sketch {
         let title = match source {
             None => tr!("bits.custom").to_owned(),
             Some(s) if index.is_some() => name(s).to_owned(),
-            Some(s) => format!("{} · {}", name(s), tr!("context_menu.copy")),
+            Some(s) => format!("{}{}", tr!("app.copy"), name(s)),
         };
         if draft.bit.is_none() || source.is_none() {
             let nodes = if source.is_some() {
@@ -204,40 +243,140 @@ impl Sketch {
                 cope: false,
             }));
         }
+        if paired(&draft) {
+            matched::make_editable(&mut draft);
+        }
         bit_mut(&mut draft).name = title.chars().take(55).collect();
+        Self::from_draft(
+            draft,
+            index,
+            source
+                .filter(|_| index.is_none())
+                .map(|s| name(s).to_owned()),
+        )
+    }
+
+    fn from_draft(draft: Settings, index: Option<usize>, copy_of: Option<String>) -> Self {
         Self {
             original: draft.clone(),
             draft,
             index,
             point: 1,
             dragging: false,
+            copy_of,
+            handle: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            confirm_discard: false,
         }
     }
 }
 
-fn choose(ui: &mut egui::Ui, selected: &mut usize, labels: &[&str]) {
-    workshop_controls::group(ui, |ui| {
-        for (i, label) in labels.iter().enumerate() {
-            if ui
-                .add(egui::Button::selectable(*selected == i, *label))
-                .clicked()
-            {
-                *selected = i;
+// Share the viewport and workshop icon set. Use the button’s actual ink so
+// selected, disabled and dark-theme states keep their contrast.
+fn glyph(kind: &'static str) -> egui::Atom<'static> {
+    egui::Atom::paint(Vec2::splat(17.), move |ui, args| {
+        icons::sized_line_icon(
+            ui.painter(),
+            args.rect.center(),
+            kind,
+            args.fallback_text_color,
+            26.,
+        );
+    })
+}
+
+pub(in crate::app) fn action<'a>(kind: &'static str, label: &'a str) -> egui::Button<'a> {
+    egui::Button::new((glyph(kind), label)).gap(4.)
+}
+
+fn symbol(ui: &mut egui::Ui, kind: &'static str, ink: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.), Sense::hover());
+    icons::sized_line_icon(ui.painter(), rect.center(), kind, ink, 26.);
+}
+
+fn text_width(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(label.into(), font, Color32::WHITE)
+        .size()
+        .x
+}
+
+// Leave room for translations before distributing the remaining width.
+// Drop decorative icons as a group before shortening a label.
+fn choose<const N: usize>(
+    ui: &mut egui::Ui,
+    selected: &mut usize,
+    options: [(&str, &'static str); N],
+) {
+    crate::theme::segment_group_sized(ui, 3, 28., egui::vec2(4., 2.), |ui| {
+        // The shared frame normally wraps contents. These buttons already
+        // share one measured row, even at fractional zoom levels.
+        ui.horizontal(|ui| {
+            let labels = options.map(|(label, _)| label);
+            let widths = button_widths(ui, labels);
+            let icons = labels
+                .iter()
+                .zip(widths)
+                .all(|(l, w)| text_width(ui, l) + 30. <= w);
+            let colors = crate::theme::ControlPalette::for_ui(ui);
+            for (i, (label, kind)) in options.into_iter().enumerate() {
+                let active = *selected == i;
+                let ink = if active { colors.surface } else { colors.muted };
+                let text = egui::RichText::new(label).color(ink);
+                let mut button = if icons {
+                    let icon = egui::Atom::paint(Vec2::splat(17.), move |ui, a| {
+                        icons::sized_line_icon(ui.painter(), a.rect.center(), kind, ink, 26.);
+                    });
+                    egui::Button::selectable(active, (icon, text)).gap(4.)
+                } else {
+                    egui::Button::selectable(active, text)
+                };
+                if active {
+                    button = button.fill(colors.ink);
+                }
+                let r = ui
+                    .add_sized([widths[i], 28.], button.truncate())
+                    .accessible_name(label);
+                if r.clicked() {
+                    *selected = i;
+                }
+                if text_width(ui, label) + 8. > widths[i] {
+                    r.on_hover_text(label);
+                }
             }
-        }
+        });
     });
 }
+
+const GROOVE: &str = "profile_groove";
+const TONGUE: &str = "profile_tongue";
 
 pub(super) fn pass(ui: &mut egui::Ui, s: &mut Settings) {
     if !paired(s) {
         return;
     }
     let mut side = usize::from(cope(s));
-    choose(ui, &mut side, &[tr!("bits.stick"), tr!("bits.cope")]);
+    let bit = s.bit.as_deref().unwrap();
+    choose(
+        ui,
+        &mut side,
+        [
+            (bit.pass_label(false), GROOVE),
+            (bit.pass_label(true), TONGUE),
+        ],
+    );
     if cope(s) != (side == 1) {
         bit_mut(s).cope = side == 1;
     }
-    ui.text_weak(if side == 0 {
+    ui.text_weak(if joint(s) {
+        if side == 0 {
+            tr!("bits.groove_hint")
+        } else {
+            tr!("bits.tongue_hint")
+        }
+    } else if side == 0 {
         tr!("bits.stick_hint")
     } else {
         tr!("bits.cope_hint")
@@ -255,19 +394,50 @@ fn field(ui: &mut egui::Ui, key: &str, label: &str, value: &mut f64, unit: UnitS
     });
 }
 
-fn dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings) {
-    ui.text_strong(tr!("bits.shared"));
-    field(ui, "stock", tr!("bits.stock"), &mut bit_mut(s).stock, unit);
-    field(ui, "width", tr!("bits.width"), &mut s.width, unit);
-    field(ui, "depth", tr!("bits.depth"), &mut s.depth, unit);
-    field(ui, "offset", tr!("bits.offset"), &mut s.offset, unit);
-    field(
-        ui,
-        "clearance",
-        tr!("bits.clearance"),
-        &mut bit_mut(s).clearance,
-        unit,
-    );
+pub(in crate::app) fn joint_dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings) {
+    dimension_fields(ui, s, unit, true, false);
+    ui.control_checkbox(&mut s.reverse, tr!("router.reverse"));
+}
+
+fn dimensions(ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings, editable: bool) {
+    dimension_fields(ui, s, unit, editable, true);
+}
+
+fn dimension_fields(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    unit: UnitSettings,
+    editable: bool,
+    show_stock: bool,
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 18.;
+        symbol(ui, "dimension", workshop_controls::muted(ui));
+        ui.text_strong(tr!("bits.shared"));
+    });
+    let depth = s.depth;
+    let bit = Arc::make_mut(s.bit.as_mut().expect("matched set"));
+    for (key, label, value) in [
+        ("stock", tr!("bits.stock"), &mut bit.stock),
+        ("width", tr!("bits.width"), &mut s.width),
+        ("depth", tr!("bits.depth"), &mut s.depth),
+        ("offset", tr!("bits.offset"), &mut s.offset),
+        ("clearance", tr!("bits.clearance"), &mut bit.clearance),
+    ] {
+        if key == "stock" && !show_stock {
+            continue;
+        }
+        if editable {
+            field(ui, key, label, value, unit);
+        } else {
+            crate::inspector_table::inspector_field(ui, key, label, |ui| {
+                ui.label(length(*value, unit))
+            });
+        }
+    }
+    if s.depth != depth {
+        matched::rescale(s, depth);
+    }
 }
 
 fn length(value: f64, unit: UnitSettings) -> String {
@@ -295,14 +465,18 @@ fn status(ui: &mut egui::Ui, s: &Settings, unit: UnitSettings) -> bool {
                 e.to_owned()
             } else if paired(s) {
                 format!(
-                    "✓  {} · {}",
+                    "{} · {}",
                     tr!("bits.tongue"),
                     length(s.width - s.bit.as_ref().unwrap().clearance, unit)
                 )
             } else {
-                format!("✓  {}", tr!("bits.valid"))
+                tr!("bits.valid").to_string()
             };
-            ui.colored_label(color, message);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().interact_size.y = 16.;
+                symbol(ui, if err.is_some() { "info" } else { "cnc_check" }, color);
+                ui.add(egui::Label::new(egui::RichText::new(message).color(color)).wrap());
+            });
         });
     err.is_none()
 }
@@ -327,43 +501,66 @@ fn preview(
             .max_rect(rect.shrink(8.))
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    quick_views::view_strip(&mut bar, |ui| {
-        if quick_views::view_button(
-            ui,
-            tr!("bits.detail"),
-            lib.view == 0,
-            Some(quick_views::cube_icon),
-        )
-        .clicked()
-        {
-            lib.view = 0;
-        }
-        if quick_views::view_button(ui, tr!("bits.section"), lib.view == 1, None).clicked() {
-            lib.view = 1;
-        }
-    });
+    choose(
+        &mut bar,
+        &mut lib.view,
+        [
+            (tr!("bits.detail"), "settings_cube"),
+            (tr!("bits.section"), "sections"),
+        ],
+    );
     rect.min.y = bar.min_rect().bottom();
     if contour(s, false).is_err() || !s.valid() {
         return;
     }
     if lib.view == 0 {
-        let response = ui.interact(rect, ui.scope_id().with("profile_orbit"), Sense::click_and_drag());
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with("profile_orbit"),
+            Sense::click_and_drag(),
+        );
         detail.show(ui, response, s, lib, speed);
     } else {
         art::joint(ui, rect, s, lib.gap, Some(unit));
     }
     if paired(s) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(tr!("bits.assembled")).clicked() {
-                lib.gap = 0.;
-            }
-            ui.spacing_mut().slider_width = (rect.width() - 205.).clamp(60., 180.);
-            ui.add(egui::Slider::new(&mut lib.gap, 0. ..=1.).show_value(false));
-            if ui.button(tr!("bits.exploded")).clicked() {
-                lib.gap = 1.;
-            }
-        });
+        gap_controls(ui, lib, rect.width());
     }
+}
+
+fn gap_controls(ui: &mut egui::Ui, lib: &mut Library, width: f32) {
+    ui.horizontal(|ui| {
+        let ends = [tr!("bits.assembled"), tr!("bits.exploded")];
+        let space = width - 2. * ui.spacing().item_spacing.x;
+        let button = ends
+            .map(|l| text_width(ui, l))
+            .into_iter()
+            .fold(0., f32::max)
+            + 40.;
+        let show_labels = 2. * button + 72. <= space;
+        let w = if show_labels { button } else { 34. };
+        for (i, kind) in ["profile_close", "profile_open"].into_iter().enumerate() {
+            if i == 1 {
+                ui.spacing_mut().slider_width = (space - 2. * w).max(32.);
+                ui.add(egui::Slider::new(&mut lib.gap, 0. ..=1.).show_value(false))
+                    .accessible_name(tr!("bits.spacing"));
+            }
+            let button = if show_labels {
+                action(kind, ends[i])
+            } else {
+                egui::Button::new(glyph(kind))
+            };
+            let r = ui
+                .add_sized([w, ACTION_HEIGHT], button.selected(lib.gap == i as f32))
+                .accessible_name(ends[i]);
+            if r.clicked() {
+                lib.gap = i as f32;
+            }
+            if !show_labels {
+                r.on_hover_text(ends[i]);
+            }
+        }
+    });
 }
 
 pub(in crate::app) fn section(ui: &egui::Ui, rect: Rect, s: &Settings) {
@@ -385,36 +582,18 @@ fn sidebar_scroll(ui: &egui::Ui, id: &str, divider: bool) -> egui::ScrollArea {
 
 // Give each label its natural width and share the remaining space evenly.
 fn button_widths<const N: usize>(ui: &egui::Ui, labels: [&str; N]) -> [f32; N] {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let widths = labels.map(|label| {
-        ui.painter()
-            .layout_no_wrap(label.into(), font.clone(), Color32::WHITE)
-            .size()
-            .x
-    });
+    let widths = labels.map(|label| text_width(ui, label));
     let available = ui.available_width() - ui.spacing().item_spacing.x * (N - 1) as f32;
-    let extra = (available - widths.iter().sum::<f32>()) / N as f32;
-    let mut widths = widths.map(|w| (w + extra).round());
+    let even = available / N as f32;
+    let mut widths = if widths.iter().all(|w| *w + 36. <= even) {
+        [even.round(); N]
+    } else {
+        let extra = (available - widths.iter().sum::<f32>()) / N as f32;
+        widths.map(|w| (w + extra).round())
+    };
     // Absorb rounding in the last segment so the row meets both edges.
     widths[N - 1] += available - widths.iter().sum::<f32>();
     widths
-}
-
-fn point_button(label: &str, add: bool) -> egui::Button<'_> {
-    let icon = egui::Atom::paint(Vec2::splat(14.), move |ui, args| {
-        let center = args.rect.center();
-        let line = |dir: Vec2| {
-            ui.painter().line_segment(
-                [center - dir * 5., center + dir * 5.],
-                Stroke::new(1.5, args.fallback_text_color),
-            );
-        };
-        line(Vec2::X);
-        if add {
-            line(Vec2::Y);
-        }
-    });
-    egui::Button::new((icon, label))
 }
 
 fn point_arrow(ui: &mut egui::Ui, width: f32, next: bool) -> bool {
@@ -444,16 +623,34 @@ impl Dialog {
             tr!("router.edit"),
             tr!("common.delete"),
         ];
-        let widths = if matches!(choice, Choice::Personal(_)) {
-            button_widths(ui, labels)
+        let personal = matches!(choice, Choice::Personal(_));
+        let gap = ui.spacing().item_spacing.x;
+        let width = ui.available_width();
+        let widths = if personal {
+            let available = width - 2. * gap - ACTION_HEIGHT;
+            let delta = text_width(ui, labels[0]) - text_width(ui, labels[1]);
+            [
+                (available + delta) * 0.5,
+                (available - delta) * 0.5,
+                ACTION_HEIGHT,
+            ]
         } else {
-            [ui.available_width(), 0., 0.]
+            [width, 0., 0.]
         };
         let button = |ui: &mut egui::Ui, i: usize| {
-            ui.add_sized(
-                [widths[i], ACTION_HEIGHT],
-                egui::Button::new(labels[i]).truncate(),
-            )
+            let control = match i {
+                0 => action("duplicate", labels[i]),
+                1 => action("rename", labels[i]),
+                _ => egui::Button::new(icons::button_icon("delete", ui.visuals().error_fg_color)),
+            };
+            let tip = if i == 0 {
+                tr!("bits.copy_hint")
+            } else {
+                labels[i]
+            };
+            ui.add_sized([widths[i], ACTION_HEIGHT], control.truncate())
+                .accessible_name(labels[i])
+                .on_hover_text(tip)
         };
         if ui.add_enabled_ui(valid, |ui| button(ui, 0)).inner.clicked() {
             self.edit = Some(Sketch::new(Some(&self.working), None));
@@ -476,6 +673,7 @@ impl Preferences {
         dialog: &mut Dialog,
         unit: UnitSettings,
         speed: f64,
+        joinery: bool,
     ) -> bool {
         workshop_controls::controls(ui);
         let available = ui.available_width().max(840.);
@@ -510,7 +708,9 @@ impl Preferences {
             ui.vertical(|ui| {
                 ui.set_width(side);
                 let valid = sidebar_scroll(ui, "bit_settings", true)
-                    .show(ui, |ui| self.profile_details(ui, &mut dialog.working, unit))
+                    .show(ui, |ui| {
+                        self.profile_details(ui, &mut dialog.working, unit, joinery)
+                    })
                     .inner;
                 ui.add(egui::Separator::default().horizontal().spacing(1.));
                 ui.horizontal(|ui| dialog.actions(ui, self.library.current, valid));
@@ -521,37 +721,45 @@ impl Preferences {
         .inner
     }
 
-    fn profile_details(&mut self, ui: &mut egui::Ui, s: &mut Settings, unit: UnitSettings) -> bool {
+    fn profile_details(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &mut Settings,
+        unit: UnitSettings,
+        joinery: bool,
+    ) -> bool {
         let lib = &mut self.library;
         ui.colored_label(
             Palette::for_ui(ui).accent,
             if paired(s) {
-                tr!("bits.pair")
+                pair_label(s)
             } else {
                 tr!("router.profile")
             },
         );
         ui.text_heading(name(s));
-        pass(ui, s);
+        if joinery && paired(s) {
+            ui.label(if joint(s) {
+                tr!("bits.joint_roles")
+            } else {
+                tr!("bits.door_roles")
+            });
+        } else {
+            pass(ui, s);
+        }
         let (rect, r) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 85.), Sense::click());
         ui.painter()
             .rect_filled(rect, 8, Palette::for_ui(ui).canvas);
         section(ui, rect, s);
-        if r.clicked() {
+        if r.on_hover_text(tr!("bits.section"))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             lib.view = 1;
         }
         if paired(s) {
-            if matches!(lib.current, Choice::Set(_)) {
-                dimensions(ui, s, unit);
-            } else {
-                ui.label(format!(
-                    "{} × {} · {}",
-                    length(s.width, unit),
-                    length(s.depth, unit),
-                    length(s.offset, unit)
-                ));
-            }
+            dimensions(ui, s, unit, matches!(lib.current, Choice::Set(_)));
         } else if s.bit.is_none() {
             profile_dimensions(ui, unit, s, false);
         } else {
@@ -595,22 +803,15 @@ impl Preferences {
             egui::TextEdit::singleline(&mut dialog.search),
         );
         let lib = &mut self.library;
-        workshop_controls::group(ui, |ui| {
-            let filters = [tr!("shaping.both"), tr!("bits.sets"), tr!("bits.mine")];
-            let widths = button_widths(ui, filters);
-            for (i, label) in filters.into_iter().enumerate() {
-                if ui
-                    .add_sized(
-                        [widths[i], 28.],
-                        egui::Button::selectable(dialog.filter == i, label).truncate(),
-                    )
-                    .on_hover_text(label)
-                    .clicked()
-                {
-                    dialog.filter = i;
-                }
-            }
-        });
+        choose(
+            ui,
+            &mut dialog.filter,
+            [
+                (tr!("shaping.both"), "grid"),
+                (tr!("bits.sets"), "connections/wood_joinery"),
+                (tr!("bits.mine"), "group"),
+            ],
+        );
         let q = dialog.search.trim().to_lowercase();
         let mut picked = None;
         sidebar_scroll(ui, "bit_catalog", false).show(ui, |ui| {
@@ -630,7 +831,7 @@ impl Preferences {
                         Choice::Set(i)
                     };
                     let subtitle = if paired(item) {
-                        tr!("bits.pair")
+                        pair_label(item)
                     } else {
                         tr!("bits.custom")
                     };
@@ -695,18 +896,37 @@ impl Preferences {
                 }
             }
             if !found {
-                ui.text_weak(tr!("bits.empty"));
+                ui.text_weak(if dialog.filter == 2 && q.is_empty() {
+                    tr!("bits.empty_mine")
+                } else {
+                    tr!("bits.empty")
+                });
             }
         });
-        if ui
-            .add_sized(
-                [ui.available_width(), ACTION_HEIGHT],
-                point_button(tr!("bits.new"), true),
-            )
-            .clicked()
-        {
-            dialog.edit = Some(Sketch::new(None, None));
-        }
+        ui.horizontal(|ui| {
+            let labels = [tr!("bits.new"), tr!("bits.new_set")];
+            let widths = button_widths(ui, labels);
+            for (i, label) in labels.into_iter().enumerate() {
+                if ui
+                    .add_sized(
+                        [widths[i], ACTION_HEIGHT],
+                        action("cnc_plus", label).truncate(),
+                    )
+                    .on_hover_text(if i == 0 {
+                        tr!("bits.draw")
+                    } else {
+                        tr!("bits.linked")
+                    })
+                    .clicked()
+                {
+                    dialog.edit = Some(if i == 0 {
+                        Sketch::new(None, None)
+                    } else {
+                        Sketch::new_set(lib)
+                    });
+                }
+            }
+        });
         if let Some(key) = picked {
             lib.current = key;
             dialog.working = self.lookup(key);
@@ -716,6 +936,11 @@ impl Preferences {
 
 impl BenchUpApp {
     pub(in crate::app) fn open_profile_library(&mut self) {
+        if self.main_section == MainSection::Joinery
+            && !paired(&self.router.lookup(self.router.library.current))
+        {
+            self.router.library.current = Choice::Set(2);
+        }
         self.profile_dialog = Some(Dialog {
             working: self.router.lookup(self.router.library.current),
             ..Default::default()
@@ -727,7 +952,11 @@ impl BenchUpApp {
         self.profile_dialog.as_mut().unwrap().edit = Some(Sketch::new(Some(s), None));
     }
 
-    pub(super) fn library_button(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn library_button(&mut self, ui: &mut egui::Ui) {
+        if self.main_section == MainSection::Joinery {
+            // Keep the visible tile gap even in Joinery's compact inspector.
+            ui.add_space((workshop_controls::ITEM_SPACING_Y - ui.spacing().item_spacing.y).max(0.));
+        }
         let icon = egui::Atom::paint(Vec2::splat(17.), |ui, a| {
             crate::stroke_icons::paint(
                 ui.painter(),
@@ -757,42 +986,104 @@ impl BenchUpApp {
         if let Some(mut sketch) = dialog.edit.take() {
             let mut cancel = false;
             let mut save = false;
-            let response = Modal::new("bit_sketch", 940.).show(ctx, |modal| {
-                modal.header(|ui| {
-                    ui.text_heading(if sketch.index.is_some() {
-                        tr!("bits.edit")
-                    } else {
-                        tr!("bits.new")
+            let pair = paired(&sketch.draft);
+            if sketch.confirm_discard {
+                let response = Modal::new("discard_set", 540.).show(ctx, |modal| {
+                    modal.header(|ui| {
+                        ui.text_heading(tr!("bits.save_changes"));
                     });
-                    ui.text_weak(if paired(&sketch.draft) {
-                        tr!("bits.pair")
-                    } else {
-                        tr!("bits.draw")
+                    modal.body(|ui| {
+                        ui.label(name_input(&sketch.draft));
+                    });
+                    modal.footer(|ui| {
+                        if ui.button(tr!("common.cancel")).clicked() {
+                            sketch.confirm_discard = false;
+                        }
+                        save = primary_button_with_icon(
+                            ui,
+                            tr!("common.save"),
+                            sketch.can_save(),
+                            Some("save"),
+                        )
+                        .clicked();
+                        cancel = ui.button(tr!("projects.discard_changes")).clicked();
                     });
                 });
-                modal.body(|ui| {
-                    sketch.show(
-                        ui,
-                        &mut self.router.library,
-                        unit,
-                        &mut dialog.detail,
-                        speed,
-                    );
+                if response.should_close() {
+                    sketch.confirm_discard = false;
+                }
+            } else {
+                let response = Modal::new(
+                    if pair { "matched_sketch" } else { "bit_sketch" },
+                    if pair { 1100. } else { 940. },
+                )
+                .resizable(pair)
+                .show(ctx, |modal| {
+                    modal.header(|ui| {
+                        ui.text_heading(if pair {
+                            if sketch.index.is_some() {
+                                tr!("bits.edit_set")
+                            } else if sketch.copy_of.is_some() {
+                                tr!("bits.customize")
+                            } else {
+                                tr!("bits.new_set")
+                            }
+                        } else if sketch.index.is_some() {
+                            tr!("bits.edit")
+                        } else {
+                            tr!("bits.new")
+                        });
+                        if pair {
+                            if let Some(source) = &sketch.copy_of {
+                                ui.text_weak(tr!("bits.original", name = source));
+                            } else {
+                                ui.text_weak(tr!("bits.linked"));
+                            }
+                        } else {
+                            ui.text_weak(tr!("bits.draw"));
+                        }
+                    });
+                    modal.body_with_scroll(egui::ScrollArea::both().id_salt("sketch_body"), |ui| {
+                        sketch.show(
+                            ui,
+                            &mut self.router.library,
+                            unit,
+                            &mut dialog.detail,
+                            speed,
+                        );
+                    });
+                    modal.footer(|ui| {
+                        cancel = ui.button(tr!("common.cancel")).clicked();
+                        save = primary_button_with_icon(
+                            ui,
+                            if sketch.index.is_some() {
+                                tr!("common.save")
+                            } else {
+                                tr!("bits.save")
+                            },
+                            sketch.can_save(),
+                            Some("save"),
+                        )
+                        .clicked();
+                        if ui
+                            .add_enabled(
+                                sketch.draft != sketch.original,
+                                action("cnc_rotate", tr!("bits.reset")),
+                            )
+                            .clicked()
+                        {
+                            sketch.remember((sketch.draft.clone(), sketch.point));
+                            sketch.draft = sketch.original.clone();
+                            sketch.point = 1;
+                        }
+                    });
                 });
-                modal.footer(|ui| {
-                    cancel = ui.button(tr!("common.cancel")).clicked();
-                    save = primary_button(
-                        ui,
-                        tr!("bits.save"),
-                        sketch.draft.valid() && !name_input(&sketch.draft).trim().is_empty(),
-                    )
-                    .clicked();
-                    if ui.button(tr!("bits.reset")).clicked() {
-                        sketch.draft = sketch.original.clone();
-                        sketch.point = 1;
-                    }
-                });
-            });
+                cancel |= response.should_close();
+                if cancel && sketch.draft != sketch.original {
+                    sketch.confirm_discard = true;
+                    cancel = false;
+                }
+            }
             if save {
                 let bit = bit_mut(&mut sketch.draft);
                 bit.name = bit.name.trim().into();
@@ -800,7 +1091,10 @@ impl BenchUpApp {
                 dialog.filter = 0;
                 dialog.working = sketch.draft.clone();
                 self.router.library.save(sketch.index, sketch.draft);
-            } else if !cancel && !response.should_close() {
+                // The joint is now a normal type in the inspector. Leave the
+                // current draft alone until the user chooses its tile.
+                close = pair && self.main_section == MainSection::Joinery;
+            } else if !cancel {
                 dialog.edit = Some(sketch);
             }
         } else if dialog.delete {
@@ -816,7 +1110,9 @@ impl BenchUpApp {
                     if ui.button(tr!("common.cancel")).clicked() {
                         dialog.delete = false;
                     }
-                    remove = primary_button(ui, tr!("common.delete"), true).clicked();
+                    remove =
+                        primary_button_with_icon(ui, tr!("common.delete"), true, Some("delete"))
+                            .clicked();
                 });
             });
             if remove && let Choice::Personal(i) = self.router.library.current {
@@ -829,7 +1125,9 @@ impl BenchUpApp {
             }
             dialog.delete &= !remove && !response.should_close();
         } else {
+            let from_joinery = self.main_section == MainSection::Joinery;
             let mut select = false;
+            let mut use_joint = false;
             let mut valid = false;
             let response =
                 Modal::new("profile_library", 1160.)
@@ -837,20 +1135,64 @@ impl BenchUpApp {
                     .show(ctx, |modal| {
                         modal.header(|ui| {
                             ui.text_heading(tr!("bits.library"));
+                            ui.text_weak(tr!("bits.library_hint"));
                         });
                         modal.body_with_scroll(
                             egui::ScrollArea::both().id_salt("profile_columns"),
                             |ui| {
-                                valid = self.router.library_body(ui, &mut dialog, unit, speed);
+                                valid = self.router.library_body(
+                                    ui,
+                                    &mut dialog,
+                                    unit,
+                                    speed,
+                                    from_joinery,
+                                );
                             },
                         );
                         modal.footer(|ui| {
                             close = ui.button(tr!("common.close")).clicked();
-                            select = primary_button(ui, tr!("tools.select"), valid).clicked();
+                            let pair = paired(&dialog.working);
+                            if pair && !from_joinery {
+                                use_joint = primary_button_with_icon(
+                                    ui,
+                                    tr!("bits.use_joint"),
+                                    valid,
+                                    Some("connections/wood_joinery"),
+                                )
+                                .clicked();
+                            }
+                            if !pair || !from_joinery {
+                                let blocked = from_joinery && self.joint_draft_dirty();
+                                let button = if pair {
+                                    ui.add_enabled(valid, action("router", tr!("bits.single_pass")))
+                                } else {
+                                    primary_button_with_icon(
+                                        ui,
+                                        if from_joinery {
+                                            tr!("bits.use_shaping")
+                                        } else {
+                                            tr!("tools.select")
+                                        },
+                                        valid && !blocked,
+                                        Some(if from_joinery { "router" } else { "apply" }),
+                                    )
+                                };
+                                select = button.clicked();
+                                if blocked {
+                                    button.on_disabled_hover_text(tr!("bits.finish_joint"));
+                                }
+                            }
                         });
                     });
             close |= response.should_close();
-            if select {
+            if use_joint {
+                self.switch_main_section(MainSection::Joinery, ctx);
+                self.choose_library_joint(dialog.working.clone());
+                close = true;
+            } else if select {
+                if self.main_section == MainSection::Joinery {
+                    self.switch_main_section(MainSection::Shaping, ctx);
+                }
                 self.arm_shaping_settings(dialog.working.clone());
                 close = true;
             }
@@ -913,85 +1255,46 @@ impl Sketch {
         detail: &mut detail::Detail,
         speed: f64,
     ) {
-        let width = ui.available_width();
-        let pair = paired(&self.draft);
+        if paired(&self.draft) {
+            self.show_set(ui, lib, unit, detail, speed);
+            return;
+        }
+        workshop_controls::controls(ui);
+        let width = ui.available_width().max(800.);
         ui.horizontal_top(|ui| {
             ui.set_max_height(462.);
             ui.vertical(|ui| {
                 ui.set_width((width - 300.).max(160.));
-                if pair {
-                    preview(ui, &self.draft, lib, unit, 332., detail, speed);
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        choose(
-                            ui,
-                            &mut lib.tool,
-                            &[tr!("tools.move"), tr!("tools.line"), tr!("tools.arc")],
-                        );
-                        ui.separator();
-                        let bit = bit_mut(&mut self.draft);
-                        if let Pattern::Drawn(nodes) = &mut bit.pattern {
-                            if ui
-                                .add_enabled(nodes.len() < 64, point_button(tr!("bits.add"), true))
-                                .clicked()
-                            {
-                                self.point = split_segment(nodes, self.point);
-                            }
-                            let can_remove = nodes.len() > 2;
-                            let remove = ui
-                                .add_enabled(can_remove, point_button(tr!("bits.remove"), false))
-                                .on_disabled_hover_text(tr!("bits.anchors"));
-                            let delete = can_remove
-                                && !ui.ctx().egui_wants_keyboard_input()
-                                && ui.input_mut(|i| {
-                                    i.consume_key(egui::Modifiers::NONE, Key::Delete)
-                                        || i.consume_key(egui::Modifiers::NONE, Key::Backspace)
-                                });
-                            if remove.clicked() || delete {
-                                remove_point(nodes, &mut self.point);
-                                self.dragging = false;
-                            }
-                        }
-                    });
-                    let bit = bit_mut(&mut self.draft);
-                    if let Pattern::Drawn(nodes) = &mut bit.pattern {
-                        art::draw(
-                            ui,
-                            nodes,
-                            bit.stock,
-                            &mut self.point,
-                            &mut self.dragging,
-                            lib,
-                            unit,
-                        );
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(art::WOOD, "■");
-                        ui.label(tr!("bits.wood"));
-                        ui.colored_label(art::RED, "■");
-                        ui.label(tr!("bits.waste"));
-                        ui.control_checkbox(&mut lib.snap, tr!("app.snap_to_grid"));
-                    });
+                self.draw_tools(ui, lib);
+                let bit = bit_mut(&mut self.draft);
+                if let Pattern::Drawn(nodes) = &mut bit.pattern {
+                    art::draw(
+                        ui,
+                        nodes,
+                        bit.stock,
+                        &mut self.point,
+                        &mut self.dragging,
+                        lib,
+                        unit,
+                    );
                 }
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(art::WOOD, "■");
+                    ui.label(tr!("bits.wood"));
+                    ui.colored_label(art::RED, "■");
+                    ui.label(tr!("bits.waste"));
+                    ui.control_checkbox(&mut lib.snap, tr!("app.snap_to_grid"));
+                });
             });
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_width(268.);
-                ui.text_strong(tr!("bits.name"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut bit_mut(&mut self.draft).name)
-                        .char_limit(55)
-                        .desired_width(f32::INFINITY),
-                );
+                self.name_field(ui, tr!("bits.name"));
                 ui.separator();
-                if pair {
-                    dimensions(ui, &mut self.draft, unit);
-                } else {
-                    self.properties(ui, unit);
-                    if let Ok(path) = contour(&self.draft, false) {
-                        self.draft.depth = path.iter().map(|p| p.x).fold(0., f64::max);
-                        self.draft.width = stock(&self.draft);
-                    }
+                self.properties(ui, unit);
+                if let Ok(path) = contour(&self.draft, false) {
+                    self.draft.depth = path.iter().map(|p| p.x).fold(0., f64::max);
+                    self.draft.width = stock(&self.draft);
                 }
                 ui.control_checkbox(&mut self.draft.reverse, tr!("router.reverse"));
                 status(ui, &self.draft, unit);
@@ -999,9 +1302,105 @@ impl Sketch {
         });
     }
 
+    fn name_field(&mut self, ui: &mut egui::Ui, label: &str) {
+        ui.text_strong(label);
+        let name = &mut bit_mut(&mut self.draft).name;
+        ui.add(
+            egui::TextEdit::singleline(name)
+                .char_limit(55)
+                .desired_width(f32::INFINITY),
+        )
+        .accessible_name(label);
+        if name.trim().is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, tr!("bits.name_required"));
+        }
+    }
+
+    fn can_save(&self) -> bool {
+        self.draft.valid() && !name_input(&self.draft).trim().is_empty()
+    }
+
+    fn draw_tools(&mut self, ui: &mut egui::Ui, lib: &mut Library) {
+        ui.horizontal(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let width = ui.available_width();
+            let labels = [tr!("bits.add"), tr!("bits.remove")];
+            let full = labels.map(|label| text_width(ui, label) + 40.);
+            let words = full.iter().sum::<f32>() + 2. * gap + 236. <= width;
+            let action_widths = if words {
+                full.map(|w| w.max((width - 2. * gap) * 0.21).ceil())
+            } else {
+                [36.; 2]
+            };
+            let tools = width - action_widths.iter().sum::<f32>() - 2. * gap;
+            ui.allocate_ui_with_layout(
+                egui::vec2(tools, 36.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    choose(
+                        ui,
+                        &mut lib.tool,
+                        [
+                            (tr!("tools.move"), "profile_move"),
+                            (tr!("tools.line"), "edge"),
+                            (tr!("tools.arc"), "profile_arc"),
+                        ],
+                    );
+                },
+            );
+            let button = |i: usize| {
+                let kind = if i == 0 { "cnc_plus" } else { "cnc_minus" };
+                let btn = if words {
+                    action(kind, labels[i])
+                } else {
+                    egui::Button::new(glyph(kind))
+                };
+                btn.min_size(egui::vec2(action_widths[i], 36.))
+            };
+            let bit = bit_mut(&mut self.draft);
+            let single = matches!(bit.pattern, Pattern::Drawn(_));
+            if let Pattern::Drawn(nodes) | Pattern::Matched { nodes, .. } = &mut bit.pattern {
+                if ui
+                    .add_enabled(nodes.len() < 64, button(0))
+                    .accessible_name(labels[0])
+                    .on_hover_text(labels[0])
+                    .clicked()
+                {
+                    self.point = split_segment(nodes, self.point);
+                }
+                let removable = if single {
+                    nodes.len() > 2
+                } else {
+                    self.point > 0 && self.point + 1 < nodes.len()
+                };
+                let remove = ui
+                    .add_enabled(removable, button(1))
+                    .accessible_name(labels[1])
+                    .on_hover_text(labels[1])
+                    .on_disabled_hover_text(if single {
+                        tr!("bits.minimum_points")
+                    } else {
+                        tr!("bits.anchors")
+                    });
+                let delete = removable
+                    && !ui.ctx().egui_wants_keyboard_input()
+                    && ui.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::NONE, Key::Delete)
+                            || i.consume_key(egui::Modifiers::NONE, Key::Backspace)
+                    });
+                if remove.clicked() || delete {
+                    remove_point(nodes, &mut self.point);
+                    self.dragging = false;
+                }
+            }
+        });
+    }
+
     fn properties(&mut self, ui: &mut egui::Ui, unit: UnitSettings) {
+        let pair = paired(&self.draft);
+        let depth = self.draft.depth;
         let bit = bit_mut(&mut self.draft);
-        let Pattern::Drawn(nodes) = &mut bit.pattern else {
+        let (Pattern::Drawn(nodes) | Pattern::Matched { nodes, .. }) = &mut bit.pattern else {
             return;
         };
         let n = nodes.len();
@@ -1022,23 +1421,40 @@ impl Sketch {
                 self.point = (self.point + 1) % n;
             }
         });
+        let previous = nodes[self.point.saturating_sub(1)];
         let node = &mut nodes[self.point];
-        field(ui, "x", tr!("bits.cut"), &mut node.depth, unit);
-        let movable = self.point > 0 && self.point + 1 < n;
+        ui.add_enabled_ui(!pair || self.point + 1 < n, |ui| {
+            field(ui, "x", tr!("bits.cut"), &mut node.depth, unit);
+        });
+        let movable = self.point > 0 && (pair || self.point + 1 < n);
         ui.add_enabled_ui(movable, |ui| {
             field(ui, "y", tr!("bits.top"), &mut node.height, unit);
         });
         if self.point > 0 {
             let mut arc = usize::from(node.bend != 0.);
-            choose(ui, &mut arc, &[tr!("tools.line"), tr!("tools.arc")]);
+            choose(
+                ui,
+                &mut arc,
+                [
+                    (tr!("tools.line"), "edge"),
+                    (tr!("tools.arc"), "profile_arc"),
+                ],
+            );
             if arc == 0 {
                 node.bend = 0.;
             } else {
                 if node.bend == 0. {
-                    node.bend = 0.001;
+                    node.bend = if pair {
+                        matched::initial_bend(previous, *node, depth)
+                    } else {
+                        0.001
+                    };
                 }
                 field(ui, "bend", tr!("bits.bend"), &mut node.bend, unit);
             }
+        }
+        if pair {
+            return;
         }
         ui.separator();
         field(ui, "stock", tr!("bits.stock"), &mut bit.stock, unit);
@@ -1049,6 +1465,44 @@ impl Sketch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shaping_library_choices_fill_their_row_at_different_widths() {
+        use crate::test_ui::ContextExt as _;
+        let ctx = egui::Context::default();
+        let mut selected = 0;
+        let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+            workshop_controls::controls(ui);
+            for width in [218., 252., 310., 425.14, 601.] {
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    let row = ui.scope(|ui| {
+                        choose(
+                            ui,
+                            &mut selected,
+                            [
+                                (tr!("bits.trace"), "rename"),
+                                (tr!("bits.detail"), "settings_cube"),
+                                (tr!("bits.section"), "sections"),
+                            ],
+                        );
+                    });
+                    let rect = row.response.rect;
+                    assert!((rect.width() - width).abs() <= 1., "{width} {rect:?}");
+                    assert!(rect.height() <= 37., "{width} {rect:?}");
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn shaping_library_joint_pass_names_match_the_project_list() {
+        let mut set = matched::new_joint();
+        for (cope, label) in [(false, tr!("router.groove")), (true, tr!("bits.tongue"))] {
+            bit_mut(&mut set).cope = cope;
+            assert!(set.title().ends_with(label));
+        }
+    }
+
     #[test]
     fn shaping_library_reopens_unfiltered_and_retires_door_view() {
         let mut app = BenchUpApp::with_document(Document::default(), None, true);

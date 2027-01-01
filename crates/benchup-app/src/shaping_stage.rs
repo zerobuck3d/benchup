@@ -10,6 +10,7 @@ pub(super) const SHARP_EDGES_SEARCH_ID: &str = "shaping_stage/sharp_edges/search
 pub(super) struct ShapingLists {
     revision: Option<u64>,
     groups: Vec<BTreeSet<u64>>,
+    route_revision: Option<u64>,
     leaders: std::collections::BTreeMap<u64, u64>,
     drill_revision: Option<u64>,
     drill_geometry: benchup_core::drill::DrillGeometry,
@@ -43,8 +44,13 @@ impl ShapingLists {
         !self.drill_geometry.edges.is_empty()
     }
 
-    fn update(&mut self, model: &Model, entities: &renderer::EntityCache, revision: u64) {
-        if self.revision == Some(revision) {
+    fn update_routes(
+        &mut self,
+        model: &Model,
+        entities: &renderer::EntityCache,
+        revision: u64,
+    ) {
+        if self.route_revision == Some(revision) {
             return;
         }
         let mut groups = std::collections::BTreeMap::new();
@@ -55,7 +61,10 @@ impl ShapingLists {
                 parent,
                 parent.is_none().then_some(id),
                 settings.profile as u8,
-                settings.bit.as_ref().map(|bit| serde_json::to_string(bit).unwrap_or_default()),
+                settings
+                    .bit
+                    .as_ref()
+                    .map(|bit| serde_json::to_string(bit).unwrap_or_default()),
                 settings.width.to_bits(),
                 settings.depth.to_bits(),
                 settings.offset.to_bits(),
@@ -67,6 +76,15 @@ impl ShapingLists {
             groups.entry(key).or_insert_with(BTreeSet::new).insert(id);
         }
         self.groups = groups.into_values().collect();
+        self.route_revision = Some(revision);
+        self.revision = None;
+    }
+
+    fn update(&mut self, model: &Model, entities: &renderer::EntityCache, revision: u64) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        self.update_routes(model, entities, revision);
         self.update_drills(model, revision);
         self.groups.extend(self.drills.keys().filter(|id| self.leaders.get(id).is_none_or(|leader| leader == *id)).map(|&id| BTreeSet::from([id])));
 
@@ -323,6 +341,73 @@ impl BenchUpApp {
         }
     }
 
+    fn route_row(
+        &self,
+        ui: &mut egui::Ui,
+        edges: &BTreeSet<u64>,
+        query: &str,
+    ) -> Option<(egui::Response, Option<u64>)> {
+        let model = &self.doc.model;
+        let entities = &self.outliner_cache.entities;
+        let id = *edges.first().unwrap();
+        let settings = model.routes.get(&id)?;
+        let parent = entities.parent(id);
+        let edge = if edges.len() == 1 {
+            tr!("router.edge", id = id)
+        } else {
+            tr!("shaping.edge_count", count = edges.len())
+        };
+        let detail = parent
+            .and_then(|parent| model.objects.get(&parent))
+            .map_or_else(|| edge.clone(), |piece| format!("{} · {edge}", piece.name));
+        let profile = router::shaping_feature_title(settings, self.doc.display.units);
+        if !query.is_empty() && !format!("{profile} {detail}").to_lowercase().contains(query) {
+            return None;
+        }
+
+        let state = entities.get(id);
+        let enabled = self.history_preview.is_none() && !state.hidden && !state.locked;
+        let meters: f64 = edges
+            .iter()
+            .filter_map(|id| model.edges.get(id))
+            .map(|edge| model.edge_length(edge))
+            .sum();
+        let minutes = self.router_rates.work_minutes(1, meters);
+        let duration = if minutes >= 1. && minutes.round() < 60. {
+            tr!("shaping.minutes", minutes = minutes.round() as u64)
+        } else {
+            time_estimates::format_minutes(minutes)
+        };
+        let row = ui
+            .add_enabled_ui(enabled, |ui| {
+                let row = workshop_controls::list_row_with_metadata(
+                    ui,
+                    "",
+                    &profile,
+                    &detail,
+                    &duration,
+                    self.shaping_feature_selected(edges),
+                );
+                let icon = Rect::from_center_size(
+                    egui::pos2(row.rect.left() + 19., row.rect.center().y),
+                    Vec2::splat(15.),
+                );
+                if settings.bit.is_some() {
+                    router::library::section(ui, icon.expand(3.), settings);
+                } else {
+                    router::profile_tile_icon(
+                        ui.painter(),
+                        icon,
+                        settings.profile,
+                        workshop_controls::muted(ui),
+                    );
+                }
+                row
+            })
+            .inner;
+        Some((row, parent))
+    }
+
     fn shaping_routes(&mut self, ui: &mut egui::Ui) {
         if self.shaping_lists.groups.is_empty() {
             if !self.shaping_filter.trim().is_empty() {
@@ -349,68 +434,8 @@ impl BenchUpApp {
             workshop_controls::group_heading(ui, tr!("shaping.edge_profiles"), None);
         }
         for edges in &self.shaping_lists.groups {
-            let id = *edges.first().unwrap();
-            let Some(settings) = model.routes.get(&id) else {
-                continue;
-            };
-            let parent = entities.parent(id);
-            let edge = if edges.len() == 1 {
-                tr!("router.edge", id = id)
-            } else {
-                tr!("shaping.edge_count", count = edges.len())
-            };
-            let detail = parent
-                .and_then(|parent| model.objects.get(&parent))
-                .map_or_else(|| edge.clone(), |piece| format!("{} · {edge}", piece.name));
-            let profile = router::shaping_feature_title(settings, self.doc.display.units);
-            if !query.is_empty()
-                && !format!("{profile} {detail}")
-                    .to_lowercase()
-                    .contains(&query)
-            {
-                continue;
-            }
+            let Some((row, parent)) = self.route_row(ui, edges, &query) else { continue; };
             matched = true;
-            let state = entities.get(id);
-            let enabled = self.history_preview.is_none() && !state.hidden && !state.locked;
-            let meters: f64 = edges
-                .iter()
-                .filter_map(|id| model.edges.get(id))
-                .map(|edge| model.edge_length(edge))
-                .sum();
-            let minutes = self.router_rates.work_minutes(1, meters);
-            let duration = if minutes >= 1. && minutes.round() < 60. {
-                tr!("shaping.minutes", minutes = minutes.round() as u64)
-            } else {
-                time_estimates::format_minutes(minutes)
-            };
-            let row = ui
-                .add_enabled_ui(enabled, |ui| {
-                    let row = workshop_controls::list_row_with_metadata(
-                        ui,
-                        "",
-                        &profile,
-                        &detail,
-                        &duration,
-                        self.shaping_feature_selected(edges),
-                    );
-                    let icon = Rect::from_center_size(
-                        egui::pos2(row.rect.left() + 19., row.rect.center().y),
-                        Vec2::splat(15.),
-                    );
-                    if settings.bit.is_some() {
-                        router::library::section(ui, icon.expand(3.), settings);
-                    } else {
-                        router::profile_tile_icon(
-                            ui.painter(),
-                            icon,
-                            settings.profile,
-                            workshop_controls::muted(ui),
-                        );
-                    }
-                    row
-                })
-                .inner;
             if row.hovered() && ui.input(|i| i.pointer.hover_pos().is_some()) {
                 self.outliner_hover.extend(edges);
             }

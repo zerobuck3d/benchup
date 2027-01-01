@@ -26,6 +26,8 @@ mod validation;
 pub use validation::{JointDefect, JointFault};
 #[path = "joinery_slots.rs"]
 mod slots;
+#[path = "joinery_matched.rs"]
+mod matched;
 #[path = "joinery_screws.rs"]
 mod screws;
 #[cfg(test)]
@@ -122,6 +124,9 @@ impl KeepEnd {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JointSettings {
+    /// Independent snapshot of the two complementary library profiles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched: Option<crate::router::Settings>,
     pub kind: JointKind,
     /// Axis in the first board's stock frame; width is a distinct stock axis.
     pub depth_axis: usize,
@@ -178,6 +183,7 @@ impl Default for JointSettings {
     fn default() -> Self {
         Self {
             kind: JointKind::MortiseTenon,
+            matched: None,
             depth_axis: 0,
             width_axis: 1,
             width_ratio: 0.5,
@@ -229,7 +235,10 @@ impl JointSettings {
         }
     }
     pub fn valid(&self) -> bool {
-        self.depth_axis < 3
+        self.matched.as_ref().is_none_or(|profile| {
+            self.kind == JointKind::TongueGroove && profile.valid()
+                && profile.bit.as_ref().is_some_and(|bit| bit.paired())
+        }) && self.depth_axis < 3
             && self.width_axis < 3
             && self.depth_axis != self.width_axis
             && self.trim_axis.is_none_or(|axis| axis < 3)
@@ -372,7 +381,7 @@ impl JoineryOptions {
 
     pub fn validate_contact(&self, settings: &JointSettings) -> Result<(), &'static str> {
         if let Some(axis) = self.contact_axis {
-            if !settings.kind.supports_face_contact() {
+            if !settings.supports_face_contact() {
                 return Err(tr!("core.joinery.position_the_boards_with_a_shared_volume_their"));
             }
             if self.requires_swapped_boards(settings.kind) {
@@ -389,6 +398,9 @@ impl JoineryOptions {
             && settings.depth_axis != tee.axis
         {
             return Err(tr!("joinery.tee_depth_axis"));
+        }
+        if let Some(profile) = &settings.matched {
+            self.check_matched(settings, profile)?;
         }
         let (depth, width) = (settings.depth_axis, settings.width_axis);
         if settings.kind == JointKind::PocketScrew && depth < 3 && width < 3 && depth != width {
@@ -701,7 +713,7 @@ impl Model {
         -> (Option<JoineryOverlap>, Vec<(usize, usize)>)
     {
         let Ok(prepared) = self.prepare_joinery(members) else { return (None, Vec::new()); };
-        if prepared.has_face_contact() && !settings.kind.supports_face_contact() {
+        if prepared.has_face_contact() && !settings.supports_face_contact() {
             return (None, Vec::new());
         }
         (Some(prepared.overlap()), prepared.supported_axes(settings))
@@ -744,7 +756,9 @@ impl Model {
             solids::import(&copies[1], frame)?,
         ];
         let overlap = stock.overlap.clone();
-        if settings.kind.uses_pockets() {
+        if let Some(profile) = &settings.matched {
+            stock.cut_matched(settings, profile, &mut solids)?;
+        } else if settings.kind.uses_pockets() {
             solids = slots::cut(&stock, settings, solids)?;
         } else {
             let mut profiles = Vec::new();
