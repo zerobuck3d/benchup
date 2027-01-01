@@ -8780,10 +8780,12 @@ fn joinery_scroll_keeps_header_scope_and_actions_stationary_at_both_ends() {
     let heading = tr!("joinery.apply_to").to_uppercase();
     let first_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.first_board"));
     let second_board = format!("{}\u{a0}\u{a0}●", tr!("core.joinery.second_board"));
+    let rail_name = tr!("joinery.named_board", name = "Rail", id = rail);
+    let leg_name = tr!("joinery.named_board", name = "Leg", id = leg);
     let positions = |frame: &egui::FullOutput| {
         ["RAIL → LEG", &heading, tr!("joinery.only_this"),
             tr!("common.apply"), tr!("joinery.revert"), &first_board, &second_board,
-            tr!("common.delete")].map(|label| {
+            tr!("common.delete"), &rail_name, &leg_name].map(|label| {
             frame.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(t) if t.pos.x > 1140. && t.galley.job.text == label => {
                     let bounds = t.galley.rect.translate(t.pos.to_vec2());
@@ -8800,8 +8802,10 @@ fn joinery_scroll_keeps_header_scope_and_actions_stationary_at_both_ends() {
         let frame = h.frame(vec![], egui::Modifiers::NONE);
         let fixed = positions(&frame);
         assert!(fixed[3].y > height - 65. && fixed[3].y < height);
+        // Scroll midway between the last board name and the fixed Apply to heading.
+        let scroll_point = egui::pos2(1290., (fixed[9].y + fixed[1].y) * 0.5);
         let wheel = |h: &mut Harness, dy| h.frame(vec![
-            egui::Event::PointerMoved(egui::pos2(1290., fixed[6].y + 34.)),
+            egui::Event::PointerMoved(scroll_point),
             egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point, phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown, delta: egui::vec2(0., dy),
@@ -8848,8 +8852,20 @@ fn hovering_a_design_part_uses_the_solid_viewport_highlight() {
     assert!(!scene.solid_sidebar_hover);
 }
 
+fn joinery_board_buttons(h: &mut Harness) -> [Pos2; 2] {
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let mut buttons = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.job.text == tr!("joinery.choose_board") => {
+            Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+        }
+        _ => None,
+    }).collect::<Vec<_>>();
+    buttons.sort_by(|a, b| a.y.total_cmp(&b.y));
+    buttons.try_into().unwrap()
+}
+
 #[test]
-fn hovering_joinery_board_fields_uses_the_solid_viewport_highlight() {
+fn joinery_board_buttons_pick_nested_boards_in_role_order_and_cancel_without_editing() {
     let mut h = Harness::new();
     let model = &mut h.app.doc.model;
     let size = DVec3::new(0.3, 0.1, 0.04);
@@ -8857,31 +8873,88 @@ fn hovering_joinery_board_fields_uses_the_solid_viewport_highlight() {
     let leg = ui_solid_box(model, DVec3::X * 0.25, DVec3::X * 0.25 + size);
     model.objects.get_mut(&rail).unwrap().name = "Rail".into();
     model.objects.get_mut(&leg).unwrap().name = "Leg".into();
+    let group = model.make_object(&BTreeSet::from([rail]), false, "Frame").unwrap();
+    let base = model.make_object(&BTreeSet::from([leg]), false, "Base").unwrap();
+    let [rail, leg] = [group, base].map(|id| *model.objects[&id].entities.first().unwrap());
     h.app.changed(&h.ctx);
     h.app.switch_main_section(MainSection::Joinery, &h.ctx);
-    h.app.selected = BTreeSet::from([rail]);
-    let frame = h.frame(vec![], egui::Modifiers::NONE);
-    let first = text_position(&frame, &tr!("joinery.named_board", name = "Rail", id = rail));
-    let second = text_position(&frame, tr!("joinery.choose_board"));
-
-    let check_hover = |h: &mut Harness, pos, id| {
-        h.frame(vec![egui::Event::PointerMoved(pos)], egui::Modifiers::NONE);
-        let scene = h.app.scene_cache.key.as_ref().unwrap();
-        assert_eq!(scene.outliner_hover, BTreeSet::from([id]));
-        assert!(scene.solid_sidebar_hover);
-        assert_eq!(h.app.selected, BTreeSet::from([rail]));
-    };
-    check_hover(&mut h, first, rail);
+    h.app.view_transition = None;
+    h.frame(vec![], egui::Modifiers::NONE);
+    h.app.fit(&h.ctx);
+    let [first, second] = joinery_board_buttons(&mut h);
+    let rail_pos = h.at(size * 0.5);
+    let leg_pos = h.at(DVec3::X * 0.25 + size * 0.5);
     h.click(second);
-    let menu = h.frame(vec![], egui::Modifiers::NONE);
-    let option = menu_text_position(&menu, &tr!("joinery.named_board", name = "Leg", id = leg));
-    check_hover(&mut h, option, leg);
-
-    h.frame(vec![egui::Event::PointerMoved(egui::pos2(5., 5.))], egui::Modifiers::NONE);
-    h.frame(vec![egui::Event::PointerGone], egui::Modifiers::NONE);
+    assert!(h.app.joinery_dialog.board_pick.is_none());
+    h.click(first);
+    assert!(h.app.tool_hint(&h.ctx).contains(tr!("core.joinery.first_board")));
+    let hover = h.frame(vec![egui::Event::PointerMoved(leg_pos)], egui::Modifiers::NONE);
+    assert_eq!(hover.platform_output.cursor_icon, egui::CursorIcon::Crosshair);
+    assert!(h.app.selected.is_empty());
     let scene = h.app.scene_cache.key.as_ref().unwrap();
-    assert!(scene.outliner_hover.is_empty());
-    assert!(!scene.solid_sidebar_hover);
+    assert_eq!(scene.outliner_hover, BTreeSet::from([leg]));
+    assert!(scene.solid_sidebar_hover);
+    assert_eq!(h.click(leg_pos).platform_output.cursor_icon, egui::CursorIcon::Default);
+    assert_eq!(h.app.selected, BTreeSet::from([leg]));
+    let [_, second] = joinery_board_buttons(&mut h);
+    let frame = h.frame(vec![], egui::Modifiers::NONE);
+    let name = text_position(&frame, &tr!("joinery.named_board", name = "Leg", id = leg));
+    h.frame(vec![egui::Event::PointerMoved(name)], egui::Modifiers::NONE);
+    assert_eq!(h.app.scene_cache.key.as_ref().unwrap().outliner_hover, BTreeSet::from([leg]));
+
+    h.click(second);
+    assert!(h.app.tool_hint(&h.ctx).contains(tr!("core.joinery.second_board")));
+    h.click(leg_pos);
+    assert_eq!(h.app.selected, BTreeSet::from([leg]));
+    assert!(h.app.joinery_dialog.board_pick.is_some());
+    h.app.doc.model.locked.insert(group);
+    h.click(rail_pos);
+    assert_eq!(h.app.selected, BTreeSet::from([leg]));
+    h.app.doc.model.locked.clear();
+    h.frame(vec![egui::Event::PointerMoved(rail_pos)], egui::Modifiers::NONE);
+    h.key(Key::Escape);
+    assert!(h.app.joinery_dialog.board_pick.is_none());
+    assert_eq!(h.app.selected, BTreeSet::from([leg]));
+    assert_eq!(h.app.doc.model.edit_context, None);
+    h.click(second);
+    h.click(rail_pos);
+    assert_eq!(h.app.joinery_edit_members(), Some([leg, rail]));
+    assert!(h.app.doc.model.connections.is_empty());
+}
+
+#[test]
+fn joinery_board_replacement_preserves_saved_joint_and_restores_detail_on_escape() {
+    let mut h = Harness::new();
+    let model = &mut h.app.doc.model;
+    let size = DVec3::new(0.3, 0.1, 0.04);
+    let rail = ui_solid_box(model, DVec3::ZERO, size);
+    let left = ui_solid_box(model, -DVec3::X * 0.25, size - DVec3::X * 0.25);
+    let right = ui_solid_box(model, DVec3::X * 0.25, size + DVec3::X * 0.25);
+    let joint = model.add_connection(Connection {
+        members: [left, rail], entry_face: None,
+        operation: ConnectionOperation::Joinery(Default::default()),
+    }).unwrap();
+    let original = model.connections.clone();
+    h.app.changed(&h.ctx);
+    assert!(h.app.open_saved_joint(joint, &h.ctx));
+    h.app.view_transition = None;
+    h.frame(vec![], egui::Modifiers::NONE);
+    let [first, second] = joinery_board_buttons(&mut h);
+    let camera = h.app.doc.camera.clone();
+    assert_eq!(h.app.joinery_edit_members(), Some([left, rail]));
+    h.click(second);
+    assert!(h.app.joinery_view_members().is_none());
+    h.key(Key::Escape);
+    assert_eq!(h.app.doc.camera, camera);
+    assert_eq!(h.app.tool, Tool::Orbit);
+    assert_eq!(h.app.joinery_view_members(), Some([left, rail]));
+
+    h.click(second);
+    h.click(first);
+    h.click(h.at(DVec3::X * 0.25 + size * 0.5));
+    assert_eq!(h.app.joinery_edit_members(), Some([right, rail]));
+    assert_eq!(h.app.doc.model.connections, original);
+    assert!(h.app.joinery_dialog.board_pick.is_none());
 }
 
 #[test]
