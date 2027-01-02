@@ -145,27 +145,6 @@ impl Sketch {
         Self::from_draft(s, None, None)
     }
 
-    pub(super) fn remember(&mut self, before: (Settings, usize)) {
-        if self.undo.len() >= 64 {
-            self.undo.remove(0);
-        }
-        self.undo.push(before);
-        self.redo.clear();
-    }
-
-    fn history(&mut self, redo: bool) {
-        let (from, to) = if redo {
-            (&mut self.redo, &mut self.undo)
-        } else {
-            (&mut self.undo, &mut self.redo)
-        };
-        if let Some(prev) = from.pop() {
-            to.push((self.draft.clone(), self.point));
-            (self.draft, self.point) = prev;
-            self.handle = None;
-        }
-    }
-
     fn set_options(&mut self, ui: &mut egui::Ui, lib: &mut Library, unit: UnitSettings) {
         self.name_field(ui, tr!("bits.set_name"));
         let was_joint = joint(&self.draft);
@@ -246,8 +225,7 @@ impl Sketch {
         unit: UnitSettings,
         detail: &mut detail::Detail,
         speed: f64,
-    ) {
-        let before = (self.draft.clone(), self.point);
+    ) -> Option<bool> {
         let mut history = None;
         workshop_controls::controls(ui);
         let width = ui.available_width().max(860.);
@@ -278,23 +256,7 @@ impl Sketch {
                             lib.set_view = views[i];
                         },
                     );
-                    for (redo, kind, label, enabled) in [
-                        (false, "undo", tr!("common.undo"), !self.undo.is_empty()),
-                        (true, "redo", tr!("common.redo"), !self.redo.is_empty()),
-                    ] {
-                        if ui
-                            .add_enabled(
-                                enabled,
-                                egui::Button::new(glyph(kind)).min_size(Vec2::splat(36.)),
-                            )
-                            .accessible_name(label)
-                            .on_hover_text(label)
-                            .on_disabled_hover_text(label)
-                            .clicked()
-                        {
-                            history = Some(redo);
-                        }
-                    }
+                    history = self.history_controls(ui);
                 });
                 let draw = lib.set_view == SetView::Draw;
                 if draw {
@@ -355,17 +317,7 @@ impl Sketch {
                 sidebar::remember_scroll(ui.ctx(), key, scroll.state.clamped_offset());
             });
         });
-        if let Some(redo) = history {
-            self.history(redo);
-        } else if self.draft != before.0
-            && (!self.dragging || !ui.input(|i| i.pointer.primary_down()))
-        {
-            self.remember(before);
-            self.dragging = ui.input(|i| i.pointer.primary_down());
-        }
-        if !ui.input(|i| i.pointer.primary_down()) {
-            self.dragging = false;
-        }
+        history
     }
 
     fn draw_pair(

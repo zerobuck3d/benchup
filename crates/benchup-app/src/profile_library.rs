@@ -145,6 +145,7 @@ struct Sketch {
     index: Option<usize>,
     point: usize,
     dragging: bool,
+    recorded_drag: bool,
     copy_of: Option<String>,
     handle: Option<matched::Handle>,
     undo: Vec<(Settings, usize)>,
@@ -263,6 +264,7 @@ impl Sketch {
             index,
             point: 1,
             dragging: false,
+            recorded_drag: false,
             copy_of,
             handle: None,
             undo: Vec::new(),
@@ -1247,6 +1249,63 @@ fn name_input(s: &Settings) -> &str {
 }
 
 impl Sketch {
+    fn remember(&mut self, before: (Settings, usize)) {
+        if self.undo.len() >= 64 {
+            self.undo.remove(0);
+        }
+        self.undo.push(before);
+        self.redo.clear();
+    }
+
+    fn history(&mut self, redo: bool) {
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(prev) = from.pop() {
+            to.push((self.draft.clone(), self.point));
+            (self.draft, self.point) = prev;
+            self.handle = None;
+            self.dragging = false;
+            self.recorded_drag = false;
+        }
+    }
+
+    fn history_controls(&self, ui: &mut egui::Ui) -> Option<bool> {
+        let mut history = None;
+        for (redo, kind, label, enabled) in [
+            (false, "undo", tr!("common.undo"), !self.undo.is_empty()),
+            (true, "redo", tr!("common.redo"), !self.redo.is_empty()),
+        ] {
+            if ui
+                .add_enabled(
+                    enabled,
+                    egui::Button::new(glyph(kind)).min_size(Vec2::splat(36.)),
+                )
+                .accessible_name(label)
+                .on_hover_text(label)
+                .on_disabled_hover_text(label)
+                .clicked()
+            {
+                history = Some(redo);
+            }
+        }
+        if !ui.ctx().egui_wants_keyboard_input() && !ui.input(|i| i.pointer.primary_down()) {
+            let cmd = egui::Modifiers::COMMAND;
+            for (modifiers, key, redo) in [
+                (cmd | egui::Modifiers::SHIFT, Key::Z, true),
+                (cmd, Key::Y, true),
+                (cmd, Key::Z, false),
+            ] {
+                if ui.input_mut(|i| i.consume_key(modifiers, key)) {
+                    return Some(redo);
+                }
+            }
+        }
+        history
+    }
+
     fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -1255,10 +1314,38 @@ impl Sketch {
         detail: &mut detail::Detail,
         speed: f64,
     ) {
-        if paired(&self.draft) {
-            self.show_set(ui, lib, unit, detail, speed);
-            return;
+        let before = (self.draft.clone(), self.point);
+        let pair = paired(&self.draft);
+        let history = if pair {
+            self.show_set(ui, lib, unit, detail, speed)
+        } else {
+            self.show_single(ui, lib, unit)
+        };
+        let down = ui.input(|i| i.pointer.primary_down());
+        let changed = if pair {
+            self.draft != before.0
+        } else {
+            // Width and depth are derived from the drawn contour on every frame.
+            self.draft.bit != before.0.bit || self.draft.reverse != before.0.reverse
+        };
+        if let Some(redo) = history {
+            self.history(redo);
+        } else if changed && !self.recorded_drag {
+            self.remember(before);
+            self.recorded_drag = down;
         }
+        if !down {
+            self.recorded_drag = false;
+        }
+    }
+
+    fn show_single(
+        &mut self,
+        ui: &mut egui::Ui,
+        lib: &mut Library,
+        unit: UnitSettings,
+    ) -> Option<bool> {
+        let mut history = None;
         workshop_controls::controls(ui);
         let width = ui.available_width().max(800.);
         ui.horizontal_top(|ui| {
@@ -1284,6 +1371,7 @@ impl Sketch {
                     ui.colored_label(art::RED, "■");
                     ui.label(tr!("bits.waste"));
                     ui.control_checkbox(&mut lib.snap, tr!("app.snap_to_grid"));
+                    history = self.history_controls(ui);
                 });
             });
             ui.separator();
@@ -1300,6 +1388,7 @@ impl Sketch {
                 status(ui, &self.draft, unit);
             });
         });
+        history
     }
 
     fn name_field(&mut self, ui: &mut egui::Ui, label: &str) {
@@ -1546,6 +1635,54 @@ mod tests {
         assert_eq!(app.router_editor.draft, draft);
         assert!(app.doc.model.routes.is_empty());
         assert!(app.doc.history.is_empty());
+    }
+
+    #[test]
+    fn shaping_sketch_shortcuts_restore_points_and_invalidate_redo_after_an_edit() {
+        use crate::test_ui::ContextExt as _;
+        let ctx = egui::Context::default();
+        let mut lib = Library::default();
+        let mut detail = detail::Detail::default();
+        let mut frame = |sketch: &mut Sketch, key, modifiers| {
+            let input = egui::RawInput {
+                events: [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        modifiers,
+                        pressed,
+                        physical_key: None,
+                        repeat: false,
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            let _ = ctx.run_test_ui(input, |ui| {
+                sketch.show(ui, &mut lib, UnitSettings::default(), &mut detail, 1.);
+            });
+        };
+        let cmd = egui::Modifiers::COMMAND;
+        let mut sketch = Sketch::new(None, None);
+        frame(&mut sketch, Key::F1, egui::Modifiers::NONE);
+        assert!(sketch.undo.is_empty());
+        let original = sketch.draft.clone();
+        frame(&mut sketch, Key::Delete, egui::Modifiers::NONE);
+        let edited = sketch.draft.clone();
+        assert_ne!(edited, original);
+        assert_eq!(sketch.point, 0);
+        for (key, modifiers) in [(Key::Y, cmd), (Key::Z, cmd | egui::Modifiers::SHIFT)] {
+            frame(&mut sketch, Key::Z, cmd);
+            assert_eq!(sketch.draft, original);
+            assert_eq!(sketch.point, 1);
+            frame(&mut sketch, key, modifiers);
+            assert_eq!(sketch.draft, edited);
+            assert_eq!(sketch.point, 0);
+        }
+        frame(&mut sketch, Key::Z, cmd);
+        sketch.point = 4;
+        frame(&mut sketch, Key::Backspace, egui::Modifiers::NONE);
+        assert!(sketch.redo.is_empty());
+        assert_eq!(sketch.point, 3);
+        assert!(lib.saved.is_empty());
     }
 
     #[test]
