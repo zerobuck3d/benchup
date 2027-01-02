@@ -311,6 +311,26 @@ fn outliner_context_menu_expands_and_collapses_selected_subtrees() {
 }
 
 #[test]
+fn context_menu_escape_keeps_the_current_edit_context() {
+    let mut h = Harness::new();
+    let group = object(&mut h, "Rail", false, DVec3::ZERO);
+    double_click_object(&mut h, DVec3::X);
+    assert_eq!(h.app.doc.model.edit_context, Some(group));
+
+    let point = h.at(DVec3::X);
+    open_context_menu(&mut h, point);
+    assert!(egui::Popup::is_any_open(&h.ctx));
+    let selected = h.app.selected.clone();
+    h.key(Key::Escape);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert_eq!(h.app.doc.model.edit_context, Some(group));
+    assert_eq!(h.app.selected, selected);
+
+    h.key(Key::Escape);
+    assert!(h.app.doc.model.edit_context.is_none());
+}
+
+#[test]
 fn geometry_context_menu_selects_the_children_and_runs_shared_commands() {
     let mut h = Harness::with_outliner();
     h.ctx
