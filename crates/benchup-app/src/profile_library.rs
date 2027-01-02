@@ -1495,6 +1495,31 @@ mod tests {
     }
 
     #[test]
+    fn shaping_section_measures_the_finished_tongue_on_the_right() {
+        use crate::test_ui::ContextExt as _;
+        let unit = UnitSettings {
+            length: LengthUnit::Millimeters,
+            ..Default::default()
+        };
+        let mut s = matched::new_joint();
+        s.width = 0.004;
+        s.offset = 0.004;
+        bit_mut(&mut s).clearance = 0.0002;
+        let ctx = egui::Context::default();
+        for reverse in [false, true] {
+            s.reverse = reverse;
+            let output = ctx.run_test_ui(Default::default(), |ui| {
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 460.));
+                art::joint(ui, rect, &s, 0.7, Some(unit));
+            });
+            let expected = length(0.0038, unit);
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == expected)
+            }));
+        }
+    }
+
+    #[test]
     fn shaping_library_joint_pass_names_match_the_project_list() {
         let mut set = matched::new_joint();
         for (cope, label) in [(false, tr!("router.groove")), (true, tr!("bits.tongue"))] {
