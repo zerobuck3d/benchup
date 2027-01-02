@@ -163,6 +163,16 @@ impl Settings {
                     }
                     points.extend(a.segment_to(b));
                 }
+                // Projecting a translated or rotated board can put its bottom a
+                // few ulps on either side of the nominal thickness. Keep the
+                // whole bottom shoulder on that face, without a sliver or overrun.
+                if (bit.stock - stock).abs() <= 1e-10 {
+                    for point in &mut points {
+                        if point.y == bit.stock {
+                            point.y = stock;
+                        }
+                    }
+                }
                 // A cut may end inside the bottom face. Return to the rim
                 // only if there is more stock below the drawn contour.
                 if points.last().unwrap().y < stock {
