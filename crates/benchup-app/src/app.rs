@@ -3415,9 +3415,11 @@ impl BenchUpApp {
             }
             return;
         }
-        // Let the menu or its child picker handle Escape before cancelling a drawing.
+        // Dismiss the topmost menu before leaving the editing context or cancelling a tool.
         if ctx.input(|i| i.key_pressed(Key::Escape))
-            && (self.viewport_menu_open(ctx) || self.selection_toolbar.menu_open(ctx))
+            && (egui::Popup::is_any_open(ctx)
+                || self.viewport_menu_open(ctx)
+                || self.selection_toolbar.menu_open(ctx))
         {
             return;
         }
