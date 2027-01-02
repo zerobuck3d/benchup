@@ -629,6 +629,7 @@ impl BenchUpApp {
         let focus = if choosing { tint } else { conflict.or(tint) };
         let boards = &mut a.boards;
         let model = boards.snapshot.shared();
+        let show_guides = !model.is_hidden(a.draft.part);
         let revision = boards.snapshot.revision();
         let cache = &mut boards.cache;
         if self.gpu_ready && display.ground_shadow
@@ -715,7 +716,7 @@ impl BenchUpApp {
                 focus,
                 sc.gpu.normalized(pose),
                 Some(cnc_view::AssemblyView {
-                    path: a.options.path && !choosing && sc.parent_motion.is_none(),
+                    path: show_guides && a.options.path && !choosing && sc.parent_motion.is_none(),
                     display: &display,
                     hide_moving: choosing,
                     interact_hover: a.interact_hover,
@@ -735,7 +736,7 @@ impl BenchUpApp {
         }
         if let Some(p) = &mut a.picker {
             panel_targets(ui, r, &view, p);
-        } else {
+        } else if show_guides {
             annotations(ui, r, a, &view, pose);
             if a.draft.lid
                 && !a.lid_saved
