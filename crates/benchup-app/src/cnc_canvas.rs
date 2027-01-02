@@ -394,13 +394,24 @@ impl Sections<'_> {
         {
             return;
         }
-        let (mods, key) = ui.input(|i| {
-            (
-                i.modifiers,
-                i.keys_down.iter().find(|k| i.key_pressed(**k)).copied(),
-            )
+        // A press and release can both arrive between rendered frames.
+        // Preserve each press and the modifiers it had at the time.
+        ui.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    self.key_pressed(*key, *modifiers);
+                }
+            }
         });
-        let Some(key) = key else { return };
+    }
+
+    fn key_pressed(&mut self, key: Key, mods: egui::Modifiers) {
         match key {
             Key::A if mods.command => {
                 self.ws.selected = layout::included(self.job, &self.ws.plan)
