@@ -148,14 +148,18 @@ pub(super) fn paint_section(
     if let Some(unit) = unit
         && pair
     {
+        // The right-hand board carries the tongue. The cutter leaves
+        // half of the total clearance at each cheek.
+        let clearance = s.bit.as_ref()?.clearance;
+        let tongue = s.width - clearance;
         let off = if s.reverse {
-            h - (s.offset + s.width) as f32
+            stock(s) - (s.offset + s.width)
         } else {
-            s.offset as f32
-        };
+            s.offset
+        } + clearance * 0.5;
         let x = run + gap * 0.5;
-        let a = at(x, off) + vec2(6., 0.);
-        let b = at(x, off + s.width as f32) + vec2(6., 0.);
+        let a = at(x, off as f32) + vec2(6., 0.);
+        let b = at(x, (off + tongue) as f32) + vec2(6., 0.);
         p.line_segment([a, b], Stroke::new(1., colors.muted));
         for v in [a, b] {
             p.line_segment(
@@ -166,7 +170,7 @@ pub(super) fn paint_section(
         p.text(
             a.lerp(b, 0.5) - vec2(15., 0.),
             Align2::RIGHT_CENTER,
-            length(s.width, unit),
+            length(tongue, unit),
             semibold(12.),
             EDGE,
         );
