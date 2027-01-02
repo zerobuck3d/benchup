@@ -37,6 +37,13 @@ impl Bounds {
 }
 
 impl Part {
+    /// Individual exports have no sheet placement. Check both axis-aligned
+    /// orientations, without imposing sheet margins or spacing.
+    pub(crate) fn fits_machine_travel(&self, [x, y]: [f64; 2]) -> bool {
+        let (w, h) = (self.size.x, self.size.y);
+        (w <= x + EPS && h <= y + EPS) || (h <= x + EPS && w <= y + EPS)
+    }
+
     pub fn blank(&self) -> Sheet {
         let [l, w, _] = self.stock_lwt.unwrap_or([2440., 1220., self.size.z]);
         // A narrow board is still a valid blank. Inventing a full sheet here
