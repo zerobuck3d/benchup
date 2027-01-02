@@ -380,11 +380,14 @@ impl State {
     fn count(&self) -> usize {
         self.report.findings.iter().filter(|f| f.pending()).count()
     }
+    fn resolved_count(&self) -> usize {
+        self.report.findings.iter().filter(|f| f.resolved).count()
+    }
     fn totals(&self) -> String {
         let f = &self.report.findings;
         format!(
             "{} {} · {} {} · {} {}",
-            f.iter().filter(|v| v.resolved && !v.kind.manual()).count(),
+            self.resolved_count(),
             tr!("checks.done"),
             self.count(),
             tr!("checks.open"),
@@ -767,18 +770,8 @@ impl SectionContents<Section> for BenchUpApp {
             Section::Review => self.finding_rows(ui, true),
             Section::Project => {
                 let c = &mut self.checks;
-                let total = c
-                    .report
-                    .findings
-                    .iter()
-                    .filter(|f| !f.kind.manual())
-                    .count();
-                let done = c
-                    .report
-                    .findings
-                    .iter()
-                    .filter(|f| !f.kind.manual() && f.resolved)
-                    .count();
+                let total = c.report.findings.len();
+                let done = c.resolved_count();
                 ui.label(c.totals());
                 ui.add(
                     egui::ProgressBar::new(done as f32 / total.max(1) as f32)
@@ -1335,6 +1328,27 @@ impl BenchUpApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn design_checks_report_counts_completed_reviews_without_opening_manual_issues() {
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.doc.model = validation::hall_bench().unwrap();
+        app.scan_design(&egui::Context::default());
+        let checks = &mut app.checks;
+        let pending = checks.count();
+        let done = checks.resolved_count();
+        let review = checks
+            .report
+            .findings
+            .iter_mut()
+            .find(|f| f.kind.manual() && !f.resolved)
+            .expect("workshop review");
+        review.resolved = true;
+        assert_eq!(checks.count(), pending);
+        assert_eq!(checks.resolved_count(), done + 1);
+        let totals = app.report_text().lines().nth(3).unwrap().to_owned();
+        assert!(totals.starts_with(&format!("{} {}", done + 1, tr!("checks.done"))));
+    }
 
     #[test]
     fn design_checks_share_full_assembly_cuts_but_skip_scoped_edit_geometry() {
