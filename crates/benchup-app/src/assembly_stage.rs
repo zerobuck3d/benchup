@@ -1338,6 +1338,43 @@ mod tests {
         assert!(m.fittings.is_empty());
     }
     #[test]
+    fn lid_resizing_an_assembly_repositions_linked_holes_on_both_boards() {
+        let mut m = crate::project_files::decode(include_bytes!("../../../assets/start/box.bup"))
+            .unwrap()
+            .model;
+        let mut a = State::default();
+        assert!(a.begin_lid(&m, 346, false));
+        a.draft.drill = true;
+        a.draft.offset = 22.;
+        let id = m.set_fitting(None, Some(a.draft)).unwrap();
+        let lid = m.fittings[&id].part;
+        m.hidden.insert(lid);
+        let original = m.fittings[&id].holes.clone();
+        m.define_length(Some("Width"), "Width", 0.3).unwrap();
+        assert_eq!(m.fittings[&id].holes, original);
+        for (key, length) in [("Width", 0.36), ("Depth", 0.26), ("Width", 0.25)] {
+            m.define_length(Some(key), key, length).unwrap();
+            assert!(m.hidden.contains(&lid));
+            let hinge = &m.fittings[&id];
+            let drills = m.drills();
+            assert_eq!(hinge.holes.len(), 8);
+            assert_eq!(drills.len(), 8);
+            for bore in hinge.layout(&m).unwrap().bores {
+                let center = hinge.frame() * bore.center;
+                assert!(hinge.holes.iter().any(|h| {
+                    m.parent(drills[h].entry) == Some(bore.part)
+                        && drills[h].center.distance(center) < 1e-8
+                }), "missing mounting hole at {center:?}");
+            }
+        }
+        let before = m.clone();
+        m.locked.insert(lid);
+        assert!(m.define_length(Some("Width"), "Width", 0.35).is_err());
+        m.locked.remove(&lid);
+        assert!(m == before);
+    }
+
+    #[test]
     fn lid_four_edges_open_vertically_with_live_holes_and_no_door_clips() {
         let original =
             crate::project_files::decode(include_bytes!("../../../assets/start/box.bup"))

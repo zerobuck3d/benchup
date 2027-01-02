@@ -456,6 +456,13 @@ impl Model {
             return Err(tr!("core.document.invalid_edge"));
         }
         let mut next = self.clone();
+        // Overall dimensions move the stock vertices, but bore rims are
+        // separate loops. Heal before moving the stock so an old opening
+        // cannot block a shrink or stay stranded at its former position.
+        let linked = self.linked_drills_for_resize(previous, length);
+        for &id in &linked {
+            next.set_resize_drilling(id, false)?;
+        }
         let mut moved = BTreeSet::new();
         if let Some(old) = previous {
             let original = next.length_variables.remove(old).ok_or(tr!("pv.invalid"))?;
@@ -500,8 +507,67 @@ impl Model {
             .filter_map(|(&id, c)| matches!(c,Constraint::Variable(key) if key==name).then_some(id))
             .collect();
         next.drive_edges(ids, length, self, moved)?;
+        for id in linked {
+            next.set_resize_drilling(id, true)?;
+        }
         *self = next;
         Ok(())
+    }
+
+    fn linked_drills_for_resize(&self, previous: Option<&str>, length: f64) -> Vec<u64> {
+        let Some(old) = previous else { return vec![] };
+        if self.fittings.is_empty() || self.length_variables.get(old) == Some(&length) {
+            return vec![];
+        }
+        let mut moving = BTreeSet::new();
+        for constraint in self.constraints.values() {
+            if let Constraint::Overall { variable, moves, .. } = constraint
+                && variable == old
+            {
+                for (_, vertices) in moves {
+                    moving.extend(vertices.iter().copied());
+                }
+            }
+        }
+        if moving.is_empty() {
+            return vec![];
+        }
+        self.fittings
+            .iter()
+            .filter(|(_, f)| f.drill && !f.holes.is_empty())
+            .filter(|(_, f)| !self.selection_vertices(&f.parts().collect()).is_disjoint(&moving))
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    fn set_resize_drilling(&mut self, id: u64, drill: bool) -> Result<()> {
+        // An assembly dimension also drives hidden parts. Preserve visibility
+        // while using the normal fitting transaction and its lock checks.
+        let mut fitting = self.fittings.get(&id).ok_or_else(conflict)?.clone();
+        fitting.drill = drill;
+        let mut hidden = Vec::new();
+        let mut invisible = Vec::new();
+        for part in fitting.parts() {
+            let mut current = Some(part);
+            while let Some(object) = current {
+                if self.hidden.remove(&object) {
+                    hidden.push(object);
+                }
+                if let Some(tag) = self.entity_tags.get(&object).and_then(|k| self.tags.get_mut(k))
+                    && !tag.visible
+                {
+                    tag.visible = true;
+                    invisible.push(tag.id);
+                }
+                current = self.parent(object);
+            }
+        }
+        let result = self.set_fitting(Some(id), Some(fitting));
+        self.hidden.extend(hidden);
+        for tag in invisible {
+            self.tags.get_mut(&tag).ok_or_else(conflict)?.visible = false;
+        }
+        result.map(|_| ())
     }
 
     fn drive_edges(
