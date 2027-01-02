@@ -233,6 +233,7 @@
   "assembly.preview_only": "Só prévia",
   "assembly.pending": "Alterações pendentes",
   "assembly.drag": "Arraste uma porta ou gaveta para movê-la",
+  "assembly.one_hole": "1 furo",
   "assembly.holes": "{} furos",
   "assembly.path": "Mostrar trajetória",
   "assembly.invalid": "Verifique peças, faces e recuos. Use tábuas separadas alinhadas aos eixos do móvel.",

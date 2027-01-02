@@ -446,7 +446,7 @@ impl Preview {
             let count = format!(
                 "{} · {}",
                 name(m, f.part),
-                tr!("assembly.holes", draft.holes.len())
+                hole_count(draft.holes.len())
             );
             let travel = if f.max_travel() > 0. {
                 format!(" · {}{}", f.limit, unit(f))

@@ -1213,7 +1213,7 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
             &p,
             board.center_bottom() + vec2(0., 46.),
             Align2::CENTER_CENTER,
-            format!("{} · {detail}", tr!("assembly.holes", centers.len())),
+            format!("{} · {detail}", hole_count(centers.len())),
             12.,
             c.muted,
         );

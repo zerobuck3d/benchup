@@ -233,6 +233,7 @@
   "assembly.preview_only": "Chỉ xem trước",
   "assembly.pending": "Thay đổi chưa áp dụng",
   "assembly.drag": "Kéo cánh cửa hoặc ngăn kéo để di chuyển",
+  "assembly.one_hole": "1 lỗ",
   "assembly.holes": "{} lỗ",
   "assembly.path": "Hiện quỹ đạo",
   "assembly.invalid": "Kiểm tra chi tiết, mặt lắp và độ lệch. Dùng các tấm riêng thẳng theo trục tủ.",

@@ -233,6 +233,7 @@
   "assembly.preview_only": "仅预览",
   "assembly.pending": "更改尚未应用",
   "assembly.drag": "拖动门板或抽屉以移动它",
+  "assembly.one_hole": "1 个孔",
   "assembly.holes": "{} 个孔",
   "assembly.path": "显示运动轨迹",
   "assembly.invalid": "请检查零件、安装面和偏移量。使用与柜体轴线对齐的独立板件。",

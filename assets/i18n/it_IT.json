@@ -233,6 +233,7 @@
   "assembly.preview_only": "Solo anteprima",
   "assembly.pending": "Modifiche in sospeso",
   "assembly.drag": "Trascina un’anta o un cassetto per spostarlo",
+  "assembly.one_hole": "1 foro",
   "assembly.holes": "{} fori",
   "assembly.path": "Mostra traiettoria",
   "assembly.invalid": "Controlla parti, facce e distanze. Usa tavole separate allineate agli assi del mobile.",
