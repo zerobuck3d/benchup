@@ -235,6 +235,7 @@
   "assembly.drag": "Faites glisser une porte ou un tiroir pour le déplacer",
   "assembly.holes": "{} trous",
   "assembly.path": "Afficher la trajectoire",
+  "assembly.hinge_wrong_side": "Choisissez un panneau fixe du côté des charnières.",
   "assembly.invalid": "Vérifiez les pièces, les faces et les décalages. Utilisez des panneaux distincts alignés sur les axes du meuble.",
   "assembly.owned": "Modifiez ou supprimez ce trou via sa ferrure dans Assemblage.",
   "assembly.unique": "Rendez les instances liées uniques avant la pose.",

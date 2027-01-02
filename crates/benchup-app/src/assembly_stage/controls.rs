@@ -722,21 +722,24 @@ impl SectionContents<Section> for BenchUpApp {
                 let f = &a.draft;
                 if let Some(e) = a.error {
                     notice(ui, true, e);
-                } else if let Ok(layout) = f.layout(m) {
-                    if let Some(b) = f.bounds(m, f.part)
-                        && f.kind == Hinge
-                    {
-                        let thickness = ((b.hi.y - b.lo.y) * 1000.).round() as i32;
-                        if thickness > 13 {
-                            notice(ui, false, tr!("assembly.cupsfit", thickness));
-                        } else {
-                            notice(ui, true, tr!("assembly.invalid"));
-                        }
-                    } else if !layout.bores.is_empty() {
-                        notice(ui, false, tr!("assembly.fits"));
-                    }
                 } else {
-                    notice(ui, true, tr!("assembly.invalid"));
+                    match f.layout(m) {
+                        Err(error) => notice(ui, true, error),
+                        Ok(_) if f.kind == Hinge => {
+                            if let Some(b) = f.bounds(m, f.part) {
+                                let thickness = ((b.hi.y - b.lo.y) * 1000.).round() as i32;
+                                if thickness > 13 {
+                                    notice(ui, false, tr!("assembly.cupsfit", thickness));
+                                } else {
+                                    notice(ui, true, tr!("assembly.invalid"));
+                                }
+                            }
+                        }
+                        Ok(layout) if !layout.bores.is_empty() => {
+                            notice(ui, false, tr!("assembly.fits"));
+                        }
+                        Ok(_) => {}
+                    }
                 }
                 if let Some(msg) = conflict_label(a, m) {
                     notice(ui, true, msg);

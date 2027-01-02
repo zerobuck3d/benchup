@@ -235,6 +235,7 @@
   "assembly.drag": "Kéo cánh cửa hoặc ngăn kéo để di chuyển",
   "assembly.holes": "{} lỗ",
   "assembly.path": "Hiện quỹ đạo",
+  "assembly.hinge_wrong_side": "Chọn tấm cố định ở cùng phía với bản lề.",
   "assembly.invalid": "Kiểm tra chi tiết, mặt lắp và độ lệch. Dùng các tấm riêng thẳng theo trục tủ.",
   "assembly.owned": "Sửa hoặc xóa lỗ này qua phụ kiện trong Lắp ráp.",
   "assembly.unique": "Tách các bản sao liên kết trước khi lắp phụ kiện.",

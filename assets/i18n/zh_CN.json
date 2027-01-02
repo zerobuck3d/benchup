@@ -235,6 +235,7 @@
   "assembly.drag": "拖动门板或抽屉以移动它",
   "assembly.holes": "{} 个孔",
   "assembly.path": "显示运动轨迹",
+  "assembly.hinge_wrong_side": "请选择与铰链位于同一侧的固定侧板。",
   "assembly.invalid": "请检查零件、安装面和偏移量。使用与柜体轴线对齐的独立板件。",
   "assembly.owned": "请在装配中通过对应的五金件编辑或删除此孔。",
   "assembly.unique": "安装五金件前请将关联实例设为独立。",

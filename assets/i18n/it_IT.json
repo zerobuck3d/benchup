@@ -235,6 +235,7 @@
   "assembly.drag": "Trascina un’anta o un cassetto per spostarlo",
   "assembly.holes": "{} fori",
   "assembly.path": "Mostra traiettoria",
+  "assembly.hinge_wrong_side": "Scegli un pannello fisso sullo stesso lato delle cerniere.",
   "assembly.invalid": "Controlla parti, facce e distanze. Usa tavole separate allineate agli assi del mobile.",
   "assembly.owned": "Modifica o elimina questo foro tramite la ferramenta in Assemblaggio.",
   "assembly.unique": "Rendi uniche le istanze collegate prima del montaggio.",
