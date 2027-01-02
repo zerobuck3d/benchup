@@ -21,6 +21,15 @@ pub struct StockMaterial {
     pub dimensions: [u64; 3],
 }
 
+impl StockMaterial {
+    /// Half a catalog tick in metres, allowing for projection noise at the tie.
+    pub const THICKNESS_TOLERANCE: f64 = 0.00005 + crate::document::EPS;
+
+    pub fn accommodates_thickness(&self, metres: f64) -> bool {
+        self.dimensions[0] as f64 / 10_000. + Self::THICKNESS_TOLERANCE >= metres
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Object {
     pub id: u64,

@@ -18,7 +18,14 @@ fn dot(p: &egui::Painter, at: Pos2, c: &Palette) {
     p.circle_filled(at, 11., c.accent.gamma_multiply(0.17));
     p.circle(at, 5.4, c.accent, Stroke::new(1.5, Color32::WHITE));
 }
-fn annotations(ui: &egui::Ui, rect: Rect, a: &State, view: &benchup_core::CameraView, pose: DMat4) {
+fn annotations(
+    ui: &egui::Ui,
+    rect: Rect,
+    a: &State,
+    view: &benchup_core::CameraView,
+    pose: DMat4,
+    units: UnitSettings,
+) {
     let c = Palette::for_ui(ui);
     let sc = a.scene.as_ref().unwrap();
     let Some(body) = sc.body else { return };
@@ -42,7 +49,13 @@ fn annotations(ui: &egui::Ui, rect: Rect, a: &State, view: &benchup_core::Camera
                         if a.options.lid_step == 1 && (i == 0 || i + 1 == f.count as usize) {
                             let label = at - vec2(0., 35.);
                             p.line_segment([at, label], Stroke::new(1., c.muted));
-                            tag(&p, label, &format!("{} mm", f.offset), &c, false);
+                            tag(
+                                &p,
+                                label,
+                                &units.format_workshop_length(f.offset / 1000.),
+                                &c,
+                                false,
+                            );
                         }
                         dot(&p, at, &c);
                     }
@@ -125,13 +138,7 @@ fn annotations(ui: &egui::Ui, rect: Rect, a: &State, view: &benchup_core::Camera
                     vec2(0., 30.)
                 };
             p.line_segment([at, label], Stroke::new(1., c.accent));
-            tag(
-                &p,
-                label,
-                &format!("{:.0}{}", a.position, unit(f)),
-                &c,
-                true,
-            );
+            tag(&p, label, &travel(units, f.kind, a.position), &c, true);
         }
     }
 }
@@ -517,9 +524,25 @@ impl BenchUpApp {
             let f = &a.draft;
             if f.part != 0 && f.drill {
                 if f.lid {
-                    lid_pattern(ui, r, m, f, a.options.lid_face, views.bottom());
+                    lid_pattern(
+                        ui,
+                        r,
+                        m,
+                        f,
+                        a.options.lid_face,
+                        views.bottom(),
+                        self.doc.display.units,
+                    );
                 } else {
-                    pattern(ui, r, m, f, a.options.face, views.bottom());
+                    pattern(
+                        ui,
+                        r,
+                        m,
+                        f,
+                        a.options.face,
+                        views.bottom(),
+                        self.doc.display.units,
+                    );
                 }
             } else {
                 txt(
@@ -736,7 +759,7 @@ impl BenchUpApp {
         if let Some(p) = &mut a.picker {
             panel_targets(ui, r, &view, p);
         } else {
-            annotations(ui, r, a, &view, pose);
+            annotations(ui, r, a, &view, pose, self.doc.display.units);
             if a.draft.lid
                 && !a.lid_saved
                 && a.options.lid_step == 0
@@ -1014,7 +1037,15 @@ pub(super) fn pattern_faces(layout: &benchup_core::assembly::Layout) -> Vec<(u64
     }
     faces
 }
-fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f32) {
+fn pattern(
+    ui: &egui::Ui,
+    r: Rect,
+    m: &Model,
+    f: &Fitting,
+    index: usize,
+    top: f32,
+    units: UnitSettings,
+) {
     let p = ui.painter_at(r);
     let c = Palette::for_ui(ui);
     p.rect_filled(
@@ -1109,15 +1140,21 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
         }
         let detail = format!(
             "Ø{} × {}",
-            hole.diameter,
-            hole.depth
-                .map_or_else(|| tr!("drill.through").into(), |v| v.to_string())
+            units.format_workshop_length(hole.diameter / 1000.),
+            hole.depth.map_or_else(
+                || tr!("drill.through").into(),
+                |v| units.format_workshop_length(v / 1000.)
+            )
         );
         if ui.rect_contains_pointer(Rect::from_center_size(pt, Vec2::splat((radius + 4.) * 2.))) {
             tag(
                 &p,
                 pt + vec2(30., radius + 23.),
-                &format!("{detail} · {:.1}, {:.1} mm", x * 1000., z * 1000.),
+                &format!(
+                    "{detail} · {}, {}",
+                    units.format_workshop_length(x),
+                    units.format_workshop_length(z)
+                ),
                 &c,
                 false,
             );
@@ -1155,7 +1192,7 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
             &p,
             pos2((x + board.left()) * 0.5, y - 12.),
             Align2::CENTER_CENTER,
-            format!("{:.1}", (x - board.left()) / scale * 1000.),
+            units.format_workshop_length(f64::from((x - board.left()) / scale)),
             13.,
             c.ink,
         );
@@ -1163,7 +1200,7 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
             &p,
             pos2(board.left() - 27., (board.top() + pt.y) * 0.5),
             Align2::RIGHT_CENTER,
-            format!("{:.1}", (pt.y - board.top()) / scale * 1000.),
+            units.format_workshop_length(f64::from((pt.y - board.top()) / scale)),
             13.,
             c.ink,
         );
@@ -1183,7 +1220,7 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
                 &p,
                 pt.lerp(*end, 0.5) + off,
                 Align2::CENTER_CENTER,
-                format!("{}", f.spacing),
+                units.format_workshop_length(f.spacing / 1000.),
                 13.,
                 Color32::from_rgb(68, 42, 31),
             );
@@ -1205,7 +1242,12 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
             &p,
             board.center_bottom() + vec2(0., 24.),
             Align2::CENTER_CENTER,
-            format!("{} · {:.0} × {:.0} mm", names[index], w * 1000., h * 1000.),
+            format!(
+                "{} · {} × {}",
+                names[index],
+                units.format_workshop_length(w),
+                units.format_workshop_length(h)
+            ),
             14.,
             c.ink,
         );
@@ -1238,7 +1280,7 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
         &p,
         pos2((edge + pt.x) / 2., y - 14.),
         Align2::CENTER_CENTER,
-        format!("{:.0}", (pt.x - edge).abs() / scale * 1000.),
+        units.format_workshop_length(f64::from((pt.x - edge).abs() / scale)),
         13.,
         c.ink,
     );
@@ -1279,7 +1321,7 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
             &p,
             pos2(x - dir * 19., (hole.y + from) * 0.5),
             Align2::CENTER_CENTER,
-            format!("{:.0}", (hole.y - from).abs() / scale * 1000.),
+            units.format_workshop_length(f64::from((hole.y - from).abs() / scale)),
             13.,
             c.ink,
         );
@@ -1288,7 +1330,12 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
         &p,
         board.center_bottom() + vec2(0., 24.),
         Align2::CENTER_CENTER,
-        format!("{} · {:.0} × {:.0} mm", names[index], w * 1000., h * 1000.),
+        format!(
+            "{} · {} × {}",
+            names[index],
+            units.format_workshop_length(w),
+            units.format_workshop_length(h)
+        ),
         14.,
         c.ink,
     );
@@ -1308,7 +1355,15 @@ fn pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f3
     }
 }
 
-fn lid_pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top: f32) {
+fn lid_pattern(
+    ui: &egui::Ui,
+    r: Rect,
+    m: &Model,
+    f: &Fitting,
+    index: usize,
+    top: f32,
+    units: UnitSettings,
+) {
     let c = Palette::for_ui(ui);
     let p = ui.painter_at(r);
     p.rect_filled(r, 0, crate::color_theme::Surfaces::for_ui(ui).report);
@@ -1357,7 +1412,7 @@ fn lid_pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top
                 &p,
                 center - vec2(0., 29.),
                 Align2::CENTER_CENTER,
-                format!("{:.0}", (x - b.lo.x) * 1000.),
+                units.format_workshop_length(x - b.lo.x),
                 11.5,
                 c.ink,
             );
@@ -1378,9 +1433,9 @@ fn lid_pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top
                 &p,
                 at + vec2(0., 30.),
                 &format!(
-                    "{:.1}, {:.1} mm",
-                    (bore.center.x - b.lo.x) * 1000.,
-                    (b.hi.y - bore.center.y) * 1000.
+                    "{}, {}",
+                    units.format_workshop_length(bore.center.x - b.lo.x),
+                    units.format_workshop_length(b.hi.y - bore.center.y)
                 ),
                 &c,
                 false,
@@ -1391,7 +1446,7 @@ fn lid_pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top
         &p,
         board.left_center() - vec2(10., 0.),
         Align2::RIGHT_CENTER,
-        format!("{:.0}", h * 1000.),
+        units.format_workshop_length(b.hi.y - b.lo.y),
         12.,
         c.muted,
     );
@@ -1399,7 +1454,7 @@ fn lid_pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top
         &p,
         board.center_bottom() + vec2(0., 18.),
         Align2::CENTER_CENTER,
-        format!("{:.0} mm", w * 1000.),
+        units.format_workshop_length(b.hi.x - b.lo.x),
         12.,
         c.muted,
     );
@@ -1407,7 +1462,12 @@ fn lid_pattern(ui: &egui::Ui, r: Rect, m: &Model, f: &Fitting, index: usize, top
         &p,
         board.center_bottom() + vec2(0., 43.),
         Align2::CENTER_CENTER,
-        format!("{} · Ø 2 × 8 mm", tr!("assembly.holes", f.count * 2)),
+        format!(
+            "{} · Ø {} × {}",
+            tr!("assembly.holes", f.count * 2),
+            units.format_workshop_length(0.002),
+            units.format_workshop_length(0.008)
+        ),
         13.,
         c.ink,
     );

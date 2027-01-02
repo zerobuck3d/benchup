@@ -2,6 +2,7 @@
 use super::*;
 use crate::inspector_table::{Column, InspectorTable, inspector_field};
 use crate::renderer::cnc_view::{self, Geometry};
+use benchup_core::UnitSettings;
 use benchup_core::assembly::{Bounds, Fitting, HandleAxis, Kind};
 use glam::{DMat3, DMat4};
 use sidebar::{DockSection, InspectorSide, SectionContents};
@@ -1237,8 +1238,25 @@ fn boards_without_fitting(stock: &Model, owner: Option<u64>) -> Option<Model> {
     }
     Some(clean)
 }
-fn unit(f: &Fitting) -> &'static str {
-    if f.kind == Kind::Hinge { "°" } else { " mm" }
+fn travel(units: UnitSettings, kind: Kind, value: f64) -> String {
+    if kind == Kind::Hinge {
+        units.format_angle(value)
+    } else {
+        units.format_workshop_length(value / 1000.)
+    }
+}
+
+fn distance_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f64,
+    min: f64,
+    max: f64,
+    units: UnitSettings,
+) {
+    inspector_field(ui, label, label, |ui| {
+        ui.add(precision::mm_drag(value, units).range(min..=max).speed(0.5))
+    });
 }
 
 fn number(ui: &mut egui::Ui, label: &str, value: &mut f64, min: f64, max: f64, suffix: &str) {
@@ -1251,18 +1269,16 @@ fn number(ui: &mut egui::Ui, label: &str, value: &mut f64, min: f64, max: f64, s
         )
     });
 }
-fn hinge_placement(ui: &mut egui::Ui, f: &mut Fitting) {
+fn hinge_placement(ui: &mut egui::Ui, f: &mut Fitting, units: UnitSettings) {
     for (key, label, value) in [
         ("hinge_top", tr!("assembly.top"), &mut f.top),
         ("hinge_bottom", tr!("assembly.bottom"), &mut f.bottom),
     ] {
         inspector_field(ui, key, label, |ui| {
             ui.add(
-                egui::DragValue::new(value)
+                precision::mm_drag(value, units)
                     .range(28.0..=3000.)
-                    .speed(1.)
-                    .max_decimals(2)
-                    .suffix(" mm"),
+                    .speed(1.),
             )
         });
     }

@@ -383,7 +383,12 @@ pub(super) fn product_choices(
     choices
 }
 
-pub(super) fn edit(ui: &mut egui::Ui, finish: &mut Finish, currency: &str) -> bool {
+pub(super) fn edit(
+    ui: &mut egui::Ui,
+    finish: &mut Finish,
+    currency: &str,
+    area: benchup_core::AreaUnit,
+) -> bool {
     ui.spacing_mut().item_spacing.y = 7.;
     let remove = ui
         .horizontal(|ui| {
@@ -442,10 +447,9 @@ pub(super) fn edit(ui: &mut egui::Ui, finish: &mut Finish, currency: &str) -> bo
             let mut coverage = finish.coverage_m2_per_container.unwrap_or(0.);
             if ui
                 .add(
-                    egui::DragValue::new(&mut coverage)
+                    precision::scaled_drag(&mut coverage, area.factor().recip())
                         .range(0.0..=1_000_000.)
-                        .speed(0.1)
-                        .max_decimals(3),
+                        .speed(0.1),
                 )
                 .on_hover_text(tr!(
                     "finish_settings.area_covered_by_one_container_for_one_coat"
@@ -505,7 +509,7 @@ pub(super) fn edit(ui: &mut egui::Ui, finish: &mut Finish, currency: &str) -> bo
         ui,
         "coverage",
         [
-            tr!("finish_settings.m2_container_coat"),
+            &tr!("finish_settings.m2_container_coat", unit = area.symbol()),
             tr!("finish_settings.formula"),
         ],
         |i, ui| edit([5, 9][i], ui),
@@ -523,7 +527,8 @@ pub(super) fn edit(ui: &mut egui::Ui, finish: &mut Finish, currency: &str) -> bo
     ui.text_weak(
         RichText::new(tr!(
             "finish_settings.prices_in_per_container_coverage_in_m2_per",
-            currency = currency
+            currency = currency,
+            unit = area.symbol()
         ))
         .size(12.),
     );

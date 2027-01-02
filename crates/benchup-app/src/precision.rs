@@ -26,6 +26,32 @@ fn measurement_drag(
         })
 }
 
+/// Rates are stored per metre or per square metre. Only convert their
+/// presentation. In particular a small positive per-mm rate must stay visible.
+pub(super) fn rate_text(value: f64) -> String {
+    if value != 0. && value.abs() < 0.000001 {
+        format!("{value:.5e}")
+    } else {
+        format!("{value:.9}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .into()
+    }
+}
+
+pub(super) fn scaled_drag(value: &mut f64, factor: f64) -> egui::DragValue<'_> {
+    measurement_drag(
+        value,
+        move |v| rate_text(v * factor),
+        move |text| parse_rate(text, factor),
+    )
+}
+
+fn parse_rate(text: &str, factor: f64) -> Option<f64> {
+    let v = text.trim().parse::<f64>().ok()? / factor;
+    v.is_finite().then_some(v)
+}
+
 pub(super) fn length_drag(value: &mut f64, units: UnitSettings) -> egui::DragValue<'_> {
     length_drag_scaled(value, units, 1.)
 }
@@ -40,6 +66,23 @@ fn length_drag_scaled(value: &mut f64, units: UnitSettings, scale: f64) -> egui:
         length(text, units.length).ok().map(|meters| meters * scale)
     })
     .speed(0.0001 * scale)
+}
+
+pub(super) fn angle_slider(
+    degrees: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    units: UnitSettings,
+) -> egui::Slider<'_> {
+    let original = *degrees;
+    egui::Slider::new(degrees, range)
+        .custom_formatter(move |v, _| units.format_angle(v))
+        .custom_parser(move |text| {
+            if text == units.format_angle(original) {
+                None
+            } else {
+                angle(text, units.angle).ok()
+            }
+        })
 }
 
 pub(super) fn angle_drag(value: &mut f64, units: UnitSettings) -> egui::DragValue<'_> {
@@ -542,6 +585,16 @@ mod tests {
 
     fn modeling_value(tool: Tool, input: &str) -> Result<f64, &'static str> {
         super::modeling_value(tool, input, LengthUnit::Meters)
+    }
+
+    #[test]
+    fn rates_and_coverage_convert_in_opposite_directions() {
+        let foot = benchup_core::AreaUnit::SquareFeet.factor();
+        assert_eq!(rate_text(10. * foot), "0.9290304");
+        assert!((parse_rate("0.9290304", foot).unwrap() - 10.).abs() < 1e-12);
+        assert!((parse_rate("10", foot.recip()).unwrap() - 0.9290304).abs() < 1e-12);
+        assert!((parse_rate("0.0254", LengthUnit::Inches.factor()).unwrap() - 1.).abs() < 1e-12);
+        assert!(parse_rate("NaN", foot).is_none());
     }
 
     #[test]

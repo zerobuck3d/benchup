@@ -6144,6 +6144,7 @@ mod preference_tests {
                             &app.general_settings.stock.finishes,
                             &mut app.finish_product_filters,
                             &mut finishing,
+                            app.doc.display.units.area,
                         );
                     },
                 );

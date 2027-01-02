@@ -5,6 +5,7 @@ use crate::estimate_pdf::{Breakdown, BreakdownSection, BreakdownSummary};
 impl BenchUpApp {
     pub(in crate::app) fn render_estimate_breakdown(&mut self) -> Result<Vec<u8>, String> {
         let data = Data::read(self);
+        let units = self.doc.display.units;
         let curr = &self.general_settings.stock.currency;
         let pricing = self.estimate_pricing;
         let totals = pricing.totals(
@@ -116,15 +117,28 @@ impl BenchUpApp {
                 rows.iter().map(|row| {
                     let name = row.kind.label();
                     let time = operation_time(row.work);
+                    let (amount, unit) = row.quantity_text(units);
                     [
                         if row.detail.is_empty() {
                             name
                         } else {
                             format!("{name}\n{}", row.detail)
                         },
-                        format!("{}\n{}", amount_text(row.quantity), row.kind.unit()),
-                        format!("{}\n{}", amount_text(row.rate), row.kind.rate_unit()),
-                        money(curr, row.supplies),
+                        if unit.is_empty() {
+                            amount
+                        } else {
+                            format!("{amount}\n{unit}")
+                        },
+                        format!("{}\n{}", row.rate_text(units), row.kind.rate_unit(units)),
+                        match (row.kind, row.supplies) {
+                            (OperationKind::Route(_), Some(value)) => format!(
+                                "{} {} / {}",
+                                operation_currency(curr),
+                                precision::rate_text(value * units.length.factor()),
+                                units.length.symbol()
+                            ),
+                            _ => money(curr, row.supplies),
+                        },
                         if row.wait == 0. {
                             time
                         } else {
@@ -152,7 +166,10 @@ impl BenchUpApp {
                             self.router_rates.setup_minutes
                         ),
                         tr!("time_estimates.router_scope").into(),
-                        tr!("time_estimates.router_allowance").into(),
+                        tr!(
+                            "time_estimates.router_allowance",
+                            unit = units.length.symbol()
+                        ),
                     ]);
                 }
                 _ => {}

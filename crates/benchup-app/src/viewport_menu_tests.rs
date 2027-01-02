@@ -1880,7 +1880,8 @@ fn assembly_stage_edit_lid_starts_on_placement_and_keeps_configuration_usable() 
     sidebar(&mut h);
     tap(&mut h, tr!("router.edit"));
     assert!(h.app.assembly.dialog_open());
-    tap(&mut h, "60°");
+    let units = h.app.doc.display.units;
+    tap(&mut h, &units.format_angle(60.));
     assert_eq!(h.app.doc.model.fittings, saved);
     tap(&mut h, tr!("common.cancel"));
     assert_eq!(h.app.doc.model.fittings, saved);
@@ -1889,14 +1890,15 @@ fn assembly_stage_edit_lid_starts_on_placement_and_keeps_configuration_usable() 
     tap(&mut h, tr!("app.model"));
     tap(&mut h, tr!("cutting_view.parts"));
     tap(&mut h, tr!("assembly.install"));
-    tap(&mut h, "75°");
+    tap(&mut h, &units.format_angle(75.));
     tap(&mut h, tr!("common.apply"));
     assert!(!h.app.assembly.dialog_open());
     assert_eq!(h.app.doc.model.fittings.len(), 1);
     assert_eq!(h.app.doc.model.fittings[&id].limit, 75.);
     assert_eq!(h.app.doc.model.drills().len(), saved[&id].holes.len());
     tap(&mut h, tr!("assembly.lid_open"));
-    tap(&mut h, "60°");
+    h.app.doc.display.units.angle = benchup_core::AngleUnit::Radians;
+    tap(&mut h, "1.0472 rad");
     let frame = sidebar(&mut h);
     assert!(text_position(&frame, tr!("common.apply")).x > h.app.viewport.right());
     tap(&mut h, tr!("common.apply"));

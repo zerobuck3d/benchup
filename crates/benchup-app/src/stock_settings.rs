@@ -445,6 +445,7 @@ impl Settings {
         ui: &mut egui::Ui,
         type_filters: &mut std::collections::BTreeMap<String, String>,
         view: &mut CatalogView,
+        area: benchup_core::AreaUnit,
         project: impl FnOnce(&mut egui::Ui, benchup_core::MaterialId),
     ) -> Option<MaterialConfirmation> {
         let top = ui.cursor().top();
@@ -694,7 +695,7 @@ impl Settings {
                             if products {
                                 if let Some(finish) = self.finishes.iter_mut().find(|f| f.id == id)
                                 {
-                                    if finish_settings::edit(ui, finish, &self.currency) {
+                                    if finish_settings::edit(ui, finish, &self.currency, area) {
                                         self.finishes.retain(|f| f.id != id);
                                         *selected = None;
                                     }
@@ -1261,7 +1262,13 @@ mod tests {
                         },
                         |ui| {
                             // Expect the currency in both the header selector and price field.
-                            settings.show(ui, &mut Default::default(), &mut view, |_, _| {});
+                            settings.show(
+                                ui,
+                                &mut Default::default(),
+                                &mut view,
+                                Default::default(),
+                                |_, _| {},
+                            );
                         },
                     );
                     labels.clear();

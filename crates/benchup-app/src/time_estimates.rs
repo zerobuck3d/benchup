@@ -810,22 +810,24 @@ fn router_estimate_contents(
     units: &benchup_core::UnitSettings,
 ) {
     ui.text_weak(tr!("time_estimates.router_scope"));
-    for (id, label, minutes) in [
+    for (id, label, minutes, factor) in [
         (
             "router_setup",
             tr!("time_estimates.router_setup"),
             &mut rates.setup_minutes,
+            1.,
         ),
         (
             "router_rate",
-            tr!("time_estimates.router_rate"),
+            &tr!("time_estimates.router_rate", unit = units.length.symbol()),
             &mut rates.minutes_per_meter,
+            units.length.factor(),
         ),
     ] {
         if crate::inspector_table::inspector_field(ui, id, label, |ui| {
             ui.add_sized(
                 [ui.available_width(), ui.spacing().interact_size.y],
-                egui::DragValue::new(minutes)
+                precision::scaled_drag(minutes, factor)
                     .range(0. ..=f64::MAX)
                     .speed(0.1),
             )
@@ -859,7 +861,7 @@ fn router_estimate_contents(
             ui.text_label(match column {
                 0 => row.profile.label().to_owned(),
                 1 => row.count.to_string(),
-                2 => units.format_length(row.meters),
+                2 => units.format_workshop_length(row.meters),
                 _ => format_minutes(row.work_minutes(rates)),
             });
         });
@@ -875,11 +877,18 @@ fn router_estimate_contents(
     if rows.is_empty() {
         ui.text_weak(tr!("time_estimates.router_empty"));
     }
-    ui.text_weak(tr!("time_estimates.router_allowance"));
+    ui.text_weak(tr!(
+        "time_estimates.router_allowance",
+        unit = units.length.symbol()
+    ));
 }
 
-fn rate_input(ui: &mut egui::Ui, rate: &mut f64) {
-    ui.add(egui::DragValue::new(rate).speed(0.5).range(0.0..=f64::MAX));
+fn rate_input(ui: &mut egui::Ui, rate: &mut f64, area: benchup_core::AreaUnit) {
+    ui.add(
+        precision::scaled_drag(rate, area.factor())
+            .speed(0.5)
+            .range(0.0..=f64::MAX),
+    );
 }
 
 fn wait_input(ui: &mut egui::Ui, hours: &mut f64) {
@@ -900,6 +909,7 @@ fn finish_controls(
     products: &[finish_settings::Finish],
     filter: &mut String,
     stage: finish_settings::FinishType,
+    area: benchup_core::AreaUnit,
 ) {
     let summary = products
         .iter()
@@ -912,7 +922,7 @@ fn finish_controls(
             "application",
             [
                 tr!("time_estimates.product"),
-                tr!("time_estimates.minutes_m2"),
+                &tr!("time_estimates.minutes_m2", unit = area.symbol()),
                 tr!("time_estimates.coats"),
                 wait_label,
             ],
@@ -920,7 +930,7 @@ fn finish_controls(
                 0 => {
                     finish_settings::selector(ui, key, &mut step.product_id, products, filter);
                 }
-                1 => rate_input(ui, &mut step.minutes_per_m2),
+                1 => rate_input(ui, &mut step.minutes_per_m2, area),
                 2 => {
                     ui.add(egui::DragValue::new(&mut step.coats).range(1..=100));
                 }
@@ -998,6 +1008,7 @@ pub(super) fn treatment_controls(
     products: &[finish_settings::Finish],
     filters: &mut std::collections::BTreeMap<String, String>,
     finishing: &mut bool,
+    area: benchup_core::AreaUnit,
 ) {
     settings_ui::tabs(ui, |ui| {
         settings_ui::tab(ui, finishing, false, tr!("time_estimates.sanding"));
@@ -1032,7 +1043,7 @@ pub(super) fn treatment_controls(
                     tr!("settings.order"),
                     tr!("common.apply"),
                     tr!("time_estimates.grit_3"),
-                    tr!("time_estimates.minutes_m2"),
+                    &tr!("time_estimates.minutes_m2", unit = area.symbol()),
                     tr!("time_estimates.between_coats"),
                     "",
                 ],
@@ -1076,7 +1087,7 @@ pub(super) fn treatment_controls(
                     }
                     3 => {
                         ui.add_enabled_ui(settings.sanding[i].enabled, |ui| {
-                            rate_input(ui, &mut settings.sanding[i].minutes_per_m2)
+                            rate_input(ui, &mut settings.sanding[i].minutes_per_m2, area)
                         });
                     }
                     4 => {
@@ -1165,6 +1176,7 @@ pub(super) fn treatment_controls(
                 products,
                 filters.entry(key.into()).or_default(),
                 stage,
+                area,
             );
         }
         ui.text_weak(tr!("finish_settings.viewport_preview_help"));
@@ -1311,8 +1323,14 @@ impl BenchUpApp {
         report.notes.push(tr!("time_estimates.wood_surfaces_finishing_applies_only_to_objects_assigned",
             self.doc.display.units.format_area(area), if self.selected.is_empty() { tr!("time_estimates.visible") } else { tr!("time_estimates.selected") }));
         if time.has_routes() {
-            report.notes.push(tr!("time_estimates.router_report_note",
-                setup = self.router_rates.setup_minutes, rate = self.router_rates.minutes_per_meter));
+            report.notes.push(tr!(
+                "time_estimates.router_report_note",
+                setup = self.router_rates.setup_minutes,
+                rate = precision::rate_text(
+                    self.router_rates.minutes_per_meter * self.doc.display.units.length.factor()
+                ),
+                unit = self.doc.display.units.length.symbol()
+            ));
         }
         report.notes.push(tr!(
             "time_estimates.joinery_whole_project_3",
@@ -1402,7 +1420,13 @@ impl BenchUpApp {
                         product.container_unit.label()
                     ));
                     if let Some(coverage) = product.coverage_m2_per_container {
-                        item.push_str(&tr!("time_estimates.coverage_m2_per_container_per_coat", coverage = coverage));
+                        item.push_str(&tr!(
+                            "time_estimates.coverage_m2_per_container_per_coat",
+                            coverage = precision::rate_text(
+                                coverage / self.doc.display.units.area.factor()
+                            ),
+                            unit = self.doc.display.units.area.symbol()
+                        ));
                     }
                 }
                 if let Some(issue) = cost.issue {

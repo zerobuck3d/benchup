@@ -250,7 +250,8 @@ fn notice(ui: &mut egui::Ui, warn: bool, text: impl Into<String>) {
         }
     });
 }
-fn drilling(ui: &mut egui::Ui, m: &Model, f: &Fitting) {
+fn drilling(ui: &mut egui::Ui, m: &Model, f: &Fitting, units: UnitSettings) {
+    let length = |mm| units.format_workshop_length(mm / 1000.);
     let Ok(layout) = f.layout(m) else {
         ui.text_weak(tr!("assembly.invalid"));
         return;
@@ -283,8 +284,8 @@ fn drilling(ui: &mut egui::Ui, m: &Model, f: &Fitting) {
         ui.available_width(),
         [
             Column::flex(2.),
-            Column::fixed(54.),
-            Column::fixed(29.),
+            Column::fixed(44.),
+            Column::flex(1.),
             Column::flex(1.),
         ],
     )
@@ -302,25 +303,26 @@ fn drilling(ui: &mut egui::Ui, m: &Model, f: &Fitting) {
         let cols = [
             t.to_string(),
             n.to_string(),
-            d.to_string(),
-            h.map_or_else(|| tr!("drill.through").to_string(), |n| n.to_string()),
+            length(*d),
+            h.map_or_else(|| tr!("drill.through").to_string(), length),
         ];
         table.row(ui, i, |col, ui| {
-            ui.text_label(&cols[col]);
+            ui.add(egui::Label::new(&cols[col]).truncate())
+                .on_hover_text(&cols[col]);
         });
     }
     ui.add_space(5.);
     if let Some(b) = f.bounds(m, f.part)
         && f.kind == Hinge
     {
-        let left = ((b.hi.y - b.lo.y) * 1000. - 13.).round() as i32;
-        notice(ui, left <= 0, tr!("assembly.backing", left));
+        let left = (b.hi.y - b.lo.y) * 1000. - 13.;
+        notice(ui, left.round() <= 0., tr!("assembly.backing", length(left)));
     }
     ui.text_weak(tr!("assembly.check"));
 }
-fn motion_controls(ui: &mut egui::Ui, a: &mut State) {
+fn motion_controls(ui: &mut egui::Ui, a: &mut State, units: UnitSettings) {
     let f = &mut a.draft;
-    let unit = unit(f);
+    let kind = f.kind;
     let before = f.limit;
     let max = f.max_travel();
     if max == 0. {
@@ -330,11 +332,11 @@ fn motion_controls(ui: &mut egui::Ui, a: &mut State) {
     let reduced = if f.kind == Hinge { 90. } else { 200. };
     let describe = |v| {
         if v == max {
-            format!("{} · {max}{unit}", tr!("assembly.full"))
-        } else if v == 90. && unit == "°" {
+            format!("{} · {}", tr!("assembly.full"), travel(units, kind, max))
+        } else if v == 90. && kind == Hinge {
             tr!("assembly.clips").to_string()
         } else {
-            format!("{v}{unit}")
+            travel(units, kind, v)
         }
     };
     InspectorTable::new(ui.available_width(), [Column::flex(1.), Column::flex(2.)]).field(
@@ -357,11 +359,10 @@ fn motion_controls(ui: &mut egui::Ui, a: &mut State) {
         a.position = a.position.min(f.limit);
         a.playing = false;
     }
-    playback(ui, a);
+    playback(ui, a, units);
 }
-fn playback(ui: &mut egui::Ui, a: &mut State) {
+fn playback(ui: &mut egui::Ui, a: &mut State, units: UnitSettings) {
     let c = Palette::for_ui(ui);
-    let unit = unit(&a.draft);
     let end = a.end();
     ui.horizontal(|ui| {
         let (r, res) = hit(
@@ -404,7 +405,19 @@ fn playback(ui: &mut egui::Ui, a: &mut State) {
             }
             a.playing = !a.playing;
         }
-        let w = (ui.available_width() - 63.).max(40.);
+        let readout = travel(units, a.draft.kind, a.position);
+        // Reserve a stable label area so changing fractions never move the scrubber.
+        let width = ui
+            .painter()
+            .layout_no_wrap(
+                travel(units, a.draft.kind, a.draft.limit),
+                egui::TextStyle::Body.resolve(ui.style()),
+                c.ink,
+            )
+            .size()
+            .x
+            .max(96.);
+        let w = (ui.available_width() - width - ui.spacing().item_spacing.x).max(40.);
         let (r, res) = ui.allocate_exact_size(vec2(w, 26.), Sense::click_and_drag());
         if (res.clicked() || res.dragged())
             && let Some(pt) = res.interact_pointer_pos()
@@ -422,7 +435,8 @@ fn playback(ui: &mut egui::Ui, a: &mut State) {
             c.accent,
         );
         p.circle_filled(pos2(x, r.center().y), 7., c.accent);
-        ui.text_label(format!("{:.0}{unit}", a.position));
+        ui.add(egui::Label::new(&readout).truncate())
+            .on_hover_text(&readout);
     });
     let w = (ui.available_width() - 4.) / 3.;
     ui.horizontal(|ui| {
@@ -440,7 +454,7 @@ fn playback(ui: &mut egui::Ui, a: &mut State) {
     });
     ui.checkbox(&mut a.options.path, tr!("assembly.path"));
 }
-fn clearance(ui: &mut egui::Ui, a: &State) {
+fn clearance(ui: &mut egui::Ui, a: &State, units: UnitSettings) {
     let c = Palette::for_ui(ui);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 176.), Sense::hover());
     let p = ui.painter_at(r);
@@ -492,7 +506,7 @@ fn clearance(ui: &mut egui::Ui, a: &State) {
                 &p,
                 r.right_bottom() - vec2(20., 39.),
                 Align2::RIGHT_CENTER,
-                format!("{:.0} mm", (gap * 1000.).max(0.)),
+                units.format_workshop_length(gap.max(0.)),
                 15.,
                 c.ink,
             );
@@ -525,13 +539,12 @@ fn clearance(ui: &mut egui::Ui, a: &State) {
         p.line_segment([drawer.left_bottom(), drawer.right_bottom()], rail);
     }
 }
-fn conflict_label(a: &State, m: &Model) -> Option<String> {
+fn conflict_label(a: &State, m: &Model, units: UnitSettings) -> Option<String> {
     let (n, id) = a.contact()?;
     Some(format!(
-        "{} · {:.1}{} · {}",
+        "{} · {} · {}",
         tr!("assembly.contact"),
-        n,
-        unit(&a.draft),
+        travel(units, a.draft.kind, n),
         name(m, id)
     ))
 }
@@ -640,7 +653,6 @@ impl SectionContents<Section> for BenchUpApp {
                 .layout(&self.doc.model)
                 .ok()
                 .map(|l| tr!("assembly.holes", l.bores.len())),
-            Section::Operations => Some("mm".into()),
             _ => None,
         }
     }
@@ -655,6 +667,7 @@ impl SectionContents<Section> for BenchUpApp {
             placeholder.show(ui);
             return;
         }
+        let units = self.doc.display.units;
         let m = &self.doc.model;
         let a = &mut self.assembly;
         let curr = &self.general_settings.stock.currency;
@@ -667,7 +680,7 @@ impl SectionContents<Section> for BenchUpApp {
         match section {
             Section::Guide => {
                 if a.draft.lid {
-                    lid::guide(ui, a)
+                    lid::guide(ui, a, units)
                 }
                 return;
             }
@@ -699,7 +712,7 @@ impl SectionContents<Section> for BenchUpApp {
                 return;
             }
             Section::Placement => {
-                placement::inspector(ui, m, a);
+                placement::inspector(ui, m, a, units);
                 // Keep the map stationary as the first edit reveals the actions.
                 self.configuration_actions(ui);
             }
@@ -728,7 +741,14 @@ impl SectionContents<Section> for BenchUpApp {
                     {
                         let thickness = ((b.hi.y - b.lo.y) * 1000.).round() as i32;
                         if thickness > 13 {
-                            notice(ui, false, tr!("assembly.cupsfit", thickness));
+                            notice(
+                                ui,
+                                false,
+                                tr!(
+                                    "assembly.cupsfit",
+                                    units.format_workshop_length(b.hi.y - b.lo.y)
+                                ),
+                            );
                         } else {
                             notice(ui, true, tr!("assembly.invalid"));
                         }
@@ -738,7 +758,7 @@ impl SectionContents<Section> for BenchUpApp {
                 } else {
                     notice(ui, true, tr!("assembly.invalid"));
                 }
-                if let Some(msg) = conflict_label(a, m) {
+                if let Some(msg) = conflict_label(a, m, units) {
                     notice(ui, true, msg);
                 }
             }
@@ -751,7 +771,7 @@ impl SectionContents<Section> for BenchUpApp {
                     a.options.drill = a.draft.drill;
                 }
                 let f = &a.draft;
-                list::sheet_controls(ui, m, f, &mut a.options.face);
+                list::sheet_controls(ui, m, f, &mut a.options.face, units);
                 if a.active.and_then(|k| m.fittings.get(&k)) == Some(f)
                     && let Some(&h) = f.holes.first()
                     && action(ui, tr!("assembly.view"), false)
@@ -762,18 +782,18 @@ impl SectionContents<Section> for BenchUpApp {
                     notice(ui, true, e);
                 }
             }
-            Section::Operations => drilling(ui, m, &a.draft),
+            Section::Operations => drilling(ui, m, &a.draft, units),
             Section::Next => {
                 if action(ui, tr!("assembly.adjust_placement"), false) {
                     a.options.mode = Mode::Hardware;
                 }
             }
-            Section::Motion => motion_controls(ui, a),
+            Section::Motion => motion_controls(ui, a, units),
             Section::Clearance => {
                 if a.draft.max_travel() > 0. {
-                    clearance(ui, a);
+                    clearance(ui, a, units);
                 }
-                if let Some(msg) = conflict_label(a, m) {
+                if let Some(msg) = conflict_label(a, m, units) {
                     notice(ui, true, msg);
                     ui.text_weak(tr!("assembly.stop"));
                     if a.draft.kind == Hinge

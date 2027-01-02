@@ -14166,7 +14166,12 @@ fn project_start_cards_and_units_work_at_two_window_widths() {
         );
         assert!(!h.app.project.modified);
         let frame = h.frame(vec![], egui::Modifiers::NONE);
-        text_position(&frame, "31.5 × 11.02 × 62.99 in");
+        text_position(&frame, "31.496 × 11.024 × 62.992 in");
+
+        h.app.general_settings.default_units.length_format = benchup_core::LengthFormat::Fractional;
+        h.app.general_settings.default_units.fraction_denominator = 32;
+        let frame = h.frame(vec![], egui::Modifiers::NONE);
+        text_position(&frame, "31 1/2 × 11 1/32 × 63 in");
 
         let name = tr!("start.birdhouse");
         let card = accessible_control_position(&mut h, name);

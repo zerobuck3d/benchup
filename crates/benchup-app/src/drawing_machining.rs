@@ -122,7 +122,7 @@ impl MachiningNotes {
                     route_location(drawn, id, (a + b) * 0.5)
                 });
                 let length_label = tr!("app.length");
-                let length = units.format_length(model.edge_length(edge));
+                let length = units.format_workshop_length(model.edge_length(edge));
                 notes.routes.push(Note {
                     target: DrawingTarget::Route(id),
                     label: format!("{name} · {length_label} {length}\n{values}"),
@@ -172,10 +172,15 @@ impl MachiningNotes {
             } else {
                 bore.normal
             };
-            let diameter = units.format_length(bore.settings.diameter);
+            let diameter = units.format_workshop_length(bore.settings.diameter);
             let depth = bore.settings.depth.map_or_else(
                 || tr!("drawings.through").to_owned(),
-                |depth| tr!("drawings.blind_depth", depth = units.format_length(depth)),
+                |depth| {
+                    tr!(
+                        "drawings.blind_depth",
+                        depth = units.format_workshop_length(depth)
+                    )
+                },
             );
             let label = tr!("drawings.bore_size", diameter = diameter, depth = depth);
             let coordinates = reference_location(bore.center, normal, units);
@@ -444,8 +449,16 @@ fn joint_location(
 }
 
 fn coordinate(axis: usize, value: f64, units: UnitSettings) -> String {
-    let value = if value.abs() <= benchup_core::document::EPS { 0. } else { value };
-    format!("{} {}", ["X", "Y", "Z"][axis], units.format_length(value))
+    let value = if value.abs() <= benchup_core::document::EPS {
+        0.
+    } else {
+        value
+    };
+    format!(
+        "{} {}",
+        ["X", "Y", "Z"][axis],
+        units.format_workshop_length(value)
+    )
 }
 
 fn xyz(point: DVec3, units: UnitSettings) -> String {
@@ -520,6 +533,17 @@ mod tests {
     use super::*;
     use crate::test_ui::ContextExt;
     use benchup_core::connections::Connection;
+
+    #[test]
+    fn machining_notes_keep_small_coordinates_visible_at_whole_inch_precision() {
+        let mut units = UnitSettings {
+            length: benchup_core::LengthUnit::Inches,
+            ..Default::default()
+        };
+        units.precision.length = Some(0);
+        assert_eq!(coordinate(0, 0.002, units), "X 0.079 in");
+        assert_eq!(coordinate(1, 0., units), "Y 0 in");
+    }
 
     #[test]
     fn drawing_views_show_only_numbers_and_match_the_legend() {
@@ -800,7 +824,10 @@ fn joint_dimensions(
                     }
                 }
                 if settings.pegged {
-                    details.push(tr!("joinery.pegged", diameter = units.format_workshop_length(benchup_core::joinery::PEG_DIAMETER)));
+                    details.push(tr!(
+                        "joinery.pegged",
+                        diameter = units.format_length(benchup_core::joinery::PEG_DIAMETER)
+                    ));
                 }
             }
             Dovetail => {

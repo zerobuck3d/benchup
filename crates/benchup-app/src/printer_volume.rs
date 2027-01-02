@@ -28,14 +28,6 @@ impl Default for Entry {
 }
 
 impl Entry {
-    fn axis_in(&self, axis: usize, unit: benchup_core::LengthUnit) -> f64 {
-        self.size_m[axis] / unit.factor()
-    }
-
-    fn set_axis_from(&mut self, axis: usize, value: f64, unit: benchup_core::LengthUnit) {
-        self.size_m[axis] = value * unit.factor();
-    }
-
     fn display_name(&self, index: usize) -> String {
         if self.name.trim().is_empty() {
             tr!("reference_volume.entry", number = index + 1).into()
@@ -305,9 +297,6 @@ impl BenchUpApp {
         }
         ui.add_space(6.);
         let units = self.doc.display.units;
-        let length = units.length;
-        let factor = length.factor();
-        let decimals = units.precision.length.unwrap_or(3) as usize;
         settings_ui::table_panel(ui, |ui| {
             let key = "settings/reference_volumes";
             let scroll = sidebar::restored_scroll_area(
@@ -354,19 +343,11 @@ impl BenchUpApp {
                             }
                             1..=3 => {
                                 let axis = column - 1;
-                                let mut value = entry.axis_in(axis, length);
-                                if cell
-                                    .add(
-                                        egui::DragValue::new(&mut value)
-                                            .speed(1.)
-                                            .max_decimals(decimals)
-                                            .range(MIN_M / factor..=MAX_M / factor)
-                                            .suffix(format!(" {}", length.symbol())),
-                                    )
-                                    .changed()
-                                {
-                                    entry.set_axis_from(axis, value, length);
-                                }
+                                cell.add(
+                                    precision::length_drag(&mut entry.size_m[axis], units)
+                                        .speed(units.length.factor())
+                                        .range(MIN_M..=MAX_M),
+                                );
                             }
                             _ => {
                                 if settings_ui::remove(cell).clicked() {
@@ -607,25 +588,23 @@ mod tests {
 
     #[test]
     fn switching_display_units_re_presents_the_same_physical_volume() {
-        use benchup_core::LengthUnit;
-        let settings = Settings::default();
-
-        // The default 256 mm cube reads as millimetres, centimetres and feet.
-        assert!((settings.entries[0].axis_in(0, LengthUnit::Millimeters) - 256.).abs() < 1e-9);
-        assert!((settings.entries[0].axis_in(0, LengthUnit::Centimeters) - 25.6).abs() < 1e-9);
-        assert!((settings.entries[0].axis_in(2, LengthUnit::Millimeters) - 256.).abs() < 1e-9);
-        let feet = settings.entries[0].axis_in(0, LengthUnit::Feet);
-        assert!((feet - 0.256 / 0.3048).abs() < 1e-12, "got {feet} ft");
-
-        // What the user types in one unit lands as the same physical size.
+        use benchup_core::{LengthFormat, LengthUnit, UnitSettings};
         let mut settings = Settings::default();
-        settings.entries[0].set_axis_from(0, 1., LengthUnit::Feet);
-        assert!((settings.size_m()[0] - 0.3048).abs() < 1e-12);
-        assert!((settings.entries[0].axis_in(0, LengthUnit::Millimeters) - 304.8).abs() < 1e-9);
-
-        // Switching units must not change the stored value.
+        let mut units = UnitSettings::default();
+        for (length, expected) in [
+            (LengthUnit::Millimeters, "256.000 mm"),
+            (LengthUnit::Centimeters, "25.600 cm"),
+            (LengthUnit::Feet, "0.840 ft"),
+        ] {
+            units.length = length;
+            assert_eq!(units.format_workshop_length(settings.size_m()[0]), expected);
+        }
+        units.length_format = LengthFormat::Fractional;
+        settings.entries[0].size_m[0] = precision::length("1", units.length).unwrap();
         let before = settings.size_m();
-        let _ = settings.entries[0].axis_in(0, LengthUnit::Inches);
+        assert!((before[0] - 0.3048).abs() < 1e-12);
+        units.length = LengthUnit::Inches;
+        assert_eq!(units.format_workshop_length(settings.size_m()[0]), "12 in");
         assert_eq!(settings.size_m(), before);
     }
 

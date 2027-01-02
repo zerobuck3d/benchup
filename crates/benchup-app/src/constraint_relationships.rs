@@ -764,7 +764,7 @@ impl Relationships {
             let title = row.rule.length(m).map_or_else(
                 || {
                     if kind == Type::Mate(Perpendicular) {
-                        "90°".to_owned()
+                        units.format_angle(90.)
                     } else {
                         kind.label().to_owned()
                     }
