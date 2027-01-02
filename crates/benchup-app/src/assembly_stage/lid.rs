@@ -144,7 +144,7 @@ impl State {
         lines(m, &BTreeSet::new())
     }
 }
-pub(super) fn guide(ui: &mut egui::Ui, a: &mut State) {
+pub(super) fn guide(ui: &mut egui::Ui, a: &mut State, units: UnitSettings) {
     let c = Palette::for_ui(ui);
     for i in 0..4 {
         let active = !a.lid_saved && a.options.lid_step == i;
@@ -197,7 +197,7 @@ pub(super) fn guide(ui: &mut egui::Ui, a: &mut State) {
         }
         let f = &a.draft;
         let detail = match i {
-            0 => format!("{} · {}°", edge_name(f.front), f.limit),
+            0 => format!("{} · {}", edge_name(f.front), units.format_angle(f.limit)),
             1 => format!("{} × {}", f.count, finish(f)),
             2 => tr!("assembly.holes", if f.drill { 4 * f.count } else { 0 }),
             _ if a.contact().is_some() => tr!("assembly.contact").into(),
@@ -260,19 +260,19 @@ pub(super) fn stat(ui: &mut egui::Ui, label: &str, value: impl ToString) {
         }
     });
 }
-fn opening(ui: &mut egui::Ui, m: &Model, a: &mut State) {
-    panels::support(ui, m, a);
+fn opening(ui: &mut egui::Ui, m: &Model, a: &mut State, units: UnitSettings) {
+    panels::support(ui, m, a, units);
     heading_row(ui, tr!("assembly.lid_up"));
     let before = a.draft.limit;
-    panels::angles(ui, &mut a.draft.limit);
+    panels::angles(ui, &mut a.draft.limit, units);
     if before != a.draft.limit {
         a.options.lid_limit = a.draft.limit;
         a.playing = false;
         a.position = a.position.min(a.draft.limit);
     }
-    playback(ui, a);
+    playback(ui, a, units);
 }
-fn placement(ui: &mut egui::Ui, m: &Model, a: &mut State) {
+fn placement(ui: &mut egui::Ui, m: &Model, a: &mut State, units: UnitSettings) {
     let f = &mut a.draft;
     heading_row(ui, tr!("app.model"));
     let (t, spec) = product(f);
@@ -288,9 +288,9 @@ fn placement(ui: &mut egui::Ui, m: &Model, a: &mut State) {
         a.dialog = Some(Dialog::Edit(wizard::Wizard::new(m, f.clone(), a.active)));
     }
     plain_heading(ui, tr!("assembly.placement"));
-    placement::inspector(ui, m, a);
+    placement::inspector(ui, m, a, units);
 }
-fn drilling(ui: &mut egui::Ui, m: &Model, a: &mut State) {
+fn drilling(ui: &mut egui::Ui, m: &Model, a: &mut State, units: UnitSettings) {
     let f = &mut a.draft;
     a.options.lid_face = a.options.lid_face.min(1);
     ui.columns(2, |cols| {
@@ -313,9 +313,17 @@ fn drilling(ui: &mut egui::Ui, m: &Model, a: &mut State) {
     };
     ui.text_weak(format!("{face} · {}", tr!("assembly.holes", 2 * f.count)));
     plain_heading(ui, tr!("assembly.ops"));
-    stat(ui, tr!("joinery.diameter"), "2 mm");
-    stat(ui, tr!("router.depth"), "8 mm");
-    stat(ui, tr!("assembly.lid_from"), "6 mm");
+    stat(
+        ui,
+        tr!("joinery.diameter"),
+        units.format_workshop_length(0.002),
+    );
+    stat(ui, tr!("router.depth"), units.format_workshop_length(0.008));
+    stat(
+        ui,
+        tr!("assembly.lid_from"),
+        units.format_workshop_length(0.006),
+    );
     if !a.lid_saved {
         ui.checkbox(&mut f.drill, tr!("assembly.drill"));
         a.options.lid_drill = f.drill;
@@ -325,19 +333,22 @@ fn drilling(ui: &mut egui::Ui, m: &Model, a: &mut State) {
     }
     ui.text_weak(tr!("assembly.check"));
 }
-fn review(ui: &mut egui::Ui, m: &Model, a: &mut State) {
-    playback(ui, a);
+fn review(ui: &mut egui::Ui, m: &Model, a: &mut State, units: UnitSettings) {
+    playback(ui, a, units);
     if !a.lid_saved {
         heading_row(ui, tr!("assembly.clearance"));
         if let Some(b) = a.draft.bounds(m, a.draft.part) {
             stat(
                 ui,
                 tr!("assembly.lid_space"),
-                format!("{} mm", a.draft.overhead_mm(b)),
+                units.format_workshop_length(a.draft.overhead_mm(b) / 1000.),
             );
         }
         if ui
-            .checkbox(&mut a.options.lid_shelf, tr!("assembly.lid_shelf"))
+            .checkbox(
+                &mut a.options.lid_shelf,
+                tr!("assembly.lid_shelf", units.format_workshop_length(0.155)),
+            )
             .changed()
         {
             a.playing = false;
@@ -352,11 +363,21 @@ fn review(ui: &mut egui::Ui, m: &Model, a: &mut State) {
             notice(
                 ui,
                 true,
-                format!("{} · {part} · {:.1}°", tr!("assembly.contact"), angle),
+                format!(
+                    "{} · {part} · {}",
+                    tr!("assembly.contact"),
+                    units.format_angle(angle)
+                ),
             );
             ui.text_weak(tr!("assembly.stop"));
             let limit = angle.floor() - 2.;
-            if limit >= 1. && action(ui, &tr!("assembly.lid_limit", limit), false) {
+            if limit >= 1.
+                && action(
+                    ui,
+                    &tr!("assembly.lid_limit", units.format_angle(limit)),
+                    false,
+                )
+            {
                 a.draft.limit = limit;
                 a.options.lid_limit = limit;
                 a.position = limit;
@@ -369,17 +390,18 @@ fn review(ui: &mut egui::Ui, m: &Model, a: &mut State) {
 }
 impl BenchUpApp {
     pub(super) fn lid_setup(&mut self, ui: &mut egui::Ui) {
+        let units = self.doc.display.units;
         let m = &self.doc.model;
         let a = &mut self.assembly;
         if !a.draft.lid {
             return;
         }
         if a.picker.is_some() {
-            panels::picking(ui, m, a);
+            panels::picking(ui, m, a, units);
             return;
         }
         if a.show_pattern() {
-            drilling(ui, m, a);
+            drilling(ui, m, a, units);
             return;
         }
         let step = a.options.lid_step.min(3);
@@ -396,7 +418,7 @@ impl BenchUpApp {
             ui.add_space(5.);
         }
         if a.lid_saved || step == 3 {
-            review(ui, m, a);
+            review(ui, m, a, units);
             heading_row(ui, tr!("assembly.hardware"));
             let f = &a.draft;
             stat(ui, tr!("assembly.support"), panels::panel_name(f.front));
@@ -405,7 +427,7 @@ impl BenchUpApp {
                 tr!("assembly.hinges"),
                 format!("{} × {}", f.count, finish(f)),
             );
-            stat(ui, tr!("assembly.limit"), format!("{}°", f.limit));
+            stat(ui, tr!("assembly.limit"), units.format_angle(f.limit));
             stat(
                 ui,
                 tr!("assembly.mount"),
@@ -413,9 +435,9 @@ impl BenchUpApp {
             );
         } else {
             match step {
-                0 => opening(ui, m, a),
-                1 => placement(ui, m, a),
-                _ => drilling(ui, m, a),
+                0 => opening(ui, m, a, units),
+                1 => placement(ui, m, a, units),
+                _ => drilling(ui, m, a, units),
             }
         }
         ui.add_space(6.);

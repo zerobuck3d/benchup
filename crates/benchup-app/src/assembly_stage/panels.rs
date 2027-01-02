@@ -5,7 +5,7 @@ pub(in crate::app::assembly_stage) struct Wall {
     pub(in crate::app::assembly_stage) id: u64,
     pub(in crate::app::assembly_stage) edge: u8,
     pub(in crate::app::assembly_stage) anchor: DVec3,
-    pub(super) dims: String,
+    pub(super) dims: [f64; 3],
 }
 pub(in crate::app::assembly_stage) fn panel_name(edge: u8) -> &'static str {
     match edge {
@@ -19,12 +19,12 @@ impl Wall {
     fn from_part(m: &Model, f: &Fitting) -> Option<Self> {
         let id = f.support?;
         let b = f.bounds(m, id)?;
-        let size = (b.hi - b.lo) * 1000.;
+        let size = b.hi - b.lo;
         Some(Self {
             id,
             edge: f.front,
             anchor: f.frame() * DVec3::new(b.center().x, b.center().y, b.hi.z),
-            dims: format!("{:.0} × {:.0} × {:.0} mm", size.x, size.z, size.y),
+            dims: [size.x, size.z, size.y],
         })
     }
 }
@@ -171,6 +171,7 @@ pub(super) fn diagram(
 pub(super) fn wall_card(
     ui: &mut egui::Ui,
     w: &Wall,
+    units: UnitSettings,
     compact: bool,
     selected: bool,
     hot: bool,
@@ -221,7 +222,7 @@ pub(super) fn wall_card(
         &clip,
         r.left_center() + vec2(65., 10.),
         Align2::LEFT_CENTER,
-        &w.dims,
+        &stock_settings::size(w.dims, units),
         11.5,
         c.muted,
     );
@@ -252,11 +253,11 @@ pub(super) fn wall_card(
     }
     res
 }
-pub(super) fn support(ui: &mut egui::Ui, m: &Model, a: &mut State) {
+pub(super) fn support(ui: &mut egui::Ui, m: &Model, a: &mut State, units: UnitSettings) {
     lid::heading_row(ui, tr!("assembly.support"));
     let mut begin = false;
     if let Some(w) = Wall::from_part(m, &a.draft) {
-        begin = wall_card(ui, &w, true, false, false)
+        begin = wall_card(ui, &w, units, true, false, false)
             .on_hover_text(title(m, w.id))
             .clicked();
     }
@@ -264,7 +265,7 @@ pub(super) fn support(ui: &mut egui::Ui, m: &Model, a: &mut State) {
         a.start_pick(m);
     }
 }
-pub(super) fn picking(ui: &mut egui::Ui, m: &Model, a: &mut State) {
+pub(super) fn picking(ui: &mut egui::Ui, m: &Model, a: &mut State, units: UnitSettings) {
     let Some(p) = a.picker.as_mut() else { return };
     ui.text_weak(tr!("assembly.which_wall"));
     lid::heading_row(
@@ -276,6 +277,7 @@ pub(super) fn picking(ui: &mut egui::Ui, m: &Model, a: &mut State) {
         let res = wall_card(
             ui,
             w,
+            units,
             false,
             Some(w.id) == p.selected,
             p.hover == Some(w.id),
@@ -305,7 +307,7 @@ pub(super) fn picking(ui: &mut egui::Ui, m: &Model, a: &mut State) {
         a.finish_pick(m, apply);
     }
 }
-pub(super) fn angles(ui: &mut egui::Ui, limit: &mut f64) {
+pub(super) fn angles(ui: &mut egui::Ui, limit: &mut f64, units: UnitSettings) {
     let c = Palette::for_ui(ui);
     ui.text_weak(tr!("assembly.limit"));
     let mut values = vec![45., 60., 75., 90., 110.];
@@ -313,11 +315,24 @@ pub(super) fn angles(ui: &mut egui::Ui, limit: &mut f64) {
         values.push(*limit);
         values.sort_by(f64::total_cmp);
     }
-    let w = (ui.available_width() + 5.) / values.len() as f32 - 5.;
-    ui.horizontal(|ui| {
+    let min_width = values
+        .iter()
+        .map(|&v| {
+            ui.painter()
+                .layout_no_wrap(units.format_angle(v), FontId::proportional(12.), c.ink)
+                .size()
+                .x
+                + 8.
+        })
+        .fold(42., f32::max);
+    let columns = ((ui.available_width() + 5.) / (min_width + 5.))
+        .floor()
+        .clamp(1., values.len() as f32);
+    let w = (ui.available_width() + 5.) / columns - 5.;
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 5.;
         for v in values {
-            let label = format!("{v}°");
+            let label = units.format_angle(v);
             let (r, res) = hit(ui, vec2(w, 56.), &label);
             let p = ui.painter_at(r);
             let selected = *limit == v;

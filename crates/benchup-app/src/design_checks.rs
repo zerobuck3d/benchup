@@ -3,7 +3,7 @@ use super::*;
 use crate::inspector_table::{Column, InspectorTable};
 use Kind::*;
 use benchup_core::{
-    MaterialId, StockMaterial,
+    MaterialId, StockMaterial, UnitSettings,
     design_checks::{self as validation, Finding, Fix, Kind, Report},
 };
 use sidebar::{DockSection, InspectorSide, SectionContents};
@@ -128,14 +128,17 @@ impl DockSection for Section {
     }
 }
 
-fn mm(v: f64) -> String {
-    let v = v * 1000.;
-    if (v - v.round()).abs() < 0.005 {
-        format!("{v:.0} mm")
-    } else {
-        format!("{v:.2} mm")
+/// Distinct measurements must stay distinguishable even at coarse precision.
+fn comparison(units: UnitSettings, a: f64, b: f64) -> [String; 2] {
+    let labels = [a, b].map(|v| units.format_workshop_length(v));
+    if a == b || labels[0] != labels[1] {
+        return labels;
     }
+    let factor = units.length.factor();
+    let places = (1. - ((a - b).abs() / factor).log10().floor()).clamp(0., 12.) as usize;
+    [a, b].map(|v| format!("{:.*} {}", places, v / factor, units.length.symbol()))
 }
+
 fn title(k: Kind) -> &'static str {
     match k {
         Collision => tr!("joinery.collision"),
@@ -193,21 +196,24 @@ fn names(f: &Finding, m: &Model) -> String {
         .collect::<Vec<_>>()
         .join(" · ")
 }
-fn explanation(f: &Finding) -> String {
+fn explanation(f: &Finding, units: UnitSettings) -> String {
+    let length = |m| units.format_workshop_length(m);
     if f.resolved && !f.kind.manual() {
         return tr!("checks.done").to_owned();
     }
     match f.kind {
-        Collision => tr!("checks.clash_text", amount = mm(f.measure)),
-        Roundover => tr!(
-            "checks.round_text",
-            radius = mm(f.measure),
-            thickness = mm(f.size)
-        ),
-        Overlap => tr!("checks.overlap_text", amount = mm(f.measure)),
-        Thin => tr!("checks.thin_text", stock = mm(f.measure), need = mm(f.size)),
+        Collision => tr!("checks.clash_text", amount = length(f.measure)),
+        Roundover => {
+            let [radius, thickness] = comparison(units, f.measure, f.size);
+            tr!("checks.round_text", radius = radius, thickness = thickness)
+        }
+        Overlap => tr!("checks.overlap_text", amount = length(f.measure)),
+        Thin => {
+            let [stock, need] = comparison(units, f.measure, f.size);
+            tr!("checks.thin_text", stock = stock, need = need)
+        }
         Missing => tr!("checks.missing_text").into(),
-        Grain => tr!("checks.grain_text", width = mm(f.measure)),
+        Grain => tr!("checks.grain_text", width = length(f.measure)),
         Assembly => tr!("checks.order_text").into(),
         Cut => f.detail.clone(),
     }
@@ -418,25 +424,26 @@ impl State {
             .filter(|&i| i < f.fixes.len())
             .unwrap_or(0)
     }
-    fn description(&self, f: &Finding) -> String {
+    fn description(&self, f: &Finding, units: UnitSettings) -> String {
         if f.resolved
             && let Some(fix) = f.fixes.first()
         {
-            return self.caption(fix);
+            return self.caption(fix, units);
         }
-        explanation(f)
+        explanation(f, units)
     }
-    fn caption(&self, fix: &Fix) -> String {
+    fn caption(&self, fix: &Fix, units: UnitSettings) -> String {
+        let length = |m| units.format_workshop_length(m);
         match fix {
             Fix::Mitre(_) => tr!("checks.mitre").into(),
-            Fix::Shorten(v) => tr!("checks.shorten", length = mm(v[0])),
-            Fix::Radius(v) => tr!("checks.radius", radius = mm(*v)),
+            Fix::Shorten(v) => tr!("checks.shorten", length = length(v[0])),
+            Fix::Radius(v) => tr!("checks.radius", radius = length(*v)),
             Fix::RemoveProfile => tr!("checks.remove").into(),
             Fix::Trim { .. } => tr!("checks.trim").into(),
             Fix::Join(_) => tr!("checks.join").into(),
             Fix::Stock(id) => {
                 let s = &self.catalog[id];
-                format!("{} · {}", s.name, mm(s.dimensions[0] as f64 / 10000.))
+                format!("{} · {}", s.name, length(s.dimensions[0] as f64 / 10000.))
             }
         }
     }
@@ -811,7 +818,7 @@ impl SectionContents<Section> for BenchUpApp {
                     Section::Detail => {
                         ui.label(RichText::new(title(f.kind)).size(18.).strong());
                         ui.text_weak(names(&f, &self.doc.model));
-                        ui.label(self.checks.description(&f));
+                        ui.label(self.checks.description(&f, self.doc.display.units));
                     }
                     Section::Drawing => {
                         let compare =
@@ -827,7 +834,14 @@ impl SectionContents<Section> for BenchUpApp {
                             ui.painter().rect_filled(rect, 7, colors.canvas);
                             let after = compare && (f.resolved || !self.checks.options.before);
                             let fix = after.then(|| &f.fixes[self.checks.choice(&f)]);
-                            diagram::paint(ui, rect.shrink(6.), &f, fix, &self.checks);
+                            diagram::paint(
+                                ui,
+                                rect.shrink(6.),
+                                &f,
+                                fix,
+                                &self.checks,
+                                self.doc.display.units,
+                            );
                         }
                         if compare {
                             self.check_measures(ui, &f);
@@ -851,14 +865,9 @@ impl SectionContents<Section> for BenchUpApp {
                                         }
                                     }
                                 } else {
-                                    let size = [x, y, z]
-                                        .map(|v| mm(v).trim_end_matches(" mm").to_owned())
-                                        .join(" × ");
-                                    ui.label(
-                                        RichText::new(format!("{size} mm"))
-                                            .size(11.5)
-                                            .color(colors.muted),
-                                    );
+                                    let size =
+                                        stock_settings::size([x, y, z], self.doc.display.units);
+                                    ui.label(RichText::new(size).size(11.5).color(colors.muted));
                                 }
                             });
                         }
@@ -1079,12 +1088,19 @@ impl BenchUpApp {
                     .inner_margin(7)
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        let res = ui.radio(choice == i, self.checks.caption(fix));
+                        let res = ui.radio(
+                            choice == i,
+                            self.checks.caption(fix, self.doc.display.units),
+                        );
                         if matches!(fix, Fix::Mitre(_)) {
                             ui.label(
-                                RichText::new(tr!("checks.keep", length = mm(f.size)))
-                                    .size(11.5)
-                                    .color(p.muted),
+                                RichText::new(tr!(
+                                    "checks.keep",
+                                    length = self.doc.display.units.format_workshop_length(f.size),
+                                    angle = self.doc.display.units.format_angle(45.)
+                                ))
+                                .size(11.5)
+                                .color(p.muted),
                             );
                         }
                         res
@@ -1146,6 +1162,8 @@ impl BenchUpApp {
         }
     }
     fn check_measures(&self, ui: &mut egui::Ui, f: &Finding) {
+        let units = self.doc.display.units;
+        let length = |m| units.format_workshop_length(m);
         let mut t = InspectorTable::new(
             ui.available_width(),
             [Column::flex(1.2), Column::flex(1.), Column::flex(1.)],
@@ -1167,55 +1185,47 @@ impl BenchUpApp {
         let fix = &f.fixes[self.checks.choice(f)];
         match fix {
             Fix::Mitre(_) | Fix::Shorten(_) => {
-                row(
-                    tr!("app.length"),
-                    mm(f.size),
-                    mm(if let Fix::Shorten(v) = fix {
-                        v[0]
-                    } else {
-                        f.size
-                    }),
-                );
+                let next = if let Fix::Shorten(v) = fix {
+                    v[0]
+                } else {
+                    f.size
+                };
+                let [before, after] = comparison(units, f.size, next);
+                row(tr!("app.length"), before, after);
                 row(
                     tr!("checks.tip"),
                     tr!("joinery.square").into(),
                     if matches!(fix, Fix::Mitre(_)) {
-                        format!("45° {}", tr!("joinery.mitred"))
+                        format!("{} {}", units.format_angle(45.), tr!("joinery.mitred"))
                     } else {
                         tr!("joinery.square").into()
                     },
                 );
-                row(tr!("checks.depth"), mm(f.measure), mm(0.));
+                row(tr!("checks.depth"), length(f.measure), length(0.));
             }
             Fix::Radius(_) | Fix::RemoveProfile => {
-                row(
-                    tr!("app.radius"),
-                    mm(f.measure),
-                    mm(if let Fix::Radius(v) = fix { *v } else { 0. }),
-                );
+                let next = if let Fix::Radius(v) = fix { *v } else { 0. };
+                let [before, after] = comparison(units, f.measure, next);
+                row(tr!("app.radius"), before, after);
             }
             Fix::Trim { .. } | Fix::Join(_) => {
-                row(
-                    tr!("app.length"),
-                    mm(f.size),
-                    mm(if matches!(fix, Fix::Trim { .. }) {
-                        f.size - f.measure
-                    } else {
-                        f.size
-                    }),
-                );
-                row(tr!("checks.depth"), mm(f.measure), mm(0.));
+                let next = if matches!(fix, Fix::Trim { .. }) {
+                    f.size - f.measure
+                } else {
+                    f.size
+                };
+                let [before, after] = comparison(units, f.size, next);
+                row(tr!("app.length"), before, after);
+                row(tr!("checks.depth"), length(f.measure), length(0.));
             }
             Fix::Stock(id) => {
-                row(
-                    tr!("stock_settings.thickness"),
-                    if f.kind == Thin {
-                        mm(f.measure)
-                    } else {
-                        "—".into()
-                    },
-                    mm(self.checks.catalog[id].dimensions[0] as f64 / 10000.),
-                );
+                let stock = self.checks.catalog[id].dimensions[0] as f64 / 10_000.;
+                let [before, after] = if f.kind == Thin {
+                    comparison(units, f.measure, stock)
+                } else {
+                    ["—".into(), length(stock)]
+                };
+                row(tr!("stock_settings.thickness"), before, after);
             }
         }
     }
@@ -1236,7 +1246,7 @@ impl BenchUpApp {
                 title(f.kind),
                 names(f, &self.doc.model),
                 status(f),
-                c.description(f)
+                c.description(f, self.doc.display.units)
             ));
         }
         text
@@ -1335,6 +1345,27 @@ impl BenchUpApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn design_checks_report_uses_live_project_units_without_rescanning() {
+        let mut app = BenchUpApp::with_document(Document::default(), None, true);
+        app.doc.model = validation::hall_bench().unwrap();
+        app.scan_design(&egui::Context::default());
+        let units = &mut app.doc.display.units;
+        units.length = benchup_core::LengthUnit::Inches;
+        units.length_format = benchup_core::LengthFormat::Fractional;
+        units.fraction_denominator = 32;
+        let labels = comparison(*units, 0.019, 0.0191);
+        assert_ne!(labels[0], labels[1]);
+        assert!(labels.iter().all(|s| s.ends_with(" in")));
+        let report = app.report_text();
+        assert!(report.contains("5/16 in"), "{report}");
+        assert!(!report.contains(" mm"));
+        app.doc.display.units.length = benchup_core::LengthUnit::Feet;
+        assert!(app.report_text().contains("0 ft 5/16 in"));
+        app.doc.display.units.length = benchup_core::LengthUnit::Millimeters;
+        assert!(app.report_text().contains("8.000 mm"));
+    }
 
     #[test]
     fn design_checks_share_full_assembly_cuts_but_skip_scoped_edit_geometry() {

@@ -559,7 +559,7 @@ pub fn scan_with_evaluation(
     for (&id, board) in &r.boards {
         let current = stock(m, id);
         let [thick, width, len] = board.dimensions;
-        if current.is_some_and(|s| s.dimensions[0] as f64 >= thick * 10000. - 0.01) {
+        if current.is_some_and(|s| s.accommodates_thickness(thick)) {
             continue;
         }
         let mut f = Finding::new(
@@ -574,7 +574,7 @@ pub fn scan_with_evaluation(
             .iter()
             .filter(|(_, s)| {
                 let d = s.dimensions;
-                (d[0] as f64) >= thick * 10000. - 0.01
+                s.accommodates_thickness(thick)
                     && (d[1] == 0 || d[1] as f64 >= width * 10000. - 0.01)
                     && (d[2] == 0 || d[2] as f64 >= len * 10000. - 0.01)
             })
@@ -844,6 +844,15 @@ pub fn hall_bench() -> Result<Model, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stock_thickness_uses_the_cut_list_rounding_interval() {
+        let stock = StockMaterial { name: "Oak".into(), dimensions: [190, 4000, 20000] };
+        for mm in [19., 19.049, 19.05] {
+            assert!(stock.accommodates_thickness(mm / 1000.));
+        }
+        assert!(!stock.accommodates_thickness(0.019051));
+    }
+
     #[test]
     fn hall_bench_measures_real_cuts_and_resolves_every_finding() {
         let mut m = hall_bench().unwrap();

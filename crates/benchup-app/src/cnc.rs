@@ -514,7 +514,7 @@ impl Part {
         self.size = hi - lo;
         self.grain_local = grain.map(|g| project(g, self.axes));
         if let Some([l, w, t]) = self.stock_lwt {
-            if (self.size.z - t).abs() > 0.05 {
+            if (self.size.z - t).abs() > benchup_core::StockMaterial::THICKNESS_TOLERANCE * 1000. {
                 self.warn(tr!("cnc.thickness"));
             }
             let a = self.size.x + self.allowance;

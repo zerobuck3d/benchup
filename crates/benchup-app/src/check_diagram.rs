@@ -1,7 +1,15 @@
 //! Dimensioned inspection diagrams for the current finding. The detail
 //! inset and the large section use the same measurements and fix choice.
 use super::*;
-pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c: &State) {
+pub(super) fn paint(
+    ui: &egui::Ui,
+    rect: Rect,
+    f: &Finding,
+    fix: Option<&Fix>,
+    c: &State,
+    units: UnitSettings,
+) {
+    let length = |m| units.format_workshop_length(m);
     let palette = Palette::for_ui(ui);
     let p = ui.painter().with_clip_rect(rect);
     let scale = (rect.width() / 296.).min(rect.height() / 180.).min(3.);
@@ -17,13 +25,11 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c
         palette.accent
     };
     let text = |x, y, label: &str, color| {
-        p.text(
-            at(x, y),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional((scale * 11.8).clamp(10., 23.)),
-            color,
-        );
+        let font = FontId::proportional((scale * 11.8).clamp(10., 23.));
+        let galley = p.layout_no_wrap(label.to_owned(), font, color);
+        let mut pos = at(x, y) - galley.size() * 0.5;
+        pos.x = pos.x.min(rect.right() - galley.size().x).max(rect.left());
+        p.galley(pos, galley, color);
     };
     let path = |points: &[(f32, f32)], color| {
         p.add(egui::Shape::line(
@@ -111,11 +117,11 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c
                 path(&[(left, bottom), (right, top)], Color32::WHITE);
             }
             let note = if tip > 0. {
-                "45°".to_string()
+                units.format_angle(45.)
             } else if fix.is_none() {
-                mm(f.measure)
+                length(f.measure)
             } else {
-                mm(0.)
+                length(0.)
             };
             path(
                 &[
@@ -130,14 +136,14 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c
                 x,
                 top - 6.,
                 x + d,
-                &mm(if let Some(Fix::Shorten(v)) = fix {
+                &length(if let Some(Fix::Shorten(v)) = fix {
                     v[0]
                 } else {
                     f.size
                 }),
                 border,
             );
-            dim(x, 166., x + 134., &mm(width), ink);
+            dim(x, 166., x + 134., &length(width), ink);
         }
         Roundover => {
             let radius = match fix {
@@ -155,8 +161,9 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c
                 })
                 .collect();
             path(&arc, accent);
-            text(173., 74., &format!("R {}", mm(radius)), border);
-            text(150., 145., &mm(f.size), ink);
+            let [radius, thickness] = comparison(units, radius, f.size);
+            text(173., 74., &format!("R {radius}"), border);
+            text(150., 145., &thickness, ink);
             path(
                 &[(247., 34.), (253., 34.), (253., 34. + h), (247., 34. + h)],
                 ink,
@@ -171,14 +178,14 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c
                 } else {
                     block(89., 69., 29., 24., blue);
                 }
-                dim(89., 46., 118., &mm(f.measure), ink);
+                dim(89., 46., 118., &length(f.measure), ink);
             }
             if f.size > 0. {
                 dim(
                     118.,
                     159.,
                     253.,
-                    &mm(if matches!(fix, Some(Fix::Trim { .. })) {
+                    &length(if matches!(fix, Some(Fix::Trim { .. })) {
                         f.size - f.measure
                     } else {
                         f.size
@@ -200,8 +207,9 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c
                 block(164., 120. - h, 104., h, honey);
             }
             path(&[(20., 40.), (277., 40.)], accent);
-            text(78., 138., &mm(f.size), ink);
-            text(215., 138., &mm(thickness), accent);
+            let [need, stock] = comparison(units, f.size, thickness);
+            text(78., 138., &need, ink);
+            text(215., 138., &stock, accent);
         }
         Grain => {
             block(30., 42., 236., 95., honey);
@@ -211,7 +219,7 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, f: &Finding, fix: Option<&Fix>, c
                     path(&[(x - 5., y + delta), (x, y), (x + 5., y + delta)], border);
                 }
             }
-            dim(78., 96., 218., &mm(f.measure), border);
+            dim(78., 96., 218., &length(f.measure), border);
         }
         Assembly | Cut => {
             block(30., 35., 36., 100., honey);

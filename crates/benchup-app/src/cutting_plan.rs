@@ -366,7 +366,8 @@ impl CuttingPlan {
                 let stock_thickness = material.1.dimensions[0];
                 let thickness = part.bounds.1.x - part.bounds.0.x;
                 if stock_thickness > 0
-                    && (thickness - stock_thickness as f64 / 10_000.).abs() <= 0.00005 + benchup_core::document::EPS
+                    && (thickness - stock_thickness as f64 / 10_000.).abs()
+                        <= benchup_core::StockMaterial::THICKNESS_TOLERANCE
                 {
                     part.dimensions[0] = stock_thickness;
                 }

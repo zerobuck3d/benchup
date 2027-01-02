@@ -11,6 +11,7 @@ impl BenchUpApp {
             ui,
             &mut self.wood_type_filters,
             &mut settings.catalog,
+            self.doc.display.units.area,
             |ui, id| {
                 let present = self.doc.model.stock_materials.contains_key(&id);
                 if project_row(ui, &self.doc.name, present, editable) {

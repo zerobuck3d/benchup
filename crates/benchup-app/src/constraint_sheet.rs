@@ -878,7 +878,7 @@ impl Relationships {
                     let k = row.rule.kind(m);
                     let tail = row.rule.length(m).map_or_else(
                         || match k {
-                            Type::Mate(Perpendicular) => "90°".into(),
+                            Type::Mate(Perpendicular) => doc.display.units.format_angle(90.),
                             Type::Mate(Parallel) => "∥".into(),
                             _ => String::new(),
                         },

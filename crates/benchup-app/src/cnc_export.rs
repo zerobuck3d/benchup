@@ -198,6 +198,7 @@ impl Job {
         );
         let mut pdf = Pdf::new(&self.project, tr!("cnc.title"), false);
         pdf.paragraph(tr!("cnc.lead"), 10.);
+        pdf.paragraph(&format!("{} · mm · °", tr!("sidebar.units")), 10.);
         for (id, message) in &self.errors {
             pdf.paragraph(&format!("#{id} {message}"), 10.);
         }

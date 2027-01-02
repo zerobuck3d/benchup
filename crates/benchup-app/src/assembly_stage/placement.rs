@@ -2,10 +2,10 @@
 //! Only the dialog needs its own 3D viewport.
 use super::*;
 
-pub(super) fn inspector(ui: &mut egui::Ui, m: &Model, a: &mut State) {
+pub(super) fn inspector(ui: &mut egui::Ui, m: &Model, a: &mut State, units: UnitSettings) {
     let before = a.draft.clone();
-    diagram(ui, m, &mut a.draft);
-    fields(ui, m, &mut a.draft);
+    diagram(ui, m, &mut a.draft, units);
+    fields(ui, m, &mut a.draft, units);
     if before != a.draft {
         a.error = None;
         a.playing = false;
@@ -92,10 +92,10 @@ fn handle_faces(ui: &mut egui::Ui, face: &mut u8) {
     }
 }
 
-pub(super) fn fields(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
+pub(super) fn fields(ui: &mut egui::Ui, m: &Model, f: &mut Fitting, units: UnitSettings) {
     ui.spacing_mut().item_spacing.x = 6.;
     if f.lid {
-        panels::angles(ui, &mut f.limit);
+        panels::angles(ui, &mut f.limit, units);
         if let Some(b) = f.bounds(m, f.part) {
             let max = f.max_lid_count(b);
             inspector_field(ui, "lid_count", tr!("estimate_pdf.quantity"), |ui| {
@@ -106,11 +106,16 @@ pub(super) fn fields(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
             f.offset = f.offset.clamp(*range.start(), *range.end());
             inspector_field(ui, "lid_offset", tr!("assembly.lid_end"), |ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 80.).max(24.);
+                let original = f.offset;
                 ui.control_slider(
                     egui::Slider::new(&mut f.offset, range)
-                        .suffix(" mm")
-                        .max_decimals(0)
-                        .step_by(1.),
+                        .custom_formatter(move |mm, _| units.format_workshop_length(mm / 1000.))
+                        .custom_parser(move |s| {
+                            if s == units.format_workshop_length(original / 1000.) {
+                                return None;
+                            }
+                            precision::length(s, units.length).ok().map(|m| m * 1000.)
+                        }),
                 )
             });
         }
@@ -123,7 +128,7 @@ pub(super) fn fields(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
             {
                 handle::fit_to_face(f, b);
             }
-            handle::controls(ui, m, f);
+            handle::controls(ui, m, f, units);
         } else {
             ui.text_weak(tr!("assembly.facing"));
             ui.horizontal_wrapped(|ui| {
@@ -137,18 +142,28 @@ pub(super) fn fields(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
                     ui.selectable_value(&mut f.right, false, tr!("assembly.leftedge"));
                     ui.selectable_value(&mut f.right, true, tr!("assembly.rightedge"));
                 });
-                hinge_placement(ui, f);
+                hinge_placement(ui, f, units);
             } else {
-                number(ui, tr!("app.offset"), &mut f.offset, 4., 2000., " mm");
+                distance_field(ui, tr!("app.offset"), &mut f.offset, 4., 2000., units);
             }
             if f.kind == Slide {
-                number(ui, tr!("app.height"), &mut f.rise, -3000., 3000., " mm");
+                distance_field(ui, tr!("app.height"), &mut f.rise, -3000., 3000., units);
             }
         }
         if f.max_travel() > 0. {
             let max = f.max_travel();
-            let suffix = unit(f);
-            number(ui, tr!("assembly.limit"), &mut f.limit, 1., max, suffix);
+            let label = tr!("assembly.limit");
+            if f.kind == Hinge {
+                inspector_field(ui, label, label, |ui| {
+                    ui.add(
+                        precision::angle_drag(&mut f.limit, units)
+                            .range(1.0..=max)
+                            .speed(0.5),
+                    )
+                });
+            } else {
+                distance_field(ui, label, &mut f.limit, 1., max, units);
+            }
         }
     }
     ui.checkbox(&mut f.drill, tr!("assembly.drill"));
@@ -174,13 +189,13 @@ pub(super) fn pricing(ui: &mut egui::Ui, f: &mut Fitting, curr: &str) {
     lid::stat(ui, tr!("assembly.lid_estimate"), cost(curr, f.cost()));
 }
 
-pub(super) fn diagram(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
+pub(super) fn diagram(ui: &mut egui::Ui, m: &Model, f: &mut Fitting, units: UnitSettings) {
     if f.kind == Pull {
         return handle::diagram(ui, m, f);
     }
     let Some(b) = f.bounds(m, f.part) else { return };
     if f.lid {
-        return lid_map(ui, f, b);
+        return lid_map(ui, f, b, units);
     }
     let c = Palette::for_ui(ui);
     let len = match f.kind {
@@ -209,7 +224,7 @@ pub(super) fn diagram(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
         &p,
         board.center_top() - vec2(0., 16.),
         Align2::CENTER_CENTER,
-        format!("{len:.0} mm"),
+        units.format_workshop_length(len / 1000.),
         11.5,
         c.muted,
     );
@@ -237,7 +252,7 @@ pub(super) fn diagram(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
             &p,
             pos2((x + edge) / 2., y - 9.),
             Align2::CENTER_CENTER,
-            format!("{v:.0}"),
+            units.format_workshop_length(v / 1000.),
             11.,
             c.ink,
         );
@@ -255,7 +270,7 @@ pub(super) fn diagram(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
     }
 }
 
-fn lid_map(ui: &mut egui::Ui, f: &mut Fitting, body: Bounds) {
+fn lid_map(ui: &mut egui::Ui, f: &mut Fitting, body: Bounds, units: UnitSettings) {
     let span = (body.hi.x - body.lo.x) * 1000.;
     let c = Palette::for_ui(ui);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 100.), Sense::hover());
@@ -284,7 +299,7 @@ fn lid_map(ui: &mut egui::Ui, f: &mut Fitting, body: Bounds) {
             &p,
             center - vec2(0., 32.),
             Align2::CENTER_CENTER,
-            format!("{mm:.0}"),
+            units.format_workshop_length(mm / 1000.),
             11.,
             c.ink,
         );
@@ -293,7 +308,7 @@ fn lid_map(ui: &mut egui::Ui, f: &mut Fitting, body: Bounds) {
         &p,
         r.center_bottom() - vec2(0., 15.),
         Align2::CENTER_CENTER,
-        format!("{span:.0} mm"),
+        units.format_workshop_length(span / 1000.),
         11.,
         c.muted,
     );

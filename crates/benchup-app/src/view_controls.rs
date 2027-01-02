@@ -365,7 +365,7 @@ impl BenchUpApp {
 
     fn grid_menu_contents(&mut self, ui: &mut egui::Ui) {
         let display = &mut self.doc.display;
-        let unit = display.units.length;
+        let units = display.units;
 
         ui.control_checkbox(&mut display.grid, tr!("settings.show_grid"));
         ui.separator();
@@ -384,7 +384,7 @@ impl BenchUpApp {
                 "settings/grid/spacing",
                 tr!("settings.grid_spacing"),
                 &mut display.grid_spacing,
-                unit,
+                units,
             )
             .on_hover_text(tr!("settings.spacing_controls_both_grid_lines_and_grid_snapping"));
         }
@@ -402,7 +402,7 @@ impl BenchUpApp {
                 "settings/grid/max_length",
                 tr!("grid_menu.side_length"),
                 &mut display.grid_max_length,
-                unit,
+                units,
             )
             .on_hover_text(tr!("settings.length_of_each_side_of_the_square_centered"));
         }
@@ -562,10 +562,11 @@ impl BenchUpApp {
                     "field_of_view",
                     tr!("view_controls.field_of_view"),
                     |ui| {
-                        ui.control_slider(
-                            egui::Slider::new(&mut degrees, 15. ..=100.)
-                                .suffix(tr!("view_controls.degree_symbol")),
-                        )
+                        ui.control_slider(precision::angle_slider(
+                            &mut degrees,
+                            15. ..=100.,
+                            self.doc.display.units,
+                        ))
                     },
                 )
                 .changed()
@@ -636,22 +637,21 @@ fn grid_length_control(
     key: &'static str,
     label: &str,
     meters: &mut f64,
-    unit: LengthUnit,
+    units: UnitSettings,
 ) -> egui::Response {
-    let mut value = *meters / unit.factor();
-    let response = inspector_field(ui, key, label, |ui| {
-        ui.add_sized(
-            [ui.available_width(), 0.],
-            egui::DragValue::new(&mut value)
-                .range((0.000001 / unit.factor())..=(1e6 / unit.factor()))
-                .speed(0.1)
-                .suffix(format!(" {}", unit.symbol())),
-        )
-    });
-    if response.changed() && value.is_finite() {
-        *meters = (value * unit.factor()).clamp(0.000001, 1e6);
-    }
-    response
+    inspector_field(ui, key, label, |ui| {
+        // DragValue can reparse a pending edit on the frame after Enter.
+        // Do not reuse its edit buffer when the project unit changes.
+        ui.push_id(units.length.symbol(), |ui| {
+            ui.add_sized(
+                [ui.available_width(), 0.],
+                precision::length_drag(meters, units)
+                    .range(0.000001..=1e6)
+                    .speed(0.1 * units.length.factor()),
+            )
+        })
+        .inner
+    })
 }
 
 fn unit_settings_table(ui: &mut egui::Ui, units: &mut UnitSettings, wide: bool) {
@@ -984,16 +984,18 @@ fn display_environment(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         ui.control_checkbox(&mut display.shadows, tr!("sidebar.display_shadows"));
         ui.add_enabled_ui(display.shadows, |ui| {
             inspector_field(ui, "sun_direction", tr!("sidebar.direction"), |ui| {
-                ui.control_slider(
-                    egui::Slider::new(&mut display.sun_angle, 0. ..=360.)
-                        .suffix(tr!("view_controls.degree_symbol")),
-                )
+                ui.control_slider(precision::angle_slider(
+                    &mut display.sun_angle,
+                    0. ..=360.,
+                    display.units,
+                ))
             });
             inspector_field(ui, "sun_elevation", tr!("sidebar.elevation"), |ui| {
-                ui.control_slider(
-                    egui::Slider::new(&mut display.sun_elevation, 5. ..=85.)
-                        .suffix(tr!("view_controls.degree_symbol")),
-                )
+                ui.control_slider(precision::angle_slider(
+                    &mut display.sun_elevation,
+                    5. ..=85.,
+                    display.units,
+                ))
             });
             inspector_field(ui, "shadow_darkness", tr!("sidebar.darkness"), |ui| {
                 ui.control_slider(egui::Slider::new(&mut display.shadow_darkness, 0. ..=1.))
@@ -1005,18 +1007,16 @@ fn display_environment(ui: &mut egui::Ui, display: &mut DisplaySettings) {
         ui.add_enabled_ui(display.fog, |ui| {
             inspector_field(ui, "fog_start", tr!("sidebar.start"), |ui| {
                 ui.add(
-                    egui::DragValue::new(&mut display.fog_start)
+                    precision::length_drag(&mut display.fog_start, display.units)
                         .speed(0.5)
-                        .range(0. ..=1e8)
-                        .suffix(" m"),
+                        .range(0. ..=1e8),
                 )
             });
             inspector_field(ui, "fog_end", tr!("sidebar.end"), |ui| {
                 ui.add(
-                    egui::DragValue::new(&mut display.fog_end)
+                    precision::length_drag(&mut display.fog_end, display.units)
                         .speed(0.5)
-                        .range(0.1..=1e9)
-                        .suffix(" m"),
+                        .range(0.1..=1e9),
                 )
             });
             display.fog_end = display.fog_end.max(display.fog_start + 0.1);
@@ -1266,10 +1266,9 @@ impl BenchUpApp {
                                 &mut d.section_offsets[axis]
                             };
                             cell.add(
-                                egui::DragValue::new(offset)
+                                precision::length_drag(offset, d.units)
                                     .speed(0.05)
-                                    .range(-1e8..=1e8)
-                                    .suffix(" m"),
+                                    .range(-1e8..=1e8),
                             );
                         }
                     });
@@ -1312,9 +1311,17 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    rect =
-                        grid_length_control(ui, "test_grid_length", "Maximum length", length, unit)
-                            .rect;
+                    rect = grid_length_control(
+                        ui,
+                        "test_grid_length",
+                        "Maximum length",
+                        length,
+                        UnitSettings {
+                            length: unit,
+                            ..Default::default()
+                        },
+                    )
+                    .rect;
                 },
             );
             (rect, output)
@@ -1375,7 +1382,7 @@ mod tests {
                         repeat: false,
                         modifiers: command,
                     },
-                    egui::Event::Text("12".into()),
+                    egui::Event::Text("12 1/2".into()),
                 ],
             );
             frame(
@@ -1392,7 +1399,7 @@ mod tests {
                 }],
             );
             assert!(
-                (length - 12. * unit.factor()).abs() < 1e-9,
+                (length - 12.5 * unit.factor()).abs() < 1e-9,
                 "Input did not convert {:?}: {length}",
                 unit
             );

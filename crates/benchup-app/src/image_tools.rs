@@ -414,9 +414,16 @@ impl BenchUpApp {
             let pixels = self.doc.model.image_assets[&source.asset].pixels;
             Self::property_row(ui, tr!("screenshot_dialog.resolution"), &format!("{} × {}", pixels[0], pixels[1]));
             ui.add_enabled_ui(!locked, |ui| {
-                sidebar::inspector_section(ui, tr!("image_tools.image"), "reference_image_appearance", true, |ui| {
-                    active = appearance_fields(ui, &mut edited.settings);
-                });
+                sidebar::inspector_section(
+                    ui,
+                    tr!("image_tools.image"),
+                    "reference_image_appearance",
+                    true,
+                    |ui| {
+                        active =
+                            appearance_fields(ui, &mut edited.settings, self.doc.display.units);
+                    },
+                );
             });
             if locked {
                 ui.label(tr!("image_tools.unlock_the_image_to_edit_its_properties"));
@@ -434,7 +441,11 @@ impl BenchUpApp {
                 "reference_image_defaults",
                 true,
                 |ui| {
-                    appearance_fields(ui, &mut self.images.preferences.appearance);
+                    appearance_fields(
+                        ui,
+                        &mut self.images.preferences.appearance,
+                        self.doc.display.units,
+                    );
                 },
             );
             true
@@ -462,6 +473,7 @@ fn field(
 fn appearance_fields(
     ui: &mut egui::Ui,
     settings: &mut ImageSettings,
+    units: benchup_core::UnitSettings,
 ) -> Option<(egui::Id, egui::Rect, bool)> {
     let mut active = None;
     for response in [
@@ -475,10 +487,9 @@ fn appearance_fields(
         }),
         field(ui, "Rotation", tr!("image_tools.rotation"), |ui| {
             ui.add(
-                egui::DragValue::new(&mut settings.rotation)
+                precision::angle_drag(&mut settings.rotation, units)
                     .speed(1.)
-                    .range(-360. ..=360.)
-                    .suffix("°"),
+                    .range(-360. ..=360.),
             )
         }),
         field(ui, "Opacity", tr!("image_tools.opacity"), |ui| {

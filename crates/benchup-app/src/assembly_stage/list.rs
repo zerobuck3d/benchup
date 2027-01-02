@@ -51,11 +51,15 @@ fn orientation(f: &Fitting) -> &'static str {
         tr!("drawings.horizontal")
     }
 }
-fn detail(m: &Model, f: &Fitting) -> String {
+fn detail(m: &Model, f: &Fitting, units: UnitSettings) -> String {
     let spec = match f.kind {
-        Hinge if f.lid => format!("{} · {}°", lid::edge_name(f.front), f.limit),
-        Hinge => format!("{} × {}°", f.count, f.limit),
-        Slide => format!("{} mm", f.limit),
+        Hinge if f.lid => format!(
+            "{} · {}",
+            lid::edge_name(f.front),
+            units.format_angle(f.limit)
+        ),
+        Hinge => format!("{} × {}", f.count, units.format_angle(f.limit)),
+        Slide => travel(units, f.kind, f.limit),
         Pull if !f.knob => orientation(f).into(),
         _ => product(f).1,
     };
@@ -108,7 +112,7 @@ impl BenchUpApp {
             String::new()
         };
         for (&id, f) in &m.fittings {
-            let sub = detail(m, f);
+            let sub = detail(m, f, self.doc.display.units);
             if !query.is_empty()
                 && !format!("{} {sub}", f.product())
                     .to_lowercase()
@@ -202,7 +206,12 @@ impl BenchUpApp {
                 ui.text_heading(tr!("assembly.remove_title"));
             });
             modal.body(|ui| {
-                summary(ui, &f, &detail(&self.doc.model, &f), false);
+                summary(
+                    ui,
+                    &f,
+                    &detail(&self.doc.model, &f, self.doc.display.units),
+                    false,
+                );
                 ui.text_weak(tr!("assembly.keep_parts"));
                 lid::heading_row(ui, tr!("assembly.to_remove"));
                 lid::stat(
@@ -214,7 +223,7 @@ impl BenchUpApp {
                     lid::stat(
                         ui,
                         tr!("assembly.motion"),
-                        format!("{}{}", f.limit, unit(&f)),
+                        travel(self.doc.display.units, f.kind, f.limit),
                     );
                 }
                 lid::stat(ui, tr!("assembly.linked"), f.holes.len());
@@ -256,7 +265,13 @@ pub(super) fn inspector(ui: &mut egui::Ui, a: &mut State) {
         a.position = a.end();
     }
 }
-pub(super) fn sheet_controls(ui: &mut egui::Ui, m: &Model, f: &Fitting, index: &mut usize) {
+pub(super) fn sheet_controls(
+    ui: &mut egui::Ui,
+    m: &Model,
+    f: &Fitting,
+    index: &mut usize,
+    units: UnitSettings,
+) {
     let Ok(layout) = f.layout(m) else { return };
     let faces = viewport::pattern_faces(&layout);
     if faces.len() > 1 {
@@ -283,12 +298,16 @@ pub(super) fn sheet_controls(ui: &mut egui::Ui, m: &Model, f: &Fitting, index: &
             } else {
                 b.hi.z - hole.center.z
             };
-            [x * 1000., y * 1000.]
+            [x, y]
         })
         .collect();
     points.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
     lid::stat(ui, tr!("assembly.linked"), points.len());
-    lid::stat(ui, tr!("joinery.diameter"), "5 mm");
+    lid::stat(
+        ui,
+        tr!("joinery.diameter"),
+        units.format_workshop_length(0.005),
+    );
     lid::stat(ui, tr!("router.depth"), tr!("drill.through"));
     lid::heading_row(ui, tr!("assembly.hole_centers"));
     let mut table = InspectorTable::new(
@@ -302,7 +321,7 @@ pub(super) fn sheet_controls(ui: &mut egui::Ui, m: &Model, f: &Fitting, index: &
             cell.text_label(if col == 0 {
                 (i + 1).to_string()
             } else {
-                format!("{:.1} mm", pt[col - 1])
+                units.format_workshop_length(pt[col - 1])
             });
         });
     }

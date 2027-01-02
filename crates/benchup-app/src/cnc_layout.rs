@@ -57,7 +57,8 @@ impl Part {
     fn matches_sheet(&self, s: &Sheet) -> bool {
         self.material == s.material
             && self.material_id == s.material_id
-            && (self.size.z - s.thickness).abs() <= 0.05
+            && (self.size.z - s.thickness).abs()
+                <= benchup_core::StockMaterial::THICKNESS_TOLERANCE * 1000.
     }
     pub fn fits_grain(&self, turns: u8) -> bool {
         let axis = self.grain_local.unwrap_or(benchup_core::DVec3::X);

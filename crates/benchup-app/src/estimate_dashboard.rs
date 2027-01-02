@@ -310,20 +310,12 @@ impl OperationKind {
         }
     }
 
-    fn unit(self) -> &'static str {
+    fn rate_unit(self, units: benchup_core::UnitSettings) -> String {
         match self {
-            Self::Joint(_) => tr!("estimate_page.unit_joints"),
-            Self::Route(_) => "m",
-            _ => tr!("cutting_view.parts"),
-        }
-    }
-
-    fn rate_unit(self) -> &'static str {
-        match self {
-            Self::Joint(_) => tr!("time_estimates.min_joint"),
-            Self::Route(_) => tr!("estimate_page.min_meter"),
-            Self::Treatment(_) => tr!("estimate_page.avg_min_part"),
-            _ => tr!("estimate_page.min_part"),
+            Self::Joint(_) => tr!("time_estimates.min_joint").into(),
+            Self::Route(_) => tr!("estimate_page.min_meter", unit = units.length.symbol()),
+            Self::Treatment(_) => tr!("estimate_page.avg_min_part").into(),
+            _ => tr!("estimate_page.min_part").into(),
         }
     }
 }
@@ -339,6 +331,23 @@ struct Operation {
 }
 
 impl Operation {
+    fn quantity_text(&self, units: benchup_core::UnitSettings) -> (String, &'static str) {
+        match self.kind {
+            OperationKind::Route(_) => (units.format_workshop_length(self.quantity), ""),
+            OperationKind::Joint(_) => {
+                (amount_text(self.quantity), tr!("estimate_page.unit_joints"))
+            }
+            _ => (amount_text(self.quantity), tr!("cutting_view.parts")),
+        }
+    }
+
+    fn rate_text(&self, units: benchup_core::UnitSettings) -> String {
+        match self.kind {
+            OperationKind::Route(_) => precision::rate_text(self.rate * units.length.factor()),
+            _ => amount_text(self.rate),
+        }
+    }
+
     fn supplies_cost(&self) -> f64 {
         self.quantity * self.supplies.unwrap_or_default()
     }
@@ -1096,6 +1105,7 @@ fn operations(
 ) {
     let curr = &app.general_settings.stock.currency;
     let pricing = app.estimate_pricing;
+    let units = app.doc.display.units;
     for ((category, rows), (_, _, work)) in BreakdownCategory::OPERATIONS
         .into_iter()
         .zip(&d.operations)
@@ -1129,11 +1139,13 @@ fn operations(
                     }
                 }
                 1 => {
+                    let (amount, unit) = row.quantity_text(units);
                     p.field_frame(ui, |ui| {
                         ui.add_space(7.);
-                        ui.add(egui::Label::new(amount_text(row.quantity)).truncate());
+                        ui.add(egui::Label::new(&amount).truncate())
+                            .on_hover_text(&amount);
                     });
-                    p.detail(ui, row.kind.unit());
+                    p.detail(ui, unit);
                 }
                 2 => {
                     let mut rate = match row.kind {
@@ -1154,7 +1166,13 @@ fn operations(
                         };
                         let input = p.field(
                             ui,
-                            egui::DragValue::new(&mut rate).range(0. ..=max).speed(0.1),
+                            if matches!(row.kind, OperationKind::Route(_)) {
+                                precision::scaled_drag(&mut rate, units.length.factor())
+                            } else {
+                                egui::DragValue::new(&mut rate)
+                            }
+                            .range(0. ..=max)
+                            .speed(0.1),
                         );
                         let input = if let OperationKind::Joint(kind) = row.kind {
                             input.on_hover_text(tr!(
@@ -1180,17 +1198,24 @@ fn operations(
                             ui.ctx().request_repaint();
                         }
                     }
-                    p.detail(ui, row.kind.rate_unit());
+                    p.detail(ui, row.kind.rate_unit(units));
                 }
                 3 => {
                     if let Some(mut supplies) = row.supplies {
                         let decimals = currency::decimals(curr);
                         if p.field(
                             ui,
-                            egui::DragValue::new(&mut supplies)
-                                .range(0. ..=1e9)
-                                .speed(if decimals == 0 { 1. } else { 0.1 })
-                                .max_decimals(decimals),
+                            if matches!(row.kind, OperationKind::Route(_)) {
+                                precision::scaled_drag(&mut supplies, units.length.factor())
+                            } else {
+                                egui::DragValue::new(&mut supplies).max_decimals(decimals)
+                            }
+                            .range(0. ..=1e9)
+                            .speed(if decimals == 0 {
+                                1.
+                            } else {
+                                0.1
+                            }),
                         )
                         .changed()
                         {
@@ -1207,7 +1232,12 @@ fn operations(
                             }
                             ui.ctx().request_repaint();
                         }
-                        p.detail(ui, operation_currency(curr));
+                        let currency = operation_currency(curr);
+                        if matches!(row.kind, OperationKind::Route(_)) {
+                            p.detail(ui, format!("{currency} / {}", units.length.symbol()));
+                        } else {
+                            p.detail(ui, currency);
+                        }
                     } else {
                         ui.text_label("—");
                     }
@@ -1258,7 +1288,11 @@ fn operations(
                     note_heading(ui, p, tr!("estimate_page.routing_assumptions"), p.accent);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(tr!("time_estimates.router_allowance")).color(p.ink),
+                            RichText::new(tr!(
+                                "time_estimates.router_allowance",
+                                unit = units.length.symbol()
+                            ))
+                            .color(p.ink),
                         )
                         .wrap(),
                     );
@@ -1781,6 +1815,33 @@ impl BenchUpApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn router_rates_and_path_lengths_use_inverse_conversions() {
+        use benchup_core::{LengthFormat, LengthUnit, UnitSettings};
+        let row = Operation {
+            kind: OperationKind::Route(Profile::Chamfer),
+            detail: String::new(),
+            quantity: 0.4572,
+            rate: 1.,
+            supplies: Some(2.),
+            work: 0.4572,
+            wait: 0.,
+        };
+        let mut units = UnitSettings {
+            length: LengthUnit::Inches,
+            length_format: LengthFormat::Fractional,
+            ..Default::default()
+        };
+        assert_eq!(row.quantity_text(units), ("18 in".into(), ""));
+        assert_eq!(row.rate_text(units), "0.0254");
+        units.length = LengthUnit::Feet;
+        assert_eq!(row.quantity_text(units), ("1 ft 6 in".into(), ""));
+        assert_eq!(row.rate_text(units), "0.3048");
+        units.length = LengthUnit::Millimeters;
+        assert_eq!(row.rate_text(units), "0.001");
+        assert_eq!(row.supplies_cost(), 0.9144);
+    }
 
     #[test]
     fn cutting_allowances_apply_to_cut_list_parts() {

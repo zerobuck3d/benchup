@@ -661,25 +661,26 @@ impl BenchUpApp {
                 Color32::WHITE.gamma_multiply(if faded { 0.9 } else { 1. }),
             );
             if idx == c.selected && f.measure > 0. {
-                let label = mm(if f.kind == Thin {
-                    f.size - f.measure
+                let label = self
+                    .doc
+                    .display
+                    .units
+                    .format_workshop_length(if f.kind == Thin {
+                        f.size - f.measure
+                    } else {
+                        f.measure
+                    });
+                let galley = painter.layout_no_wrap(label, FontId::proportional(12.), color);
+                let width = galley.size().x + 12.;
+                let dx = 17. + width / 2.;
+                let x = if pin.x + width + 17. > rect.right() {
+                    -dx
                 } else {
-                    f.measure
-                });
-                let x = if pin.x > rect.right() - 105. {
-                    -53.
-                } else {
-                    53.
+                    dx
                 };
-                let r = Rect::from_center_size(pin + egui::vec2(x, 0.), egui::vec2(72., 27.));
+                let r = Rect::from_center_size(pin + egui::vec2(x, 0.), egui::vec2(width, 27.));
                 painter.rect_filled(r, 6, p.surface);
-                painter.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    label,
-                    FontId::proportional(12.),
-                    color,
-                );
+                painter.galley(r.center() - galley.size() / 2., galley, color);
             }
             if res.on_hover_text(title(f.kind)).clicked() {
                 pick = Some(idx);

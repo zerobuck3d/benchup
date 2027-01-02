@@ -65,6 +65,7 @@ pub(super) enum Action {
 #[derive(Clone)]
 struct DimensionDraft {
     id: egui::Id,
+    edited: bool,
     value: String,
 }
 
@@ -1058,6 +1059,9 @@ pub(super) fn dimension_field(
         .event_filter(event_filter)
         .char_limit(precision::MAX_INPUT_LEN);
     let response = layout(ui, field);
+    // A deliberate replacement can have the same spelling as the rounded
+    // display while representing a different exact length.
+    let edited = response.changed() || draft.as_ref().is_some_and(|d| d.edited);
     if response.gained_focus() {
         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
             state
@@ -1073,6 +1077,7 @@ pub(super) fn dimension_field(
                 draft_id,
                 DimensionDraft {
                     id,
+                    edited,
                     value: value.clone(),
                 },
             )
@@ -1081,7 +1086,7 @@ pub(super) fn dimension_field(
         ui.data_mut(|data| data.remove::<DimensionDraft>(draft_id));
     }
     (was_focused
-        && value != display
+        && edited
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter)))
     .then_some(value)
 }
@@ -1422,6 +1427,59 @@ fn compact_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retyping_a_rounded_dimension_submits_only_an_explicit_edit() {
+        use crate::test_ui::ContextExt as _;
+        let display = "1 1/16";
+        for edit in [false, true] {
+            let ctx = egui::Context::default();
+            let id = egui::Id::unique("thickness");
+            let frame = |events| {
+                let mut submitted = None;
+                let _ = ctx.run_test_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        submitted =
+                            dimension_field(ui, id, display, true, |ui, field| ui.add(field));
+                    },
+                );
+                submitted
+            };
+            frame(vec![]);
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            frame(vec![]);
+            if edit {
+                let command = egui::Modifiers {
+                    ctrl: true,
+                    command: true,
+                    ..Default::default()
+                };
+                frame(vec![
+                    egui::Event::ModifiersChanged(command),
+                    egui::Event::Key {
+                        key: Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: command,
+                    },
+                    egui::Event::Text(display.into()),
+                ]);
+            }
+            let result = frame(vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            assert_eq!(result.as_deref(), edit.then_some(display));
+        }
+    }
 
     #[test]
     fn selection_toolbar_resizes_a_rotated_group_along_its_own_axes() {

@@ -480,7 +480,7 @@ impl BenchUpApp {
             },
         );
 
-        let unit = self.doc.display.units.length;
+        let units = self.doc.display.units;
         for (key, label, value, min, max) in [
             (
                 "walk_eye_height",
@@ -506,17 +506,11 @@ impl BenchUpApp {
         ] {
             ui.separator();
             settings_ui::field(ui, key, label, |ui| {
-                let mut displayed = *value / unit.factor();
-                let response = ui.add(
-                    egui::DragValue::new(&mut displayed)
-                        .speed(0.01 / unit.factor())
-                        .range(min / unit.factor()..=max / unit.factor())
-                        .suffix(format!(" {}", unit.symbol())),
-                );
-                if response.changed() {
-                    *value = displayed * unit.factor();
-                }
-                response
+                ui.add(
+                    precision::length_drag(value, units)
+                        .speed(0.01)
+                        .range(min..=max),
+                )
             });
         }
     }
@@ -1086,6 +1080,7 @@ impl BenchUpApp {
                     &self.general_settings.stock.finishes,
                     &mut self.finish_product_filters,
                     &mut self.general_settings.finishing_tab,
+                    self.doc.display.units.area,
                 );
             }
             Section::Hardware => self.hardware_settings(ui),

@@ -145,19 +145,19 @@ pub(super) fn initial_placement(m: &Model, f: &mut Fitting) {
     }
 }
 
-pub(super) fn controls(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
+pub(super) fn controls(ui: &mut egui::Ui, m: &Model, f: &mut Fitting, units: UnitSettings) {
     let Some(b) = f.bounds(m, f.part) else { return };
     let mut axes = f.handle_axes();
     let old = (f.vertical, f.spacing);
     if !f.knob {
         orientation(ui, &mut f.vertical);
-        number(
+        distance_field(
             ui,
             tr!("grid_menu.spacing"),
             &mut f.spacing,
             16.,
             2000.,
-            " mm",
+            units,
         );
     }
     if old != (f.vertical, f.spacing) {
@@ -191,14 +191,7 @@ pub(super) fn controls(ui: &mut egui::Ui, m: &Model, f: &mut Fitting) {
             _ => {
                 let range = limits(*axis, free[i]);
                 let value = axis.distance_mut();
-                ui.add(
-                    egui::DragValue::new(value)
-                        .range(range)
-                        .clamp_existing_to_range(false)
-                        .speed(0.5)
-                        .max_decimals(2)
-                        .suffix(" mm"),
-                );
+                ui.add(precision::mm_drag(value, units).range(range).speed(0.5));
             }
         });
     }

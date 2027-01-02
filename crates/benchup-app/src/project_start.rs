@@ -213,19 +213,8 @@ fn panel(colors: Palette) -> egui::Frame {
         .inner_margin(12)
 }
 
-fn dimensions(mm: [u64; 3], unit: LengthUnit) -> String {
-    let lengths = mm.map(|v| {
-        let value = v as f64 * 0.001 / unit.factor();
-        if unit == LengthUnit::Millimeters {
-            format!("{value:.0}")
-        } else {
-            format!("{value:.2}")
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string()
-        }
-    });
-    format!("{} {}", lengths.join(" × "), unit.symbol())
+fn dimensions(mm: [u64; 3], units: benchup_core::UnitSettings) -> String {
+    stock_settings::size(mm.map(|v| v as f64 * 0.001), units)
 }
 
 fn template_preview(
@@ -304,7 +293,12 @@ fn preview_texture(ctx: &egui::Context, id: egui::Id, template: &Template) -> Op
     None
 }
 
-fn card(ui: &mut egui::Ui, index: usize, template: &Template, unit: LengthUnit) -> bool {
+fn card(
+    ui: &mut egui::Ui,
+    index: usize,
+    template: &Template,
+    units: benchup_core::UnitSettings,
+) -> bool {
     let colors = Palette::for_ui(ui);
     let frame = egui::Frame::new()
         .fill(colors.paper)
@@ -374,7 +368,7 @@ fn card(ui: &mut egui::Ui, index: usize, template: &Template, unit: LengthUnit) 
                     ui.separator();
                     ui.add(
                         egui::Label::new(
-                            RichText::new(dimensions(template.size_mm.map(u64::from), unit))
+                            RichText::new(dimensions(template.size_mm.map(u64::from), units))
                                 .small(),
                         )
                         .truncate(),
@@ -779,7 +773,7 @@ impl BenchUpApp {
         let gap = 16.;
         let cols = (((width + gap) / (234. + gap)).floor() as usize).clamp(1, 4);
         let card_width = (width - gap * (cols - 1) as f32) / cols as f32;
-        let unit = self.general_settings.default_units.length;
+        let units = self.general_settings.default_units;
         for (row, items) in cards.chunks(cols).enumerate() {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -789,7 +783,7 @@ impl BenchUpApp {
                         .allocate_ui_with_layout(
                             egui::vec2(card_width, 0.),
                             egui::Layout::top_down(egui::Align::Min),
-                            |ui| card(ui, row * cols + column, template, unit),
+                            |ui| card(ui, row * cols + column, template, units),
                         )
                         .inner;
                     if clicked {
@@ -816,7 +810,7 @@ impl BenchUpApp {
                 }
                 let mut details = Vec::new();
                 if let Some(size) = entry.size_mm {
-                    details.push(dimensions(size, self.general_settings.default_units.length));
+                    details.push(dimensions(size, self.general_settings.default_units));
                 }
                 if let Some(parts) = entry.parts {
                     details.push(tr!("design.part_count", count = parts));

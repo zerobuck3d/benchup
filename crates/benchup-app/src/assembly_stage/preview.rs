@@ -326,6 +326,7 @@ impl Preview {
         f: &Fitting,
         pref: &mut View,
         settings: &settings::GeneralSettings,
+        units: UnitSettings,
         parts: bool,
         hidden: Option<u64>,
         highlighted: Option<u64>,
@@ -449,7 +450,7 @@ impl Preview {
                 tr!("assembly.holes", draft.holes.len())
             );
             let travel = if f.max_travel() > 0. {
-                format!(" · {}{}", f.limit, unit(f))
+                format!(" · {}", travel(units, f.kind, f.limit))
             } else {
                 String::new()
             };

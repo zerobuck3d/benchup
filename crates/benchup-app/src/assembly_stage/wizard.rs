@@ -319,7 +319,13 @@ impl Wizard {
         }
         ui.add_space(5.);
     }
-    fn parts_ui(&mut self, ui: &mut egui::Ui, m: &Model, stock: &stock_settings::Settings) {
+    fn parts_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &Model,
+        stock: &stock_settings::Settings,
+        units: UnitSettings,
+    ) {
         self.hover = None;
         let roles = self.roles();
         if roles.len() > 1 {
@@ -391,7 +397,7 @@ impl Wizard {
                         continue;
                     }
                     let d = (b.hi - b.lo) * 1000.;
-                    let text = format!("{:.0} × {:.0} × {:.0} mm", d.x, d.y, d.z);
+                    let text = stock_settings::size((d / 1000.).to_array(), units);
                     let c = Palette::for_ui(ui);
                     let (r, res) = hit(ui, vec2(ui.available_width(), 50.), name(m, id));
                     found = true;
@@ -456,6 +462,7 @@ impl Wizard {
         catalog: Option<&surface_appearance::Catalog>,
         options: &mut Options,
         settings: &settings::GeneralSettings,
+        units: UnitSettings,
     ) {
         let curr = &settings.stock.currency;
         if self.phase == 0 {
@@ -500,6 +507,7 @@ impl Wizard {
             &self.f,
             &mut options.placement_view,
             settings,
+            units,
             parts,
             wall.then_some(self.f.part),
             highlight,
@@ -702,6 +710,7 @@ impl BenchUpApp {
         a.dialog = Some(Dialog::Edit(w));
     }
     pub(super) fn fitting_wizard(&mut self, ctx: &egui::Context, mut w: Wizard) {
+        let units = self.doc.display.units;
         let m = &self.doc.model;
         let a = &mut self.assembly;
         let settings = &self.general_settings;
@@ -738,9 +747,10 @@ impl BenchUpApp {
                             a.surfaces.as_deref(),
                             &mut a.options,
                             settings,
+                            units,
                         );
                         if w.phase == 2 {
-                            placement::diagram(ui, m, &mut w.f);
+                            placement::diagram(ui, m, &mut w.f, units);
                         }
                     } else if w.phase == 0 {
                         ui.text_strong(tr!("assembly.which_model"));
@@ -805,13 +815,13 @@ impl BenchUpApp {
                         ui.visuals_mut().hyperlink_color = Palette::for_ui(ui).accent;
                         manage = ui.link(tr!("assembly.manage")).clicked();
                     } else if w.phase == 1 {
-                        w.parts_ui(ui, m, &settings.stock)
+                        w.parts_ui(ui, m, &settings.stock, units)
                     } else {
                         let (title, sub) = product(&w.f);
                         ui.text_strong(title);
                         ui.text_weak(sub);
                         ui.separator();
-                        placement::fields(ui, m, &mut w.f);
+                        placement::fields(ui, m, &mut w.f, units);
                         placement::pricing(ui, &mut w.f, curr);
                     }
                 };

@@ -433,7 +433,7 @@ impl Sections<'_> {
                         .iter()
                         .all(|id| ws.plan.placements[id].turns == a.turns)
                     {
-                        format!("{}°", a.turns as u16 * 90)
+                        units.format_angle(f64::from(a.turns) * 90.)
                     } else {
                         "—".into()
                     };
@@ -458,7 +458,7 @@ impl Sections<'_> {
                                                 valid,
                                                 egui::Button::selectable(
                                                     t == a.turns,
-                                                    format!("{}°", t as u16 * 90),
+                                                    units.format_angle(f64::from(t) * 90.),
                                                 ),
                                             )
                                             .clicked()
@@ -636,7 +636,17 @@ impl Sections<'_> {
                         }
                     }
                     Dialog::Options => {
-                        drawings::grid_settings(ui, &mut prefs.grid_snap, &mut prefs.grid_mm);
+                        ui.control_checkbox(&mut prefs.grid_snap, tr!("settings.snap_to_grid"));
+                        let mut mm = f64::from(prefs.grid_mm);
+                        ui.horizontal(|ui| {
+                            ui.text_weak(tr!("drawings.grid_spacing"));
+                            if ui
+                                .add(precision::mm_drag(&mut mm, units).range(1. ..=50.))
+                                .changed()
+                            {
+                                prefs.grid_mm = mm as f32;
+                            }
+                        });
                         ui.separator();
                         let d = &mut self.app.doc.display;
                         ui.checkbox(&mut d.cnc_labels, tr!("cnc.labels"));
