@@ -339,7 +339,9 @@ impl Draft {
                         .values()
                         .filter_map(|edge| {
                             let original = m.points(edge);
-                            (original != next.points(edge)).then_some((edge.id, original))
+                            // Remounting a fitting replaces bore edges and vertices.
+                            let updated = next.edges.get(&edge.id)?;
+                            (original != next.points(updated)).then_some((edge.id, original))
                         })
                         .take(256),
                 );
@@ -1320,6 +1322,30 @@ mod tests {
         assert!(link.distance(egui::pos2(45., 119.)) < 2.);
         assert!(link.distance(egui::pos2(260., 120.)) < 2.);
         assert!(link.distance(egui::pos2(80., 60.)) > 7.);
+    }
+
+    #[test]
+    fn lid_width_preview_handles_recut_drill_edges() {
+        let mut m = crate::project_files::decode(include_bytes!("../../../assets/start/box.bup"))
+            .unwrap()
+            .model;
+        let mut hinge = benchup_core::assembly::Fitting {
+            lid: true,
+            part: 346,
+            offset: 22.,
+            ..Default::default()
+        };
+        hinge.lid_edge(&m, 0);
+        let id = m.set_fitting(None, Some(hinge)).unwrap();
+        let rule = Rule::Local(336);
+        let mut d = Draft::new(0, rule, &m, LengthUnit::Millimeters);
+        d.text = "360".into();
+        d.refresh(rule, &m, LengthUnit::Millimeters);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        let next = d.preview.unwrap();
+        assert_eq!(next.fittings[&id].holes.len(), 8);
+        assert_eq!(next.length_variables["Width"], 0.36);
+        assert!(!d.ghost.is_empty());
     }
 
     #[test]
