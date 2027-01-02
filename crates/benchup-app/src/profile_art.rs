@@ -44,7 +44,10 @@ pub(super) fn paint_section(
     let colors = Palette::for_ui(ui);
     let mini = unit.is_none();
     let h = stock(s) as f32;
-    let depth = left.iter().map(|v| v.x as f32).fold(0., f32::max);
+    // Only drawing coordinates need to be narrowed to f32. Dimension
+    // labels must round from the same values as the inspector.
+    let cut = left.iter().map(|v| v.x).fold(0., f64::max);
+    let depth = cut as f32;
     let run = (h * 1.45).max(depth * 1.65);
     let width = if pair {
         2. * run + h * 1.45
@@ -180,7 +183,7 @@ pub(super) fn paint_section(
                 length(s.depth, unit)
             )
         } else {
-            format!("{}  {}", tr!("bits.cut"), length(depth as f64, unit))
+            format!("{}  {}", tr!("bits.cut"), length(cut, unit))
         };
         label(rect.center_bottom() - vec2(0., 21.), &caption);
         let a = at(left_x - depth, 0.) - vec2(0., 15.);
@@ -192,7 +195,7 @@ pub(super) fn paint_section(
                 Stroke::new(1., colors.muted),
             );
         }
-        label(a.lerp(b, 0.5) - vec2(0., 12.), &length(depth as f64, unit));
+        label(a.lerp(b, 0.5) - vec2(0., 12.), &length(cut, unit));
         // Anchor the thickness to the outside face so it follows the
         // stile as the joint opens and never crosses the groove.
         let outside = if pair { left_x - run } else { -width / 2. };
@@ -203,7 +206,7 @@ pub(super) fn paint_section(
         for v in [a, b] {
             p.line_segment([v - vec2(3., -3.), v + vec2(3., -3.)], measure);
         }
-        let thickness = length(h as f64, unit);
+        let thickness = length(stock(s), unit);
         if (left_x - depth - outside) * scale > 90. {
             p.text(
                 a.lerp(b, 0.5) + vec2(7., 0.),
@@ -391,4 +394,53 @@ pub(super) fn draw(
         semibold(12.),
         colors.muted,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_ui::ContextExt as _;
+
+    #[test]
+    fn shaping_section_dimensions_match_the_inspector_at_rounding_boundaries() {
+        let unit = UnitSettings {
+            length: LengthUnit::Millimeters,
+            ..Default::default()
+        };
+        let mut draft = Sketch::new(None, None).draft;
+        let bit = bit_mut(&mut draft);
+        bit.stock = 0.011;
+        bit.pattern = Pattern::Drawn(vec![
+            Node::new(0.003, 0.),
+            Node {
+                bend: 0.001,
+                ..Node::new(0.006, 0.008)
+            },
+            Node::new(0., 0.011),
+        ]);
+        let depth = contour(&draft, false)
+            .unwrap()
+            .iter()
+            .map(|p| p.x)
+            .fold(0., f64::max);
+        let expected = length(depth, unit);
+        let ctx = egui::Context::default();
+        let output = ctx.run_test_ui(Default::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(0., 0.), vec2(640., 490.));
+            paint_section(ui, rect, &draft, 0., Some(unit)).unwrap();
+        });
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            labels.contains(&expected.as_str()),
+            "{expected}: {labels:?}"
+        );
+        assert!(labels.contains(&format!("{}  {expected}", tr!("bits.cut")).as_str()));
+    }
 }
