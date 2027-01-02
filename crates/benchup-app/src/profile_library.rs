@@ -204,6 +204,13 @@ fn contour(s: &Settings, right: bool) -> Result<Vec<DVec2>, &'static str> {
     Ok(path.into_iter().map(|p| DVec2::new(p.y, p.x)).collect())
 }
 
+fn sync_drawn_dimensions(draft: &mut Settings) {
+    if let Ok(path) = contour(draft, false) {
+        draft.depth = path.iter().map(|p| p.x).fold(0., f64::max);
+        draft.width = stock(draft);
+    }
+}
+
 impl Sketch {
     fn new(source: Option<&Settings>, index: Option<usize>) -> Self {
         let mut draft = source
@@ -245,6 +252,9 @@ impl Sketch {
         }
         if paired(&draft) {
             matched::make_editable(&mut draft);
+        } else {
+            // Capture the same dimensions the editor will derive on its first frame.
+            sync_drawn_dimensions(&mut draft);
         }
         bit_mut(&mut draft).name = title.chars().take(55).collect();
         Self::from_draft(
@@ -1292,10 +1302,7 @@ impl Sketch {
                 self.name_field(ui, tr!("bits.name"));
                 ui.separator();
                 self.properties(ui, unit);
-                if let Ok(path) = contour(&self.draft, false) {
-                    self.draft.depth = path.iter().map(|p| p.x).fold(0., f64::max);
-                    self.draft.width = stock(&self.draft);
-                }
+                sync_drawn_dimensions(&mut self.draft);
                 ui.control_checkbox(&mut self.draft.reverse, tr!("router.reverse"));
                 status(ui, &self.draft, unit);
             });
@@ -1465,6 +1472,31 @@ impl Sketch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shaping_new_and_duplicated_profiles_start_clean() {
+        use crate::test_ui::ContextExt as _;
+        let ctx = egui::Context::default();
+        let mut router = Preferences::default();
+        let standard = router.lookup(Choice::Standard(Profile::Roundover));
+        for source in [None, Some(&standard)] {
+            let mut sketch = Sketch::new(source, None);
+            let mut detail = detail::Detail::default();
+            let _ = ctx.run_test_ui(egui::RawInput::default(), |ui| {
+                sketch.show(
+                    ui,
+                    &mut router.library,
+                    UnitSettings::default(),
+                    &mut detail,
+                    1.,
+                );
+            });
+            assert_eq!(sketch.draft, sketch.original);
+            assert_eq!(sketch.draft.width, stock(&sketch.draft));
+            bit_mut(&mut sketch.draft).name.push('!');
+            assert_ne!(sketch.draft, sketch.original);
+        }
+    }
+
     #[test]
     fn shaping_library_choices_fill_their_row_at_different_widths() {
         use crate::test_ui::ContextExt as _;
