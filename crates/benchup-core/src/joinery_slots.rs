@@ -604,6 +604,48 @@ mod tests {
     }
 
     #[test]
+    fn pocket_screws_join_a_slightly_tilted_cabinet_side_to_a_face_frame() {
+        use super::super::tests::board_at;
+
+        let mut stock = Model::default();
+        let corner = DVec3::new(0.018, 0., 0.737);
+        let side = board_at(&mut stock, DVec3::ZERO, DVec3::new(0.018, 0.59, 0.737), false);
+        let stile = board_at(&mut stock, DVec3::new(-0.033, -0.019, 0.), corner, false);
+        let members = [side, stile];
+        let settings = JointSettings {
+            kind: JointKind::PocketScrew, depth_axis: 1, width_axis: 2, ..Default::default()
+        };
+        // Snapped at the top corner, about 44 microns apart at the bottom.
+        let panel = BTreeSet::from([side]);
+        stock.rotate_selection(&panel, corner, DVec3::X, 0.0034).unwrap();
+        let options = stock.prepare_joinery(members).unwrap();
+        assert!(options.has_face_contact());
+        assert_eq!(options.supported_axes(&settings), vec![(1, 2)]);
+        assert!(stock.touching_joinery_extension(members).is_none());
+        let reverse = stock.prepare_joinery([stile, side]).unwrap();
+        assert!(reverse.requires_swapped_boards(settings.kind));
+        assert!(reverse.supported_axes(&settings).is_empty());
+        assert!(options.supported_axes(&JointSettings {
+            kind: JointKind::Dowel, ..settings.clone()
+        }).is_empty());
+
+        let mut cut = stock.clone();
+        cut.test_cut_joint(members, &settings).unwrap();
+        cut.validate().unwrap();
+        assert!(cut.joint_defects(&stock, members, options.overlap(), &settings).unwrap().is_empty());
+        for id in members {
+            assert!(cut.solid_volume(id).unwrap() < stock.solid_volume(id).unwrap());
+        }
+
+        // Neither an actual gap nor a larger angle qualifies as face contact.
+        let mut separated = stock.clone();
+        separated.move_selection(&panel, DVec3::Y * 0.0000007).unwrap();
+        assert!(separated.prepare_joinery(members).is_err());
+        stock.rotate_selection(&panel, corner, DVec3::X, 0.0034).unwrap();
+        assert!(stock.prepare_joinery(members).is_err());
+    }
+
+    #[test]
     fn pocket_screws_follow_a_rail_copied_straight_down_a_slightly_tilted_cabinet() {
         use super::super::tests::board_at;
 

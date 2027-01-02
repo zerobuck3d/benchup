@@ -21,6 +21,7 @@ impl JoineryExtension {
             bounds: self.bounds,
             tee: TeeContact::from_bounds(self.overlap, self.bounds),
             contact_axis: None,
+            pocket_only: false,
         }
     }
 
@@ -90,8 +91,8 @@ pub(super) fn flush_seam(
     members: [u64; 2],
     frame: JoineryFrame,
     bounds: [(DVec3, DVec3); 2],
-) -> Option<(usize, f64)> {
-    // Allow up to 0.1 mm of corner drift for identifying the six faces only.
+) -> Option<(usize, f64, bool)> {
+    // Allow up to 0.1 mm of corner drift when identifying the six faces.
     const DRIFT: f64 = 0.0001;
     let [a, b] = bounds;
     let (lo, hi) = (a.0.max(b.0), a.1.min(b.1));
@@ -107,10 +108,10 @@ pub(super) fn flush_seam(
         let plane = crate::faces::plane(model, &face.vertices)?;
         let normal = frame.local(plane.normal);
         let origin = frame.local(plane.origin);
-        Some((face, move |p: DVec3| p[d] + normal.dot(origin - p) / normal[d]))
+        Some((face, normal, move |p: DVec3| p[d] + normal.dot(origin - p) / normal[d]))
     };
-    let (a, first) = surface(0, forward)?;
-    let (b, second) = surface(1, !forward)?;
+    let (a, na, first) = surface(0, forward)?;
+    let (b, nb, second) = surface(1, !forward)?;
     // Plane separation is affine. Check its extrema over the shared patch.
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
@@ -122,7 +123,18 @@ pub(super) fn flush_seam(
     let center = (lo + hi) * 0.5;
     let seam = (first(center) + second(center)) * 0.5;
     if max - min > crate::faces::TOL {
-        return None;
+        // A cabinet side and a long stile can share a snapped corner yet
+        // diverge slightly along their length. A pocket screw can span that
+        // taper. Keep actual overlaps on the normal solid machining path.
+        const MAX_SLOPE: f64 = 0.0001; // 0.1 mm per metre
+        let penetration = if forward { max } else { -min };
+        if penetration > EPS || max - min > DRIFT || na.cross(nb).length() > MAX_SLOPE {
+            return None;
+        }
+        let shared_corner = a.vertices.iter().any(|i| b.vertices.iter().any(|j| {
+            model.vertices[i].position.distance(model.vertices[j].position) <= EPS
+        }));
+        return shared_corner.then_some((d, seam, true));
     }
     if min > EPS || max < -EPS {
         // A project-axis copy along a slightly tilted side can leave parallel
@@ -142,7 +154,7 @@ pub(super) fn flush_seam(
             return None;
         }
     }
-    Some((d, seam))
+    Some((d, seam, false))
 }
 
 fn longest_axis(size: DVec3) -> usize {

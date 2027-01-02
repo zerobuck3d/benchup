@@ -354,6 +354,7 @@ pub struct JoineryOptions {
     bounds: [(DVec3, DVec3); 2],
     tee: Option<TeeContact>,
     contact_axis: Option<usize>,
+    pocket_only: bool,
 }
 impl JoineryOptions {
     pub fn forward(&self, axis: usize) -> bool {
@@ -381,7 +382,7 @@ impl JoineryOptions {
 
     pub fn validate_contact(&self, settings: &JointSettings) -> Result<(), &'static str> {
         if let Some(axis) = self.contact_axis {
-            if !settings.supports_face_contact() {
+            if !settings.supports_face_contact() || (self.pocket_only && settings.kind != JointKind::PocketScrew) {
                 return Err(tr!("core.joinery.position_the_boards_with_a_shared_volume_their"));
             }
             if self.requires_swapped_boards(settings.kind) {
@@ -509,11 +510,13 @@ struct JointStock {
     overlap: Vec<Polygon>,
     tee: Option<TeeContact>,
     contact_axis: Option<usize>,
+    pocket_only: bool,
 }
 impl JointStock {
     fn options(&self) -> JoineryOptions {
         JoineryOptions {
             geometry: self.geometry, bounds: self.bounds, tee: self.tee, contact_axis: self.contact_axis,
+            pocket_only: self.pocket_only,
         }
     }
 
@@ -530,7 +533,7 @@ impl JointStock {
         let contact = (0..3).find(|&axis| {
             span[axis].abs() <= EPS && (0..3).all(|i| i == axis || span[i] > EPS * 10.)
         }).filter(|_| rectangular())
-            .map(|axis| (axis, (lo[axis] + hi[axis]) * 0.5))
+            .map(|axis| (axis, (lo[axis] + hi[axis]) * 0.5, false))
             .or_else(|| extension::flush_seam(model, members, axes, bounds));
         let no_overlap = tr!("core.joinery.position_the_boards_with_a_shared_volume_their");
         if contact.is_none() && span.min_element() <= EPS * 10. {
@@ -544,13 +547,13 @@ impl JointStock {
         }
         // Opposing faces of rectangular stock share a plane with area, even
         // when the solids have no intersection to partition.
-        if let Some((axis, seam)) = contact {
+        if let Some((axis, seam, pocket_only)) = contact {
             lo[axis] = seam;
             hi[axis] = seam;
             let geometry = JoineryOverlap { frame: axes, bounds: (lo, hi) };
             return Ok(Self {
                 geometry, frame, bounds, solids, overlap: Vec::new(), tee: None,
-                contact_axis: Some(axis),
+                contact_axis: Some(axis), pocket_only,
             });
         }
         let overlap = csg::apply(solids[0].clone(), solids[1].clone(), Boolean::Intersect, frame.epsilon)?;
@@ -563,7 +566,7 @@ impl JointStock {
         }
         let geometry = JoineryOverlap { frame: axes, bounds: (lo, hi) };
         let tee = TeeContact::from_bounds(geometry, bounds).filter(|_| rectangular());
-        Ok(Self { geometry, frame, bounds, solids, overlap, tee, contact_axis: None })
+        Ok(Self { geometry, frame, bounds, solids, overlap, tee, contact_axis: None, pocket_only: false })
     }
 }
 
