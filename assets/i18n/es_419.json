@@ -235,6 +235,7 @@
   "assembly.drag": "Arrastra una puerta o un cajón para moverlo",
   "assembly.holes": "{} orificios",
   "assembly.path": "Mostrar trayectoria",
+  "assembly.hinge_wrong_side": "Elige un panel fijo del mismo lado que las bisagras.",
   "assembly.invalid": "Revisa las piezas, caras y distancias. Usa tableros separados alineados con los ejes del mueble.",
   "assembly.owned": "Edita o elimina este orificio desde su herraje en Ensamble.",
   "assembly.unique": "Haz únicas las instancias vinculadas antes de instalar herrajes.",

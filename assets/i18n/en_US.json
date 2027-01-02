@@ -235,6 +235,7 @@
   "assembly.drag": "Drag a door or drawer to move it",
   "assembly.holes": "{} holes",
   "assembly.path": "Show motion path",
+  "assembly.hinge_wrong_side": "Choose a fixed panel on the same side as the hinge edge.",
   "assembly.invalid": "Check the parts, mounting faces and offsets. Use separate boards aligned with the cabinet axes.",
   "assembly.owned": "Edit or remove this hole through its fitting in Assembly.",
   "assembly.unique": "Make linked instances unique before fitting hardware.",

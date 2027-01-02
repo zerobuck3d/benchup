@@ -626,6 +626,11 @@ impl Fitting {
                     return self.lid_layout(b, side, panel);
                 }
                 let x = if self.right { panel.lo.x } else { panel.hi.x };
+                // Work in the cabinet frame. An inset or overlay can offset
+                // the plate from the pivot, but never to the other door edge.
+                if (x - b.center().x) * sign > 0. {
+                    return Err(tr!("assembly.hinge_wrong_side"));
+                }
                 let low = b.lo.z + self.bottom * 0.001;
                 let high = b.hi.z - self.top * 0.001;
                 if high - low < 0.055 * (self.count - 1) as f64 {
@@ -941,6 +946,36 @@ mod tests {
         fitting.offset = 48.;
         m.set_fitting(None, Some(fitting)).unwrap();
         m
+    }
+
+    #[test]
+    fn assembly_rejects_a_door_hung_from_the_opposite_panel() {
+        let mut m = hinged_board_with_pull();
+        let key = *m.fittings.keys().next().unwrap();
+        let mut hinge = m.fittings[&key].clone();
+        let before = m.clone();
+        hinge.right = true;
+        assert!(m.set_fitting(Some(key), Some(hinge.clone())).is_err());
+        assert_eq!(m, before);
+        assert!(hinge.layout(&m).is_err());
+
+        // A matching panel on the right still permits a right-hand hinge.
+        let right = Model::solid_from_rectangle(
+            [
+                DVec3::new(0.482, 0.002, 0.),
+                DVec3::new(0.5, 0.002, 0.),
+                DVec3::new(0.5, 0.414, 0.),
+                DVec3::new(0.482, 0.414, 0.),
+            ],
+            DVec3::Z * 0.56,
+        )
+        .unwrap();
+        let ids = m.paste_entities(&right, DVec3::ZERO);
+        hinge.support = Some(m.make_object(&ids, false, "Right").unwrap());
+        m.set_fitting(Some(key), Some(hinge.clone())).unwrap();
+        assert_eq!(m.fittings[&key].holes.len(), 10);
+        hinge.right = false;
+        assert!(hinge.layout(&m).is_err());
     }
 
     #[test]
