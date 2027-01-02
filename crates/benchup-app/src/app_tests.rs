@@ -14444,6 +14444,45 @@ fn cnc_sheet_edits_undo_and_redo_independently_of_design() {
 }
 
 #[test]
+fn cnc_keeps_short_nudges_and_their_modifiers_between_frames() {
+    let mut h = Harness::new();
+    let doc =
+        crate::project_files::decode(include_bytes!("../../../assets/start/bookshelf.bup")).unwrap();
+    h.app.replace_project(doc, None, &h.ctx);
+    h.app.switch_main_section(MainSection::Cnc, &h.ctx);
+    for _ in 0..3 {
+        h.frame(vec![], egui::Modifiers::NONE);
+    }
+    h.key(Key::ArrowRight);
+    let before = h.app.doc.cnc_plan.clone().unwrap();
+    let mut events = Vec::new();
+    for modifiers in [
+        egui::Modifiers::SHIFT,
+        egui::Modifiers::NONE,
+        egui::Modifiers::NONE,
+    ] {
+        events.push(egui::Event::ModifiersChanged(modifiers));
+        for pressed in [true, false] {
+            events.push(egui::Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+        }
+    }
+    h.frame_events(events);
+    let after = h.app.doc.cnc_plan.as_ref().unwrap();
+    let dy: f64 = after
+        .placements
+        .iter()
+        .map(|(id, p)| p.y - before.placements[id].y)
+        .sum();
+    assert!((dy - 12.).abs() < 1e-8, "{dy}");
+}
+
+#[test]
 fn cnc_sheet_headers_and_details_stay_visible_across_tabs() {
     let mut h = Harness::new();
     h.size = egui::vec2(1536., 960.);
