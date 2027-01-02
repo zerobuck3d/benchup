@@ -1143,6 +1143,37 @@ fn drawn_bit_can_end_inside_the_bottom_face_without_a_return_segment() {
 }
 
 #[test]
+fn drawn_profile_matches_nominal_thickness_on_an_elevated_lid() {
+    let mut settings = Settings::matched_bit(Pattern::Drawn(vec![
+        Node::new(0.003, 0.),
+        Node::new(0.006, 0.008),
+        Node::new(0., 0.017),
+    ]));
+    std::sync::Arc::make_mut(settings.bit.as_mut().unwrap()).stock = 0.017;
+    let (mut model, piece, [edge, _]) = board();
+    for vertex in model.vertices.values_mut() {
+        vertex.position.z = if vertex.position.z > 0. { 0.140 } else { 0.123 };
+    }
+    let volume = model.solid_volume(piece).unwrap();
+    for reverse in [false, true] {
+        settings.reverse = reverse;
+        model.routes.insert(edge, settings.clone());
+        let cut = model.evaluate_joinery();
+        assert!(cut.errors.is_empty(), "{:?}", cut.errors);
+        cut.model.validate().unwrap();
+        let removed = volume - cut.model.solid_volume(piece).unwrap();
+        let area = 0.008 * 0.0045 + 0.009 * 0.003;
+        assert!((removed - 0.3 * area).abs() < 1e-10);
+        for thickness in [0.017_f64.next_down(), 0.017_f64.next_up()] {
+            let path = settings.bit_contour(thickness).unwrap();
+            assert_eq!(path.len(), 3);
+            assert_eq!(path.last().unwrap().y, thickness);
+        }
+        assert!(settings.bit_contour(0.01699).is_err());
+    }
+}
+
+#[test]
 fn invalid_library_profiles_fail_without_changing_the_stock() {
     let (mut model, _, [edge, _]) = board();
     let before = model.clone();
