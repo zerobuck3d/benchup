@@ -311,11 +311,14 @@ fn drilling(ui: &mut egui::Ui, m: &Model, a: &mut State) {
     } else {
         tr!("assembly.lid_top")
     };
-    ui.text_weak(format!("{face} · {}", tr!("assembly.holes", 2 * f.count)));
-    plain_heading(ui, tr!("assembly.ops"));
-    stat(ui, tr!("joinery.diameter"), "2 mm");
-    stat(ui, tr!("router.depth"), "8 mm");
-    stat(ui, tr!("assembly.lid_from"), "6 mm");
+    let holes = if f.drill { 2 * f.count } else { 0 };
+    ui.text_weak(format!("{face} · {}", tr!("assembly.holes", holes)));
+    if f.drill {
+        plain_heading(ui, tr!("assembly.ops"));
+        stat(ui, tr!("joinery.diameter"), "2 mm");
+        stat(ui, tr!("router.depth"), "8 mm");
+        stat(ui, tr!("assembly.lid_from"), "6 mm");
+    }
     if !a.lid_saved {
         ui.checkbox(&mut f.drill, tr!("assembly.drill"));
         a.options.lid_drill = f.drill;
@@ -447,6 +450,31 @@ impl BenchUpApp {
             self.switch_main_section(MainSection::Shaping, ui.ctx());
             self.set_tool(Tool::Select);
             self.inspect_drill(id, ui.ctx());
+        }
+    }
+}
+
+#[test]
+fn lid_drilling_inspector_matches_linked_holes_on_both_faces() {
+    use crate::test_ui::ContextExt as _;
+    let ctx = egui::Context::default();
+    let model = Model::default();
+    let mut state = State::default();
+    state.lid_saved = true;
+    state.draft.count = 2;
+    for face in [0, 1] {
+        state.options.lid_face = face;
+        for drill in [false, true, false] {
+            state.draft.drill = drill;
+            let output = ctx.run_test_ui(Default::default(), |ui| drilling(ui, &model, &mut state));
+            let has_text = |label: &str| {
+                output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().contains(label))
+                })
+            };
+            let holes = if drill { 4 } else { 0 };
+            assert!(has_text(&tr!("assembly.holes", holes)));
+            assert_eq!(has_text(tr!("joinery.diameter")), drill);
         }
     }
 }
