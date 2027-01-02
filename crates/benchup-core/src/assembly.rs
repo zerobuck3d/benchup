@@ -816,6 +816,50 @@ impl Model {
         }
         Ok(())
     }
+    /// A fitting spanning the selection boundary owns bores on boards that
+    /// will survive. Unmount it before pruning the parts and their ownership.
+    /// A protected bore must leave the original assembly intact.
+    pub(crate) fn unmount_for_erase(&mut self, erased: &BTreeSet<u64>) -> Result<(), &'static str> {
+        let mut affected = self.fittings.iter().filter(|(_, f)| {
+            f.parts().any(|id| erased.contains(&id))
+                && f.holes.iter().any(|id| !erased.contains(id))
+        }).peekable();
+        if affected.peek().is_none() {
+            return Ok(());
+        }
+        let mut next = self.clone();
+        let mut hidden = Vec::new();
+        let mut tags = Vec::new();
+        for (&id, fitting) in affected {
+            // Hidden panels are still part of the assembly. Keep all locks
+            // and the visibility of the internal drill geometry intact.
+            for part in fitting.parts() {
+                let mut owner = Some(part);
+                while let Some(key) = owner {
+                    if next.hidden.remove(&key) {
+                        hidden.push(key);
+                    }
+                    if let Some(tag) = next.entity_tags.get(&key).and_then(|k| next.tags.get_mut(k))
+                        && !tag.visible
+                    {
+                        tag.visible = true;
+                        tags.push(tag.id);
+                    }
+                    owner = next.parent(key);
+                }
+            }
+            next.set_fitting(Some(id), None)?;
+        }
+        next.hidden.extend(hidden);
+        for id in tags {
+            if let Some(tag) = next.tags.get_mut(&id) {
+                tag.visible = false;
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// Work on a private model until all boards have been healed and recut.
     pub fn set_fitting(
         &mut self,
@@ -941,6 +985,39 @@ mod tests {
         fitting.offset = 48.;
         m.set_fitting(None, Some(fitting)).unwrap();
         m
+    }
+
+    #[test]
+    fn erasing_door_or_panel_heals_only_the_removed_hardware() {
+        let original = hinged_board_with_pull();
+        let hinge = original.fittings.values().find(|f| f.kind == Kind::Hinge).unwrap();
+        let door = hinge.part;
+        let panel = hinge.support.unwrap();
+        for hidden in [false, true] {
+            let mut m = original.clone();
+            if hidden {
+                m.hidden.insert(panel);
+            }
+            m.erase(&BTreeSet::from([door]));
+            assert!(!m.objects.contains_key(&door));
+            assert!(m.fittings.is_empty());
+            assert!(m.drills().is_empty(), "plate bores remained after door removal");
+            assert_eq!(m.hidden.contains(&panel), hidden);
+            m.validate().unwrap();
+        }
+        let mut m = original.clone();
+        m.erase(&BTreeSet::from([panel]));
+        assert!(!m.objects.contains_key(&panel));
+        assert_eq!(m.fittings.len(), 1);
+        assert_eq!(m.drills().len(), 2);
+        assert_eq!(m.fittings.values().next().unwrap().kind, Kind::Pull);
+        m.validate().unwrap();
+
+        let mut m = original;
+        m.locked.insert(panel);
+        let before = m.clone();
+        m.erase(&BTreeSet::from([door]));
+        assert_eq!(m, before);
     }
 
     #[test]
