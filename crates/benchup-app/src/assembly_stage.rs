@@ -342,6 +342,27 @@ struct Scene {
     obstacle: Option<Bounds>,
     pull: Option<Bounds>,
 }
+// Keep explicit list selection available for drilling sheets. Automatic
+// selection must target a board that can actually move in the viewport.
+fn visible_fitting(m: &Model, active: Option<u64>, selected: Option<u64>) -> Option<u64> {
+    if let Some(id) = active
+        && let Some(f) = m.fittings.get(&id)
+        && !m.is_hidden(f.part)
+    {
+        return Some(id);
+    }
+    let mut first = None;
+    for (&id, f) in &m.fittings {
+        if !m.is_hidden(f.part) {
+            if selected.is_none() || selected == Some(f.part) {
+                return Some(id);
+            }
+            first.get_or_insert(id);
+        }
+    }
+    first
+}
+
 fn title(m: &Model, id: u64) -> String {
     m.objects
         .get(&id)
@@ -981,12 +1002,7 @@ impl BenchUpApp {
     }
     fn cancel_fitting(&mut self) {
         let sheet = self.assembly.show_pattern();
-        if let Some(id) = self
-            .assembly
-            .active
-            .filter(|id| self.doc.model.fittings.contains_key(id))
-            .or_else(|| self.doc.model.fittings.keys().next().copied())
-        {
+        if let Some(id) = visible_fitting(&self.doc.model, self.assembly.active, None) {
             self.select_fitting(id);
             if sheet {
                 self.assembly_drilling(true);
@@ -1032,12 +1048,8 @@ impl BenchUpApp {
                 self.assembly.revision = Some(self.document_revision(ctx));
                 if remove {
                     self.selected = BTreeSet::from([part]);
-                    if let Some(next) = self
-                        .assembly
-                        .active
-                        .filter(|&k| k != id && self.doc.model.fittings.contains_key(&k))
-                        .or_else(|| self.doc.model.fittings.keys().next().copied())
-                    {
+                    let active = self.assembly.active.filter(|&k| k != id);
+                    if let Some(next) = visible_fitting(&self.doc.model, active, None) {
                         self.select_fitting(next);
                     } else {
                         self.assembly.clear_fitting();
@@ -1084,36 +1096,24 @@ impl BenchUpApp {
             self.assembly.dialog = None;
             self.assembly.picker = None;
             let mode = self.assembly.options.mode;
-            let id = self
-                .assembly
-                .active
-                .filter(|k| self.doc.model.fittings.contains_key(k));
-            if let Some(k) = id {
-                self.select_fitting(k)
+            let m = &self.doc.model;
+            let selected = self
+                .selected
+                .iter()
+                .find(|p| m.objects.contains_key(p) && !m.is_hidden(**p))
+                .copied();
+            if let Some(id) = visible_fitting(m, self.assembly.active, selected) {
+                self.select_fitting(id);
             } else {
-                let m = &self.doc.model;
-                let selected = self
-                    .selected
-                    .iter()
-                    .find(|p| m.objects.contains_key(p))
-                    .copied();
-                let saved = m
-                    .fittings
-                    .iter()
-                    .find(|(_, f)| Some(f.part) == selected)
-                    .or_else(|| m.fittings.iter().next())
-                    .map(|(&id, _)| id);
-                if let Some(id) = saved {
-                    self.select_fitting(id);
+                if let Some(id) = selected
+                    .or_else(|| State::suggest_lid(m, &self.assembly.options))
+                    .or_else(|| m.objects.keys().copied().find(|&id| !m.is_hidden(id)))
+                {
+                    self.selected = BTreeSet::from([id]);
                 } else {
-                    if let Some(id) = selected
-                        .or_else(|| State::suggest_lid(m, &self.assembly.options))
-                        .or_else(|| m.objects.keys().next().copied())
-                    {
-                        self.selected = BTreeSet::from([id]);
-                    }
-                    self.assembly.clear_fitting();
+                    self.selected.clear();
                 }
+                self.assembly.clear_fitting();
             }
             self.assembly.contacts.clear();
             self.assembly.revision = Some(revision);
@@ -1286,6 +1286,28 @@ fn label(kind: Kind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assembly_stage_automatic_selection_skips_hidden_assemblies() {
+        let mut m = crate::project_files::decode(include_bytes!("../../../assets/start/box.bup"))
+            .unwrap()
+            .model;
+        let mut first = Fitting::default();
+        first.part = 79;
+        let mut second = first.clone();
+        second.part = 346;
+        m.fittings.clear();
+        m.fittings.insert(501, first);
+        m.fittings.insert(502, second);
+        assert_eq!(visible_fitting(&m, Some(501), Some(346)), Some(501));
+        assert_eq!(visible_fitting(&m, None, Some(346)), Some(502));
+        m.hidden.insert(351); // Walls contains Side #79.
+        assert!(m.is_hidden(79));
+        assert_eq!(visible_fitting(&m, Some(501), Some(79)), Some(502));
+        assert_eq!(visible_fitting(&m, None, None), Some(502));
+        m.hidden.insert(346);
+        assert_eq!(visible_fitting(&m, Some(502), None), None);
+    }
+
     #[test]
     fn assembly_stage_status_compares_the_fitting_not_the_view() {
         let mut m = crate::project_files::decode(include_bytes!("../../../assets/start/box.bup"))
