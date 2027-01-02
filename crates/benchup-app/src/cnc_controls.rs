@@ -772,6 +772,7 @@ impl Sections<'_> {
                         });
                         ui.checkbox(&mut output.reports, tr!("cnc.reports_add"));
                         let mut files = BTreeSet::new();
+                        let mut oversized = Vec::new();
                         if output.by_sheet && (!w.issues.is_empty() || !self.job.errors.is_empty())
                         {
                             ui.colored_label(status(ui, false), tr!("cnc.blocked"));
@@ -789,6 +790,9 @@ impl Sections<'_> {
                                     };
                                     format!("sheets/S{:02}", i + 1)
                                 } else {
+                                    if !p.fits_machine_travel(prefs.machine) {
+                                        oversized.push(&p.id);
+                                    }
                                     format!("parts/{}", p.id)
                                 };
                                 files.extend(output.files(&stem));
@@ -801,6 +805,12 @@ impl Sections<'_> {
                         egui::ScrollArea::vertical()
                             .max_height(205.)
                             .show(ui, |ui| {
+                                for id in oversized {
+                                    ui.colored_label(
+                                        status(ui, false),
+                                        format!("{id} · {}", tr!("cnc.capacity")),
+                                    );
+                                }
                                 for name in files {
                                     ui.monospace(name);
                                 }

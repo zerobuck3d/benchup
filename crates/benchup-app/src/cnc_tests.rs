@@ -600,6 +600,28 @@ fn cnc_plan_keeps_locks_and_checks_every_sheet_and_scope() {
 }
 
 #[test]
+fn cnc_part_travel_checks_both_orientations_without_blocking_vector_exchange() {
+    let mut m = blank();
+    group(&mut m);
+    let j = job(&m);
+    let p = &j.parts[0];
+    let (w, h) = (p.size.x, p.size.y);
+    assert_ne!(w, h);
+    assert!(p.fits_machine_travel([w, h]));
+    assert!(p.fits_machine_travel([h, w]));
+    assert!(p.fits_machine_travel([w - EPS / 2., h]));
+    assert!(!p.fits_machine_travel([w - 1., h]));
+    assert!(!p.fits_machine_travel([h, w - 1.]));
+    let machine = [w / 2., h / 2.];
+    let plan = layout::prepare(&j, None, machine);
+    assert!(j.export(&plan, machine, Output::default()).is_err());
+    let output = Output { by_sheet: false, reports: false, ..Default::default() };
+    let bytes = j.export(&plan, machine, output).unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert!(zip.by_name(&format!("parts/{}.dxf", p.id)).is_ok());
+}
+
+#[test]
 fn cnc_sheet_export_transforms_paths_and_circles_in_all_four_orientations() {
     let mut m = blank();
     bore(&mut m, 0.035, None);
