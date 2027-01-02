@@ -86,7 +86,7 @@ struct MarkerInstance {
     edges: [u32; 4],
 }
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, PartialEq)]
 struct Uniform {
     matrix: [[f32; 4]; 4],
     shadow_matrix: [[f32; 4]; 4],
@@ -157,7 +157,32 @@ struct GeometryBuffers {
     markers: wgpu::Buffer,
     visibility: Mutex<Option<Arc<Visibility>>>,
 }
+// Each visibility texture belongs to one immutable geometry at one size.
+// Retain the exact draw inputs to avoid rasterizing unchanged faces again
+// when the pointer moves or the surrounding UI repaints.
+#[derive(Default)]
+struct VisibilityInputs(Option<(Uniform, Arc<Vec<u32>>)>);
+
+impl VisibilityInputs {
+    fn needs_pass(&mut self, mut uniform: Uniform, appearance: &Arc<Vec<u32>>, cacheable: bool) -> bool {
+        if !cacheable {
+            self.0 = None;
+            return true;
+        }
+        // This clock only affects the visibility shader during a reveal.
+        uniform.agent_effect[0] = 0.;
+        if self.0.as_ref().is_some_and(|(last, states)| {
+            *last == uniform && Arc::ptr_eq(states, appearance)
+        }) {
+            return false;
+        }
+        self.0 = Some((uniform, Arc::clone(appearance)));
+        true
+    }
+}
+
 struct Visibility {
+    inputs: Mutex<VisibilityInputs>,
     size: [u32; 2],
     depth: wgpu::TextureView,
     faces: wgpu::TextureView,
@@ -180,6 +205,7 @@ enum FaceMode {
     Wireframe,
 }
 struct Draw {
+    cache_visibility: bool,
     face_mode: FaceMode,
     geometry: Arc<Geometry>,
     overlay: Option<Arc<Geometry>>,
@@ -783,6 +809,9 @@ impl SceneCache {
             FaceMode::Opaque
         };
         let callback = Draw {
+            cache_visibility: self.agent_effects.starts.is_empty()
+                && self.resident.overlay.is_none()
+                && face_mode == FaceMode::Opaque,
             face_mode,
             shadows: shadows.clone(),
             hidden_wireframes: key.hidden_wireframes.clone(),
@@ -1448,6 +1477,7 @@ impl egui_wgpu::CallbackTrait for Draw {
                         .create_view(&Default::default())
                 };
                 *saved = Some(Arc::new(Visibility {
+                    inputs: Mutex::default(),
                     size,
                     depth: texture(
                         wgpu::TextureFormat::Depth32Float,
@@ -1572,6 +1602,11 @@ impl egui_wgpu::CallbackTrait for Draw {
         if geometries.iter().any(|geometry| geometry.visible_edge_count != 0
             || self.hidden_wireframes.iter().any(|id| geometry.hidden_edge_ranges.contains_key(id)))
         {
+            if !draw.visibility.inputs.lock().unwrap().needs_pass(
+                self.uniform, &self.appearance, self.cache_visibility,
+            ) {
+                return Vec::new();
+            }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Resident edge centerline visibility"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1734,6 +1769,30 @@ mod tests {
     use super::*;
     use crate::test_ui::ContextExt as _;
     use benchup_core::{Edge, Vertex as ModelVertex};
+
+    #[test]
+    fn visibility_reuses_only_an_unchanged_opaque_scene() {
+        let mut inputs = VisibilityInputs::default();
+        let mut uniform: Uniform = bytemuck::Zeroable::zeroed();
+        let mut appearance = Arc::new(vec![1, 2]);
+        assert!(inputs.needs_pass(uniform, &appearance, true));
+        uniform.agent_effect[0] += 1.;
+        assert!(!inputs.needs_pass(uniform, &appearance, true));
+
+        uniform.matrix[3][0] += 1.;
+        assert!(inputs.needs_pass(uniform, &appearance, true));
+        uniform.assembly_pose[3][1] += 0.01;
+        assert!(inputs.needs_pass(uniform, &appearance, true));
+        Arc::make_mut(&mut appearance)[0] = 0;
+        assert!(inputs.needs_pass(uniform, &appearance, true));
+        assert!(!inputs.needs_pass(uniform, &appearance, true));
+
+        // Overlays, active reveal effects and transparent modes invalidate
+        // the target even if the next opaque draw has the same camera.
+        assert!(inputs.needs_pass(uniform, &appearance, false));
+        assert!(inputs.needs_pass(uniform, &appearance, false));
+        assert!(inputs.needs_pass(uniform, &appearance, true));
+    }
 
     // The Linux GLES backend enables Naga's GLSL writer. Exercise the WebGL2
     // translation path without requiring a browser or GPU adapter.
