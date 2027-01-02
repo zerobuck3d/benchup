@@ -233,6 +233,7 @@
   "assembly.preview_only": "Aperçu seulement",
   "assembly.pending": "Modifications en attente",
   "assembly.drag": "Faites glisser une porte ou un tiroir pour le déplacer",
+  "assembly.one_hole": "1 trou",
   "assembly.holes": "{} trous",
   "assembly.path": "Afficher la trajectoire",
   "assembly.invalid": "Vérifiez les pièces, les faces et les décalages. Utilisez des panneaux distincts alignés sur les axes du meuble.",

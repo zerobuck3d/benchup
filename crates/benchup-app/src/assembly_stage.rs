@@ -347,6 +347,14 @@ fn title(m: &Model, id: u64) -> String {
         .get(&id)
         .map_or_else(|| "—".into(), |p| format!("{} (#{id})", p.name))
 }
+fn hole_count(count: usize) -> String {
+    if count == 1 {
+        tr!("assembly.one_hole").into()
+    } else {
+        tr!("assembly.holes", count)
+    }
+}
+
 pub(super) fn lines(model: &Model, selected: &BTreeSet<u64>) -> Vec<(String, usize, f64)> {
     fitting_lines(model, selected, None, None)
 }
@@ -1286,6 +1294,14 @@ fn label(kind: Kind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assembly_stage_mounting_count_uses_the_singular_for_a_knob() {
+        assert_eq!(hole_count(1), tr!("assembly.one_hole"));
+        for count in [0, 2, 8] {
+            assert_eq!(hole_count(count), tr!("assembly.holes", count));
+        }
+    }
+
     #[test]
     fn assembly_stage_status_compares_the_fitting_not_the_view() {
         let mut m = crate::project_files::decode(include_bytes!("../../../assets/start/box.bup"))

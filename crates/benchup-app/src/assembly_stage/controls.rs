@@ -639,7 +639,7 @@ impl SectionContents<Section> for BenchUpApp {
             Section::Mounting => f
                 .layout(&self.doc.model)
                 .ok()
-                .map(|l| tr!("assembly.holes", l.bores.len())),
+                .map(|l| hole_count(l.bores.len())),
             Section::Operations => Some("mm".into()),
             _ => None,
         }

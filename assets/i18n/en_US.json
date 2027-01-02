@@ -233,6 +233,7 @@
   "assembly.preview_only": "Preview only",
   "assembly.pending": "Pending changes",
   "assembly.drag": "Drag a door or drawer to move it",
+  "assembly.one_hole": "1 hole",
   "assembly.holes": "{} holes",
   "assembly.path": "Show motion path",
   "assembly.invalid": "Check the parts, mounting faces and offsets. Use separate boards aligned with the cabinet axes.",
