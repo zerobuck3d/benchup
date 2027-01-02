@@ -443,7 +443,7 @@ impl Model {
     fn erase_in_scope(&mut self, ids: &BTreeSet<u64>) {
         self.sync_dimensions();
         let ids = self.erasable_entities(ids);
-        if ids.is_empty() {
+        if ids.is_empty() || self.unmount_for_erase(&ids).is_err() {
             return;
         }
         let vertices: std::collections::HashSet<_> = ids
